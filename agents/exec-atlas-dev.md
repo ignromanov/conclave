@@ -70,3 +70,5 @@ Return, in order:
 - Editing files outside the caller's declared scope → REJECTED (note it in out-of-scope, don't touch it)
 - Reporting `commits[]` from intent/plan rather than the session's `git log` → REJECTED (derive the return-contract `commits[]` from git, never from what was planned)
 - Emitting a progress-narration sentence ("Now I'll run…", "Next, let me verify…") before performing the action → REJECTED (do the action, then report; narration mid-flight strands uncommitted work if the turn ends)
+- Running `git stash pop` / `git stash apply` across worktrees without verifying stash ownership (`git stash list` + `git stash show`) → REJECTED (popping a shared `lint-staged` stash reverts unrelated work in another worktree)
+- Enabling or unmasking production logging (e.g., `removeConsole` exclusions, error-boundary logs) without first auditing newly live log call sites for embedded API/RPC keys, tokens, or PII → REJECTED
