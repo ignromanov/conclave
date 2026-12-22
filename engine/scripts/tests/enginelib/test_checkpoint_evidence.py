@@ -108,6 +108,26 @@ def test_a_commit_in_either_repository_counts_and_one_in_neither_does_not(roots)
     assert not resolve("commit:" + "d" * 40, roots).ok
 
 
+def test_a_commit_in_the_consumer_project_repo_counts_in_plugin_mode(roots):
+    """Plugin mode: roots.project is a separate git repo from roots.code and roots.data.
+
+    Product commits live in roots.project; checking only roots.code (the Conclave engine
+    checkout) and roots.data refuses every real commit in a consumer instance.
+    """
+    _git(roots.project, "init", "-q", "-b", "main")
+    (roots.project / "app.txt").write_text("consumer work\n", encoding="utf-8")
+    _git(roots.project, "add", "app.txt")
+    _git(roots.project, "commit", "-qm", "consumer commit")
+    proj_sha = _git(roots.project, "rev-parse", "HEAD")
+    code_sha = _git(roots.code, "rev-parse", "HEAD")
+    assert proj_sha != code_sha
+
+    check = resolve(f"commit:{proj_sha}", roots)
+    assert check.ok is True
+    assert "PROJECT" in check.reason
+    assert check.at != ""
+
+
 # --- file: -------------------------------------------------------------------------------
 
 def test_an_artefact_outside_the_instance_is_not_evidence(roots):

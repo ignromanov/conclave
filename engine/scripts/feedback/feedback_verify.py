@@ -114,7 +114,7 @@ def classify_predicate(pred: Predicate, root: Path, code_root: Path | None = Non
     if not target.is_file():
         return "broken"  # oracle file gone — cannot confirm; distinct from "not done"
     text = target.read_text(errors="replace")
-    present = re.search(_required(pred.pattern, "pattern", pred.kind), text) is not None
+    present = re.search(_required(pred.pattern, "pattern", pred.kind), text, re.MULTILINE) is not None
     if pred.kind == "grep-absent":
         return "pass" if not present else "fail"
     if pred.kind == "file-contains":

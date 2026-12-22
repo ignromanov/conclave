@@ -32,6 +32,16 @@ def test_file_contains_true(tmp_path: Path):
     assert evaluate_predicate(p, root=tmp_path) is True
 
 
+def test_line_anchored_patterns_use_multiline(tmp_path: Path):
+    """^ and $ must anchor to lines inside multi-line files, not only EOF."""
+    f = tmp_path / "multi.txt"
+    f.write_text("header\ntarget_line\nfooter\n")
+    p_contains = Predicate(kind="file-contains", file=str(f), pattern="^target_line$")
+    p_absent = Predicate(kind="grep-absent", file=str(f), pattern="^target_line$")
+    assert evaluate_predicate(p_contains, root=tmp_path) is True
+    assert evaluate_predicate(p_absent, root=tmp_path) is False
+
+
 def test_file_absent_true_when_gone(tmp_path: Path):
     p = Predicate(kind="file-absent", path="ghost.sh")
     assert evaluate_predicate(p, root=tmp_path) is True

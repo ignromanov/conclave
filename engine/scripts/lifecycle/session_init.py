@@ -395,6 +395,8 @@ def _step1b_resume_scan(advisor: str, root: Path) -> tuple[list[str], list[str]]
         except OSError:
             age_h = -1
         reading = record.read(path.read_bytes().decode("utf-8", errors="replace"))
+        if not reading.entries:
+            continue
         counts = record.tally(reading.entries)
         found.append(
             f"  checkpoint: {path.name} age={age_h}h — "

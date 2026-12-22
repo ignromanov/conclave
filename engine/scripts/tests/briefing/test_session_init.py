@@ -109,9 +109,19 @@ class TestResumeScan:
         every start reports its own empty record back to itself — a resume prompt that
         fires on every session is a resume prompt nobody reads.
         """
+        from enginelib.checkpoint import record as _record
+
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "current1-aaaa")
         root = _make_root(tmp_path)
-        self._checkpoint(root, "kai-cto", "current1")
+        self._checkpoint(root, "kai-cto", "current1", (_record.KIND_INTENT, "current work"))
+        items, _ = session_init._step1b_resume_scan("kai-cto", root)
+        assert not any("checkpoint:" in i for i in items), items
+
+    def test_an_empty_earlier_checkpoint_is_not_interrupted_work(self, tmp_path, monkeypatch):
+        """A frontmatter-only checkpoint with zero entries has nothing to resume."""
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "current1-aaaa")
+        root = _make_root(tmp_path)
+        self._checkpoint(root, "kai-cto", "earlier1")
         items, _ = session_init._step1b_resume_scan("kai-cto", root)
         assert not any("checkpoint:" in i for i in items), items
 
