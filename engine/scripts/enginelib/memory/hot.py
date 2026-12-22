@@ -45,10 +45,17 @@ SESSION_OPEN = "session open"
 # which is how the evidence was lost the first time (#229).
 SESSION_NEVER_CLOSED = "session never closed"
 
-# How many `Recent decisions` bullets survive a compaction. Named because the
+# How many bullets of a capped section survive a compaction. Named because the
 # literal `5` was spelled twice in the two flush sites of _compact_text, and a
 # cap spelled twice is a cap that will eventually be spelled two ways (#139).
-_RECENT_DECISIONS_CAP = 5
+_SECTION_CAP = 5
+
+# Every section that only grows. `now` is absent because it drains as sessions close.
+# Capping Recent decisions alone left the file unbounded: closes append to Open threads
+# and mentions to Watch, and one live instance reached 34 951 bytes that way.
+_CAPPED_SECTIONS = frozenset(
+    _SECTION_MAP[key] for key in ("open-threads", "recent-decisions", "watch")
+)
 
 _ARCHIVE_TEMPLATE = """\
 # Hot archive — lines evicted from hot.md
@@ -90,7 +97,7 @@ _TEMPLATE = """\
 #: is read by humans in hot.md, and 8 hex characters do not collide within an instance's
 #: history. Named because spec 117 gave the same token a second consumer — the checkpoint
 #: record's filename — and a truncation spelled twice is a truncation that will eventually be
-#: spelled two ways, which is the defect `_RECENT_DECISIONS_CAP` above already records.
+#: spelled two ways, which is the defect `_SECTION_CAP` above already records.
 SESSION_TOKEN_CHARS = 8
 
 
@@ -140,7 +147,7 @@ def init(force: bool = False, hot_path: Path | None = None) -> str:
 
 
 def _compact_text(body: str) -> tuple[str, list[str]]:
-    """Compact Recent decisions to the last `_RECENT_DECISIONS_CAP` bullets.
+    """Compact each section in `_CAPPED_SECTIONS` to its last `_SECTION_CAP` bullets.
 
     Returns the rewritten body **and every line it removed**, in file order.
 
@@ -156,19 +163,19 @@ def _compact_text(body: str) -> tuple[str, list[str]]:
       * any non-bullet, non-blank line inside the section (a note, a sub-item) —
         unbounded, no cap involved, and never re-emitted.
 
-    Blank lines inside the section are normalised away as before and are *not*
+    Blank lines inside a capped section are normalised away and are *not*
     reported: they carry nothing, and an eviction report padded with blanks is a
     report nobody reads.
     """
     out: list[str] = []
     evicted: list[str] = []
-    in_rd = False
+    capped = False
     section: list[str] = []
 
     def flush() -> list[str]:
         """Split the collected section into survivors and evictions, in order."""
         bullets = sum(1 for ln in section if ln.startswith("- "))
-        drop = max(0, bullets - _RECENT_DECISIONS_CAP)
+        drop = max(0, bullets - _SECTION_CAP)
         kept: list[str] = []
         seen = 0
         for ln in section:
@@ -180,27 +187,24 @@ def _compact_text(body: str) -> tuple[str, list[str]]:
         return kept
 
     for raw_line in body.rstrip("\n").split("\n"):
-        if raw_line == "## Recent decisions":
-            in_rd = True
+        if raw_line.startswith("## "):
+            if capped:
+                kept = flush()
+                out.extend(kept)
+                if kept:
+                    out.append("")
+                section = []
+            capped = raw_line in _CAPPED_SECTIONS
             out.append(raw_line)
             continue
-        if raw_line.startswith("## ") and in_rd:
-            kept = flush()
-            out.extend(kept)
-            if kept:
-                out.append("")
-            section = []
-            in_rd = False
-            out.append(raw_line)
-            continue
-        if in_rd:
+        if capped:
             if raw_line.strip():
                 section.append(raw_line)
             continue
         out.append(raw_line)
 
-    # EOF inside Recent decisions — flush without trailing blank
-    if in_rd and section:
+    # EOF inside a capped section — flush without trailing blank
+    if capped and section:
         out.extend(flush())
 
     return "\n".join(out) + "\n", evicted
