@@ -1,6 +1,6 @@
 ---
 type: contract
-appliers: [all advisors, team.start]
+appliers: [all advisors]
 name: state-report
 schema_version: 1.1
 stages: [clarify, deliver]
