@@ -13,10 +13,8 @@ description: >-
 !`cat ${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/decision-framework.md`
 !`cat ${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/quality-loop.md`
 !`cat ${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/advisor-anti-patterns.md`
-!`cat ${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/feedback-protocol.md`
 !`cat ${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/output-formatting.md`
 !`cat ${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/output-discipline.md`
-!`cat ${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/state-report.md`
 !`cat ${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/question-shape.md`
 
 # /conclave:start — Session Initialization
@@ -339,6 +337,12 @@ Skip the step (and say so) when no area matches the advisor's domain, or when th
 would load is already in the session via `@import`.
 
 Optional: `/wiki:query "topic"` for task-specific context.
+
+### 4.6. State report (on demand)
+
+When the operator asks what the state is, what is open or what is stuck, read
+`${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/state-report.md` before answering.
+It governs that surface only, so it is not loaded into every session.
 
 ### 5. Skill Routing
 

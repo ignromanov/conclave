@@ -32,10 +32,10 @@ from enginelib.memory import hot
 # Enough words elsewhere in the file to hold it over the 500-word compaction
 # trigger no matter how few bullets survive in Recent decisions — so compaction
 # is guaranteed to fire on the next append, deterministically, without needing
-# dozens of them. This mirrors the live instance, where Open threads is grow-only
-# and has kept hot.md permanently over budget.
+# dozens of them. It sits in Now because that is the one section compaction never
+# touches: Now drains as sessions close, every other section is capped.
 _FILLER = "\n".join(
-    f"- [2026-09-0{i % 9 + 1}T00:00-0300] kai: open thread {i} "
+    f"- [2026-09-0{i % 9 + 1}T00:00-0300] kai: session open {i} "
     "carrying enough words to keep this file over its compaction budget"
     for i in range(1, 31)
 )
@@ -44,8 +44,8 @@ _FILLER = "\n".join(
 def _hot_body(decisions: list[str]) -> str:
     return (
         "# Hot — live memory\n\n"
-        "## Now\n\n- (none)\n\n"
-        f"## Open threads\n\n{_FILLER}\n\n"
+        f"## Now\n\n{_FILLER}\n\n"
+        "## Open threads\n\n- (none)\n\n"
         "## Recent decisions\n\n" + "\n".join(decisions) + "\n\n"
         "## Watch\n\n- (none)\n\n"
         "## Last updated\n\n2026-09-08T00:00-0300 by test\n"
@@ -105,6 +105,32 @@ def test_compact_text_evicts_nothing_when_under_the_cap():
         assert line in compacted
 
 
+@pytest.mark.parametrize("header", ["## Open threads", "## Recent decisions", "## Watch"])
+def test_every_growing_section_is_capped(header):
+    """Capping one section of three does not bound the file.
+
+    Only Recent decisions was capped, while every session close appends to Open threads and
+    every mention to Watch. A live instance reached 34 951 bytes against the 500-word budget:
+    each append triggered a compaction that had nothing it was allowed to remove.
+    """
+    lines = [f"- [2026-09-08T00:00-0300] kai: entry-{i}." for i in range(1, 9)]
+    body = _hot_body(_decisions(1)).split("\n")
+    at = body.index(header)
+    body[at + 2:at + 3] = lines
+    compacted, evicted = hot._compact_text("\n".join(body))
+
+    assert evicted == lines[:3]
+    assert all(line in compacted for line in lines[3:])
+
+
+def test_now_is_never_capped():
+    """Now holds sessions that are open right now; it drains on close, not by count."""
+    compacted, evicted = hot._compact_text(_hot_body(_decisions(1)))
+
+    assert evicted == []
+    assert _FILLER in compacted
+
+
 # --- integration: eviction is durable and announced ----------------------
 
 
@@ -137,6 +163,21 @@ def test_eviction_is_announced_not_silent(instance, caplog):
     assert any("evicted" in r.getMessage() for r in caplog.records), (
         f"compaction dropped lines and said nothing: {[r.getMessage() for r in caplog.records]}"
     )
+
+
+def test_repeated_closes_and_mentions_keep_the_file_bounded(instance):
+    """The regression in its own terms: a season of appends must not grow the file."""
+    hot.init()
+    for i in range(60):
+        hot.append("open-threads", "kai", f"closed session slug-{i}: a goal line of ordinary length")
+        hot.append("watch", "kai", f"[kai→ora] mention {i} with a first line of ordinary length")
+
+    live = (instance / "hot.md").read_text(encoding="utf-8")
+    archive = (instance / "hot-archive.md").read_text(encoding="utf-8")
+    assert len(live.split()) <= 500
+    for i in range(60):
+        assert f"slug-{i}:" in live + archive
+        assert f"mention {i} " in live + archive
 
 
 def test_no_eviction_writes_no_archive(instance):

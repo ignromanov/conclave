@@ -370,26 +370,6 @@ renumbering leaves one of those pointers behind.
 | A quote-fidelity pass reported as verification | 100% fidelity is compatible with a refuted finding — it checks the quotation, never the inference |
 | HTML entities (`&nbsp;`, `&mdash;`) for column alignment | Chat output is monospace markdown — entities render as literal 6-char strings, not spaces. Use plain ASCII spaces |
 
-## What v3 removed from v1
-
-- 8-glyph universal palette (📦💬📜🐛📝🔥🧩🪢)
-- 3-glyph sidecar lane (🧠⚙️🪞 as visual category markers — they survive as inline keys)
-- Advisor specialty overlay (🛡️🏗️🔮⚡🛠️ × 2-3 each = 12 glyphs)
-- Severity grid 🟢🟡🔴⚪ — replaced by exception-only ⚠/✗ + omission for ok
-- Markdown table Render-B layout
-- `╭─ ... ─╮` box-drawing emphasis frames
-- "Status" column (every row had one, redundant with row visibility)
-- Per-advisor narrative tail (`Bug surfaced:`, zen closing) — moved into the `reflexion` row if relevant
-
-## What v3 kept from v1
-
-- Mandatory `--reflexion` arg on `engine session close` → `session.md` frontmatter field
-- `/conclave:start` Step 1c reads last-3 reflexion for buffer context
-- `engine lifecycle runlog-summary` as Infra sidecar producer (output reformatted to one inline row)
-- Study phase wiki-script sequence (output reformatted to one inline row, omitted when clean)
-- Concepts footer convention
-- HTML comment advisor marker convention
-
 ## List rendering (fan-out / batch ops)
 
 When a row's value is a LIST of N items (multiple mentions sent in one session, multiple
@@ -511,27 +491,3 @@ frontmatter and the Changelog, never cited inline, so a reader cannot pick up a 
 - Memory: `feedback_emphasis_frame_style.md` — ▍ frame rationale
 - Memory: `feedback_output_formatting_severity_frames.md` — original severity directive (frame portion superseded)
 
-## Changelog
-
-- **v4.2** (2026-09-19) — four render-grammar holes closed, all four measured by forge-chro on one
-  real run rather than argued: a wrapped value now has a documented continuation (11 of 34 rows
-  overflowed and every advisor was inventing its own form); the overflow annex has a destination
-  (the session record, not a new tree — the escape hatch had named no path and so never fired);
-  the table ban is scoped to rows carrying emoji or free text, which is where its own stated
-  rationale bites, so ≥3 rows of same-shaped numbers in slot 4 may tabulate as
-  `state-report.md` rule 9 already allows; and `· report ·` is named as the default header for a
-  run matching none of the nine lifecycle rows. Companion rulings on R1 and R3 landed in
-  `output-discipline.md` the same day.
-- **v4.1** (2026-08-31) — closes the three legibility holes the operator named (spec 115): rule 7
-  (no bare identifiers — the referent travels with the pointer), rule 8 (the voice is always
-  named), a report-body length budget in Report slots (one screen quick / two work, overflow moves
-  to a file — R6 capped everything except what the operator reads), and explicit session-summary
-  scoping on §1 + the zero-rows anti-pattern so the new `state-report.md` (inventory surface) and
-  this file no longer contradict. Render grammar otherwise unchanged.
-- **v4.0** (2026-08-21) — adds the slot contract (spec 113 §6). v3.4 governed the render and nothing else, so a report could render perfectly and still omit its evidence. Slots 4 and 6 are non-negotiable; the ordering leads with requirements and assumptions rather than with process, which is the measured direction. Render grammar unchanged.
-- **v3.4** (2026-05-20) — forbid HTML entities (`&nbsp;`, `&mdash;`) for ▍-row column alignment after advisors' 2026-05-18 Session Summaries rendered literal `&nbsp;` strings in chat. Adds anti-pattern row + explicit ASCII-spaces-only rule to §3. Closes fb-1779131089-1c86b3.
-- **v3.3** (2026-05-18) — add List rendering section (Patterns A/B/C/D) after an advisor's fan-out output reverted to a box-drawing table for 8 ops. Pattern B (grouped count + inline detail) is default; C (chevron) is fallback for long lists; D (numbered) reserved for ordered pipelines. Box-drawing tables explicitly forbidden in anti-patterns. Per-skill table gains `fan-out` row for batch-op summaries.
-- **v3.2** (2026-05-18 a24ff9f) — restore persona emoji as identity-anchors after the operator's "эмоджи адвайзеров, исполнителей и других агентов системы мы можем показывать, потому что они как раз создают визуальную связь" feedback. Header now leads with speaker emoji; cross-references to other agents keep their emoji in value cells. Per-row decorative emoji still forbidden.
-- **v3.1** (2026-05-18 f497713) — wrap whole Summary in ▍ gutter + bold keys after the operator's "итог сливается с остальным выводом, секции и ключевые слова не выделяются" feedback.
-- **v3** (2026-05-18 ae66f5d) — full rewrite to Variant C minimalism after the operator's "слишком пестро" feedback + web research diagnosis. Removed 27-glyph palette, sidecar lane, table layout, box-frames. Exception-only severity.
-- **v1** (2026-05-18 5e63a34) — initial contract with Render-B table + advisor overlay. Outdated within the same day.
