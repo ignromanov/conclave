@@ -20,7 +20,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, Strict
+from pydantic import BaseModel, Field, Strict, model_validator
 
 # StrictInt rejects string coercion — `"1"` does not silently become `1`.
 # Spec §4 and research R6a: schema_version is an integer iteration counter.
@@ -31,7 +31,19 @@ class Spec(BaseModel, frozen=True):
     """ops/specs/###-*/spec.md"""
 
     type: Literal["spec"]
-    status: Literal["proposed", "approved", "in_progress", "done", "archived", "cancelled"]
+    status: Literal[
+        "proposed",
+        "approved",
+        "in_progress",
+        "in-progress",
+        "in-review",
+        "done",
+        "archived",
+        "cancelled",
+        "superseded",
+        "abandoned",
+        "backlog",
+    ]
     id: str
     created: date
     updated: date
@@ -49,14 +61,26 @@ class Session(BaseModel, frozen=True):
     """agent-memory/advisors/sessions/ — immutable; no `updated`."""
 
     type: Literal["session"]
-    owner: str
-    created: datetime
+    owner: str | None = None
+    advisor: str | None = None
+    created: datetime | None = None
+    date_: date | None = Field(default=None, alias="date")
     schema_version: StrictInt
     # Optional fields
     duration: str | None = None
     sources: list[str] | None = None
     related: list[str] | None = None
     tags: list[str] | None = None
+
+    model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _require_owner_and_timestamp(self) -> Session:
+        if not (self.owner or self.advisor):
+            raise ValueError("owner or advisor is required")
+        if self.created is None and self.date_ is None:
+            raise ValueError("created or date is required")
+        return self
 
 
 class Checkpoint(BaseModel, frozen=True):
@@ -86,34 +110,58 @@ class Decision(BaseModel, frozen=True):
     """agent-memory/advisors/decisions/ — status adds `rejected` vs spec 077."""
 
     type: Literal["decision"]
-    status: Literal["proposed", "approved", "promoted", "superseded", "rejected"]
-    owner: str
-    created: date
-    confidence: str
-    contested: bool
+    status: Literal["active", "proposed", "approved", "promoted", "superseded", "rejected"]
+    owner: str | None = None
+    by: str | None = None
+    created: date | None = None
+    date_: date | None = Field(default=None, alias="date")
+    confidence: str | None = None
+    contested: bool | None = None
     promoted_to: str | None = None
     schema_version: StrictInt
     # Optional fields
     sources: list[str] | None = None
     related: list[str] | None = None
     retention: str | None = None
-    tags: list[str] | None = None
+    tags: list[str] | str | None = None
     aliases: list[str] | None = None
+
+    model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _require_owner_and_date(self) -> Decision:
+        if not (self.owner or self.by):
+            raise ValueError("owner or by is required")
+        if self.created is None and self.date_ is None:
+            raise ValueError("created or date is required")
+        return self
 
 
 class Mention(BaseModel, frozen=True):
     """agent-memory/advisors/mentions/"""
 
     type: Literal["mention"]
-    source_session: str
-    target_advisor: str
+    source_session: str | None = None
+    from_: str | None = Field(default=None, alias="from")
+    target_advisor: str | None = None
+    to: str | None = None
     # Derived from live data (mention.sh writes "open"; resolve-mention.sh writes "resolved").
     status: Literal["open", "resolved"]
-    created: date
+    created: datetime | date
     schema_version: StrictInt
     # Optional fields
     related: list[str] | None = None
     tags: list[str] | None = None
+
+    model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _require_endpoints(self) -> Mention:
+        if not (self.source_session or self.from_):
+            raise ValueError("source_session or from is required")
+        if not (self.target_advisor or self.to):
+            raise ValueError("target_advisor or to is required")
+        return self
 
 
 class Feedback(BaseModel, frozen=True):

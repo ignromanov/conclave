@@ -1,4 +1,6 @@
 ---
+type: mention
+schema_version: 1
 id: {{id}}
 from: {{from}}
 to: {{to}}
