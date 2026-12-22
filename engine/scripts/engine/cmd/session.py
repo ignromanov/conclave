@@ -8,8 +8,11 @@ Verbs:
 from __future__ import annotations
 
 import os
+import re
 import sys
-from datetime import date as _date_cls
+from datetime import UTC, datetime
+
+_EVIDENCE_SPLIT_RE = re.compile(r",\s*(?=(?:commit|file|predicate|issue):)")
 
 
 def _close(args) -> int:
@@ -78,7 +81,13 @@ def _checkpoint(args) -> int:
 
     kind, text = ((record.KIND_INTENT, args.intent) if args.intent
                   else (record.KIND_DONE, args.done))
-    refs = tuple(args.evidence or ())
+    raw_refs = args.evidence or ()
+    refs = tuple(
+        part.strip()
+        for raw in raw_refs
+        for part in _EVIDENCE_SPLIT_RE.split(raw)
+        if part.strip()
+    )
     # An intent carries no event time because it names no event yet: it is the declaration, and
     # the only time it has is the one it is written at.
     at = ""
@@ -134,7 +143,7 @@ def _emission_gate(args) -> int:
     ai_root = os.environ.get("CONCLAVE_AI_ROOT")
     advisor = os.environ.get("ADVISOR_NAME")
     session_id = os.environ.get("SESSION_ID")
-    today = os.environ.get("TODAY") or _date_cls.today().isoformat()
+    today = os.environ.get("TODAY") or datetime.now(UTC).date().isoformat()
 
     if not ai_root:
         print("emission-gate: CONCLAVE_AI_ROOT must be set", file=sys.stderr)
@@ -153,7 +162,7 @@ def _emission_gate(args) -> int:
             print(f"  {reason}", file=sys.stderr)
         print(
             "Fix the review, then finalize it (this validates, then flips _draft):\n"
-            "  python engine/scripts/feedback/feedback_emit.py --finalize <path>\n"
+            "  python3 \"${CONCLAVE_ENGINE_ROOT:-engine}/scripts/feedback/feedback_emit.py\" --finalize <path>\n"
             "Do not set _draft by hand — that is the bypass GH#310 closed.",
             file=sys.stderr,
         )

@@ -25,18 +25,18 @@ description: >-
 session artifacts. This is the single feedback channel (spec 086).
 
 ```bash
-python engine/scripts/feedback/feedback_emit.py \
+python3 "${CONCLAVE_ENGINE_ROOT:-engine}/scripts/feedback/feedback_emit.py" \
   --agent <advisor-slug> \
   --agent-type advisor \
   --session-ref <session-id> \
   --skill-version sha256:<12-hex>
 ```
 
-Fill `items[]` (cap 3–5, `evidence` mandatory), then **finalize** — which validates the
+Fill `items[]` (cap 3–5, `evidence` mandatory — including any **Lifecycle Retrospective** findings, collected *here* before finalizing!), then **finalize** — which validates the
 review against the schema and flips `_draft` only if it passes:
 
 ```bash
-python engine/scripts/feedback/feedback_emit.py --finalize ops/feedback/<today>/<your-file>.md
+python3 "${CONCLAVE_ENGINE_ROOT:-engine}/scripts/feedback/feedback_emit.py" --finalize ops/feedback/<today>/<your-file>.md
 ```
 
 Do **not** set `_draft` by hand. A hand-set flag reaches the notebook without ever being
@@ -52,10 +52,10 @@ verify a non-draft emission file exists for this session:
 
 ```bash
 CONCLAVE_AI_ROOT="$(pwd)" \
-TODAY="$(date +%Y-%m-%d)" \
+TODAY="$(date -u +%Y-%m-%d)" \
 ADVISOR_NAME="<advisor-slug>" \
 SESSION_ID="<session-ref>" \
-  python -m engine session emission-gate
+  python3 -m engine session emission-gate
 ```
 
 If the gate exits non-zero, the emission is missing or still `_draft: true`.
@@ -135,10 +135,11 @@ Complete `/conclave:feedback` before continuing. The gate is the
    `python -m engine file handoff`, omit `--handoff-file` entirely and reference the handoff path in
    the session body prose.
 
-5. One aggregate commit:
+5. One aggregate commit — check `git status -s` first and stage every DATA path this session touched (including `ops/feedback/`, `ops/specs/`, or `ops/decisions/` when edited, not only `agent-memory/advisors` and `ops/handoffs`; never `git add -A` when unrelated work is dirty):
    ```bash
    cd "$CONCLAVE_AI_ROOT"   # the DATA root
-   git add agent-memory/advisors ops/handoffs
+   git status -s
+   git add agent-memory/advisors ops/handoffs ops/feedback   # plus any touched ops/specs/ or ops/decisions/
    git commit -m "session: <advisor> <slug> (decisions:N, mentions:M, handoff:Y/N)"
    ```
 
@@ -427,7 +428,7 @@ under `positive` were this, filed there because it was the only non-defect categ
 
 ### How (per finding)
 
-Collect each finding as a `/conclave:feedback` item in the **Feedback emission** phase (at the start of `/conclave:done`). `observation` opens with the prompt id and then states what happened — `stuck: gh issue list returned 30 rows for an advisor with 75 open` — carrying any `hypothesis:` or `harness:` prefix ahead of it. `evidence` holds the quote, the command, or the tool-call ref. `category` comes from the prompt's row above; where a row names several, the one the finding actually is.
+Collect each finding as a `/conclave:feedback` item in the **Feedback emission** phase (before calling `feedback_emit.py --finalize` — once finalized and gated, the review is closed to further edits). `observation` opens with the prompt id and then states what happened — `stuck: gh issue list returned 30 rows for an advisor with 75 open` — carrying any `hypothesis:` or `harness:` prefix ahead of it. `evidence` holds the quote, the command, or the tool-call ref. `category` comes from the prompt's row above; where a row names several, the one the finding actually is.
 
 The prompt id in `observation` is what makes a triage cluster readable without re-deriving intent from free text — and it is what lets a later pass count answers per prompt, which is how `removed-step`'s yield gets measured rather than assumed.
 

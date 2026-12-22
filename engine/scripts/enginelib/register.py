@@ -30,18 +30,49 @@ def discover_advisors(roster_dir: Path) -> list[str]:
 
 
 def advisor_role(agent_file: Path) -> str:
-    """Return the stripped description from an agent .md file, or '—' if absent.
+    """Return the first sentence of the agent .md description, or '—' if absent.
 
-    DELIBERATE DEVIATION from bash: the bash `|| echo "—"` fallback was dead code
+    Parses YAML frontmatter (or bare YAML metadata stubs) via ``yaml.safe_load`` so folded
+    (``>-``) and literal (``|``) block scalars resolve to their real text rather than leaking
+    the block indicator into the table cell (#80).
+
+    DELIBERATE DEVIATION from bash: the bash ``|| echo "—"`` fallback was dead code
     (the pipe always exits 0, so empty string "" was returned on a missing file or
     missing description). Python honors the intent: return "—" when no description
     is found.
     """
-    if agent_file.is_file():
-        for line in agent_file.read_text(encoding="utf-8").splitlines():
-            if line.startswith("description:"):
-                return line[len("description:"):].strip().replace('"', '').replace('|', '')
-    return "—"
+    if not agent_file.is_file():
+        return "—"
+    import yaml  # noqa: PLC0415
+
+    text = agent_file.read_text(encoding="utf-8")
+    raw_yaml = text
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        fm_lines: list[str] = []
+        closed = False
+        for line in lines[1:]:
+            if line.strip() == "---":
+                closed = True
+                break
+            fm_lines.append(line)
+        raw_yaml = "\n".join(fm_lines) if closed else ""
+    if not raw_yaml.strip():
+        return "—"
+    try:
+        data = yaml.safe_load(raw_yaml)
+    except yaml.YAMLError:
+        return "—"
+    if not isinstance(data, dict):
+        return "—"
+    desc = data.get("description")
+    if desc is None:
+        return "—"
+    cleaned = " ".join(str(desc).split()).replace('"', "").replace("|", "").strip()
+    if not cleaned:
+        return "—"
+    first_sentence = re.split(r"(?<=[.!?])\s+", cleaned, maxsplit=1)[0].strip()
+    return first_sentence or "—"
 
 
 def agents_table(advisors: list[str], agents_dir: Path) -> str:

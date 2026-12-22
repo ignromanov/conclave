@@ -172,18 +172,20 @@ def test_a_p0_on_one_advisor_is_visible_to_the_other(frozen_instance, tmp_path):
     )
 
 
-def test_one_handoff_appears_in_every_advisors_briefing(frozen_instance, tmp_path):
-    """`interrupted.py` reads no advisor field, and that is deliberate (its docstring).
+def test_each_advisors_briefing_scopes_handoffs_and_discloses_others(frozen_instance, tmp_path):
+    """GH#272: `interrupted.py` lists only handoffs for the active advisor and discloses others."""
+    alpha_handoff = "2026-01-05-beta-coo-to-alpha-cto-resume.md"
+    beta_handoff = "2026-01-06-alpha-cto-to-beta-coo-followup.md"
 
-    The handoff is addressed to alpha and written by beta, yet must appear in both —
-    which is the only way a net can tell an instance-wide section from an
-    advisor-scoped one. A single-advisor fixture cannot see this at all.
-    """
-    handoff = "2026-01-05-beta-coo-to-alpha-cto-resume.md"
-    for advisor in (ALPHA, BETA):
-        assert handoff in _render(frozen_instance, advisor, tmp_path), (
-            f"the instance-wide handoff is missing from {advisor}'s briefing"
-        )
+    alpha_rendered = _render(frozen_instance, ALPHA, tmp_path)
+    assert alpha_handoff in alpha_rendered
+    assert beta_handoff not in alpha_rendered
+    assert "+1 open handoff(s) for other advisors" in alpha_rendered
+
+    beta_rendered = _render(frozen_instance, BETA, tmp_path)
+    assert beta_handoff in beta_rendered
+    assert alpha_handoff not in beta_rendered
+    assert "+1 open handoff(s) for other advisors" in beta_rendered
 
 
 def test_a_retired_owner_id_lands_on_neither_advisor(frozen_instance, tmp_path):

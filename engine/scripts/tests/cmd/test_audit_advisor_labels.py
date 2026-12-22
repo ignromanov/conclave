@@ -165,3 +165,56 @@ def test_the_audit_is_registered_under_its_own_name(name):
     outside that loop is an audit nothing invokes."""
     from engine.cmd.audit import _AUDITS
     assert name in _AUDITS
+
+
+def test_unused_data_repo_with_zero_issues_is_skipped(monkeypatch, capsys):
+    """GH#399: paired DATA repo with 0 issues and 0 advisor labels produces no WARN."""
+    from engine.cmd import audit as audit_cmd
+    from enginelib import gh
+
+    monkeypatch.setattr("enginelib.advisors.canonical_advisors", lambda: list(ROSTER))
+    monkeypatch.setattr("enginelib.lifecycle.gh_fetch.resolve_repos", lambda _o: ["o/code", "o/data"])
+    monkeypatch.setattr(
+        "enginelib.roster.roster_get",
+        lambda k: {"github.owner": "o", "github.ai_repo": "data"}.get(k, ""),
+    )
+    monkeypatch.setattr(
+        gh, "list_labels",
+        lambda r: ["advisor:forge-chro", "advisor:sage-cto"] if r == "o/code" else [],
+    )
+    monkeypatch.setattr(gh, "has_any_issues", lambda _r: False)
+    monkeypatch.setattr(gh, "open_issue_label_counts", lambda _r: ({}, False))
+
+    code = audit_cmd._AUDITS["advisor-labels"](types.SimpleNamespace(repo=None))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "o/data: skipped" in out
+    assert "0 CRIT, 0 WARN" in out
+
+
+def test_data_repo_with_issues_or_explicit_repo_is_not_skipped(monkeypatch, capsys):
+    """GH#399: skip applies only when paired, 0 issues, 0 advisor labels, and no --repo."""
+    from engine.cmd import audit as audit_cmd
+    from enginelib import gh
+
+    monkeypatch.setattr("enginelib.advisors.canonical_advisors", lambda: list(ROSTER))
+    monkeypatch.setattr("enginelib.lifecycle.gh_fetch.resolve_repos", lambda _o: ["o/code", "o/data"])
+    monkeypatch.setattr(
+        "enginelib.roster.roster_get",
+        lambda k: {"github.owner": "o", "github.ai_repo": "data"}.get(k, ""),
+    )
+    monkeypatch.setattr(gh, "list_labels", lambda _r: [])
+    monkeypatch.setattr(gh, "has_any_issues", lambda _r: True)
+    monkeypatch.setattr(gh, "open_issue_label_counts", lambda _r: ({}, False))
+
+    audit_cmd._AUDITS["advisor-labels"](types.SimpleNamespace(repo=None))
+    out = capsys.readouterr().out
+    assert "o/data: skipped" not in out
+    assert "forge-chro has no label on o/data" in out
+
+    # Explicit --repo also checks even with 0 issues
+    monkeypatch.setattr(gh, "has_any_issues", lambda _r: False)
+    audit_cmd._AUDITS["advisor-labels"](types.SimpleNamespace(repo="o/data"))
+    out2 = capsys.readouterr().out
+    assert "o/data: skipped" not in out2
+    assert "forge-chro has no label on o/data" in out2

@@ -32,9 +32,9 @@ Per-advisor overlays live at `skills/team.<id>/contracts/session-lifecycle.md`.
 
 ### 3. During session
 - At every **logically complete unit**, add a line to the in-flight session record:
-  `python -m engine session checkpoint --intent "<unit>"` when you take it on, and
-  `python -m engine session checkpoint --done "<unit>" --evidence commit:<sha>` when something
-  other than your own summary can confirm it. The verb **refuses** a `--done` whose evidence
+  `python -m engine session checkpoint --advisor <id> --intent "<unit>"` when you take it on, and
+  `python -m engine session checkpoint --advisor <id> --done "<unit>" --evidence commit:<sha>` when something
+  other than your own summary can confirm it (`--advisor` may be omitted only when `ADVISOR_NAME` is set in the environment). The verb **refuses** a `--done` whose evidence
   does not resolve right now — that refusal is what makes the tally mean anything, since
   self-reported completion is wrong 44-76 % of the time without an external check. Evidence
   classes: `commit:<sha>`, `file:<path>` (must be non-empty), `predicate:<fb>/<item>`,

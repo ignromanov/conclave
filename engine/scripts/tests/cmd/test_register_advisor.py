@@ -113,3 +113,23 @@ def test_sorted_order(tmp_path):
     registry_lines = [ln for ln in lines if ln.startswith("- ")]
     reg_names = [ln[2:] for ln in registry_lines]
     assert reg_names == sorted(reg_names)
+
+
+# 6. #80: folded (`>-`) and literal (`|`) YAML block scalars render real text, not indicator
+def test_multiline_yaml_description_does_not_leak_indicator(tmp_path):
+    for name, block in (
+        ("folded", "---\nname: folded\ndescription: >-\n  First sentence.\n  Second sentence.\n---\nBody.\n"),
+        ("literal", "---\nname: literal\ndescription: |\n  First line.\n  Second line.\n---\nBody.\n"),
+    ):
+        skill_dir = tmp_path / ".claude" / "skills" / f"conclave-{name}"
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        (skill_dir / "SKILL.md").write_text(f"---\nname: conclave-{name}\n---\nstub\n")
+        agent_file = tmp_path / ".claude" / "agents" / f"{name}.md"
+        agent_file.parent.mkdir(parents=True, exist_ok=True)
+        agent_file.write_text(block)
+
+    r = _run("--dry-run", tmp=tmp_path)
+    assert r.returncode == 0
+    assert "| `folded` | First sentence. |" in r.stdout
+    assert "| `literal` | First line. |" in r.stdout
+    assert ">-" not in r.stdout

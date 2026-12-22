@@ -190,3 +190,22 @@ def test_an_intent_carries_no_event_time_because_it_names_no_event(instance):
 
     (rec,) = _records()
     assert "[at: " not in _body(rec)[0], _body(rec)[0]
+
+
+def test_comma_separated_evidence_refs_are_split_into_individual_checks(instance, capsys):
+    """Passing `--evidence file:a.md,file:b.md` resolves both without splitting commas in names."""
+    (instance / "a.md").write_text("alpha\n", encoding="utf-8")
+    (instance / "b.md").write_text("beta\n", encoding="utf-8")
+    (instance / "x,y.md").write_text("comma\n", encoding="utf-8")
+
+    assert main(["session", "checkpoint", "--done", "two files",
+                 "--evidence", "file:a.md,file:b.md"]) == 0
+    # A comma inside a filename is NOT split into two refs; record.render() then refuses it cleanly.
+    assert main(["session", "checkpoint", "--done", "comma filename",
+                 "--evidence", "file:x,y.md"]) == 1
+    assert "may not contain ','" in capsys.readouterr().err
+
+    (rec,) = _records()
+    lines = _body(rec)
+    assert len(lines) == 1
+    assert "[ev: file:a.md, file:b.md]" in lines[0]

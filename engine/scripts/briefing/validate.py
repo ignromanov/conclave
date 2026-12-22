@@ -22,6 +22,8 @@ from briefing.schema import PAGE_LOCATIONS, PAGE_TYPES
 # Frontmatter line thresholds (spec §3 A5, research R6b).
 _WARN_AT = 10
 _ERROR_AT = 20
+# Engine-written mentions routinely carry 10–14 fields (created/resolved metadata, refs, notes).
+_TYPE_WARN_AT: dict[str, int] = {"mention": 16}
 
 
 class Severity(enum.Enum):
@@ -87,21 +89,22 @@ def validate_file(path: Path) -> list[Finding]:
 
     # --- line-cap check (before type validation so it always runs) ---
     fm_lines = _count_frontmatter_lines(path)
+    page_type = meta.get("type")
+    warn_at = _TYPE_WARN_AT.get(str(page_type or ""), _WARN_AT)
     if fm_lines >= _ERROR_AT:
         findings.append(Finding(
             path=path,
             severity=Severity.ERROR,
             message=f"frontmatter is {fm_lines} lines (hard cap: {_ERROR_AT})",
         ))
-    elif fm_lines >= _WARN_AT:
+    elif fm_lines >= warn_at:
         findings.append(Finding(
             path=path,
             severity=Severity.WARN,
-            message=f"frontmatter is {fm_lines} lines (soft cap: {_WARN_AT})",
+            message=f"frontmatter is {fm_lines} lines (soft cap: {warn_at})",
         ))
 
     # --- type field check ---
-    page_type = meta.get("type")
     if not page_type:
         findings.append(Finding(
             path=path,
