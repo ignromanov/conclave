@@ -162,7 +162,7 @@ def _emission_gate(args) -> int:
             print(f"  {reason}", file=sys.stderr)
         print(
             "Fix the review, then finalize it (this validates, then flips _draft):\n"
-            "  python3 \"${CONCLAVE_ENGINE_ROOT:-engine}/scripts/feedback/feedback_emit.py\" --finalize <path>\n"
+            "  python3 \"${CLAUDE_PLUGIN_ROOT}/engine/scripts/feedback/feedback_emit.py\" --finalize <path>\n"
             "Do not set _draft by hand — that is the bypass GH#310 closed.",
             file=sys.stderr,
         )

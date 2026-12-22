@@ -25,7 +25,7 @@ description: >-
 session artifacts. This is the single feedback channel (spec 086).
 
 ```bash
-python3 "${CONCLAVE_ENGINE_ROOT:-engine}/scripts/feedback/feedback_emit.py" \
+python3 "${CLAUDE_PLUGIN_ROOT}/engine/scripts/feedback/feedback_emit.py" \
   --agent <advisor-slug> \
   --agent-type advisor \
   --session-ref <session-id> \
@@ -36,7 +36,7 @@ Fill `items[]` (cap 3–5, `evidence` mandatory — including any **Lifecycle Re
 review against the schema and flips `_draft` only if it passes:
 
 ```bash
-python3 "${CONCLAVE_ENGINE_ROOT:-engine}/scripts/feedback/feedback_emit.py" --finalize ops/feedback/<today>/<your-file>.md
+python3 "${CLAUDE_PLUGIN_ROOT}/engine/scripts/feedback/feedback_emit.py" --finalize ops/feedback/<today>/<your-file>.md
 ```
 
 Do **not** set `_draft` by hand. A hand-set flag reaches the notebook without ever being
