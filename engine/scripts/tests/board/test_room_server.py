@@ -1,0 +1,380 @@
+"""Tests for Task 6: loopback HTTP server, CSRF guard, layout isolation, jailed static & SSE."""
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from engine.room_server import create_server
+from engine.room_server.security import resolve_jailed_asset
+from engine.room_server.watcher import FileChangeWatcher
+from enginelib.board import BoardItem, BoardStore, format_iso, utc_now
+from enginelib.board.personality_avatar import find_avatar_yaml_path
+from enginelib.board.project_store import ProjectBoardStore
+from enginelib.board.registry import RoomRegistry
+
+
+def _make_project(tmp_path: Path, name: str = "Demo") -> tuple[Path, Path]:
+    data_root = tmp_path / "proj" / ".conclave"
+    data_root.mkdir(parents=True)
+    (data_root / "roster.yaml").write_text(f"project:\n  name: {name}\n", encoding="utf-8")
+    sk = data_root / ".claude" / "skills" / "conclave-kai-cto"
+    (sk / "memory").mkdir(parents=True)
+    (sk / "SKILL.md").write_text("---\nname: conclave-kai-cto\n---\n", encoding="utf-8")
+    (sk / "memory" / "personality.md").write_text(
+        "# Kai\n\n## Identity card\n\n| Field | Value |\n|---|---|\n"
+        "| **Name** | Kai |\n| **Role** | CTO |\n| **Color** | blue |\n",
+        encoding="utf-8",
+    )
+    room_home = tmp_path / "room"
+    return data_root, room_home
+
+
+def _start(tmp_path: Path):
+    data_root, room_home = _make_project(tmp_path)
+    reg = RoomRegistry(home=room_home)
+    entry = reg.register_project(data_root)
+    srv = create_server("127.0.0.1", 0, room_home_dir=room_home)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    return srv, t, port, entry.project_id, data_root, room_home
+
+
+def _req(url: str, *, method: str = "GET", headers: dict[str, str] | None = None, data: dict | None = None):
+    body = json.dumps(data).encode("utf-8") if data is not None else None
+    hdrs = dict(headers or {})
+    if body is not None:
+        hdrs.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8")
+
+
+def test_refuses_non_loopback_and_bad_origin_or_csrf(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="loopback"):
+        create_server("0.0.0.0", 0, room_home_dir=tmp_path / "room")
+
+    srv, t, port, pid, _root, _home = _start(tmp_path)
+    try:
+        base = f"http://127.0.0.1:{port}"
+        code, _ = _req(f"{base}/api/projects/{pid}/boards/kai-cto/items", method="POST", data={"body": "x"})
+        assert code == 403
+        code, _ = _req(
+            f"{base}/api/projects/{pid}/boards/kai-cto/items",
+            method="POST",
+            headers={"Origin": base, "X-Conclave-CSRF": "wrong"},
+            data={"body": "x"},
+        )
+        assert code == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_room_reads_avatar_without_mutating_on_get_and_user_crud(tmp_path: Path) -> None:
+    srv, _t, port, pid, data_root, _home = _start(tmp_path)
+    try:
+        base = f"http://127.0.0.1:{port}"
+        code, html = _req(f"{base}/")
+        assert code == 200
+        assert "conclave-csrf" in html
+
+        code, raw = _req(f"{base}/api/room")
+        assert code == 200
+        room = json.loads(raw)
+        assert len(room["stations"]) == 1
+        assert room["stations"][0]["avatar"]["persisted"] is False
+        assert "last_board_update_at" in room["stations"][0]
+        assert room["stations"][0]["items"] == []
+        assert not find_avatar_yaml_path("kai-cto", data_root).exists()
+
+        # Live composed avatar SVG route
+        code, svg_text = _req(f"{base}/api/projects/{pid}/boards/kai-cto/avatar.svg?state=working&grid=1")
+        assert code == 200
+        assert "<svg" in svg_text
+        assert 'data-qa-grid="true"' in svg_text
+
+        # Agent item cannot be edited/deleted via HTTP
+        store = BoardStore(data_root)
+        ts = format_iso(utc_now())
+        ag_item, _ = store.pin_item(
+            "kai-cto",
+            BoardItem(id="", scope="session", author="agent", kind="sticky", title="Agent", body="hi", created_at=ts, updated_at=ts),
+        )
+        code, raw = _req(f"{base}/api/room")
+        st = json.loads(raw)["stations"][0]
+        assert st["last_board_update_at"] == ts
+        assert st["items"][0]["created_at"] == ts
+        assert st["items"][0]["updated_at"] == ts
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+        code, _ = _req(f"{base}/api/projects/{pid}/boards/kai-cto/items/{ag_item.id}", method="PATCH", headers=auth, data={"body": "hack"})
+        assert code == 403
+        code, _ = _req(f"{base}/api/projects/{pid}/boards/kai-cto/items/{ag_item.id}", method="DELETE", headers=auth)
+        assert code == 403
+
+        # User sticky CRUD; a user note is permanent, so its place is in the tracked file
+        code, raw = _req(
+            f"{base}/api/projects/{pid}/boards/kai-cto/items",
+            method="POST",
+            headers=auth,
+            data={"title": "Op", "body": "check this", "color": "mint"},
+        )
+        assert code == 201
+        user_id = json.loads(raw)["id"]
+
+        code, _ = _req(
+            f"{base}/api/projects/{pid}/boards/kai-cto/layout",
+            method="PATCH",
+            headers=auth,
+            data={"patches": [{"id": user_id, "x": 700, "y": 540, "z": 3}]},
+        )
+        assert code == 200
+        assert store.load_merged("kai-cto").positions[user_id].x == 700
+        assert '"x": 700' in store.durable_path("kai-cto").read_text(encoding="utf-8")
+
+        code, _ = _req(f"{base}/api/projects/{pid}/boards/kai-cto/viewed", method="POST", headers=auth)
+        assert code == 200
+
+        code, _ = _req(f"{base}/api/projects/{pid}/boards/kai-cto/items/{user_id}", method="DELETE", headers=auth)
+        assert code == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_static_jail_blocks_traversal_and_bad_magic_bytes(tmp_path: Path) -> None:
+    jail = tmp_path / "jail"
+    jail.mkdir()
+    (jail / "fake.png").write_bytes(b"not-a-png")
+    (tmp_path / "secret.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 10)
+    assert resolve_jailed_asset(jail, "../secret.png", allowed_exts=frozenset({".png"})) is None
+    assert resolve_jailed_asset(jail, "fake.png", allowed_exts=frozenset({".png"})) is None
+
+
+def test_sse_emits_on_avatar_yaml_session_and_layout_rewrite(tmp_path: Path) -> None:
+    data_root, room_home = _make_project(tmp_path)
+    reg = RoomRegistry(home=room_home)
+    reg.register_project(data_root)
+    watcher = FileChangeWatcher(reg, interval_s=10.0)
+    q = watcher.subscribe()
+
+    store = BoardStore(data_root)
+    store.set_expressive_state("kai-cto", "eureka")
+    changed = watcher.poll_once()
+    assert any("session.json" in c for c in changed)
+    ev = q.get_nowait()
+    assert ev["event"] == "board_updated"
+
+    av_path = find_avatar_yaml_path("kai-cto", data_root)
+    av_path.write_text("schema_version: 1\nformat: modular_svg\n", encoding="utf-8")
+    changed2 = watcher.poll_once()
+    assert any("avatar.yaml" in c for c in changed2)
+
+    layer_file = av_path.parent / "avatar-layers" / "cape.svg"
+    layer_file.parent.mkdir(parents=True, exist_ok=True)
+    layer_file.write_text("<g><path d='M0 0 L10 10'/></g>", encoding="utf-8")
+    changed3 = watcher.poll_once()
+    assert any("cape.svg" in c for c in changed3)
+
+
+# ── Task 12: what the approved room needs from the API ───────────────────────
+
+
+@pytest.fixture
+def room(tmp_path: Path):
+    srv, _t, port, pid, data_root, _home = _start(tmp_path)
+    base = f"http://127.0.0.1:{port}"
+    auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+
+    def call(method: str, path: str, data: dict | None = None):
+        code, raw = _req(f"{base}{path}", method=method, headers=auth, data=data)
+        return code, json.loads(raw)
+
+    yield SimpleNamespace(
+        srv=srv, base=base, auth=auth, pid=pid, root=data_root, call=call,
+        board=f"/api/projects/{pid}/boards/kai-cto", shared=f"/api/projects/{pid}/board",
+        store=BoardStore(data_root),
+    )
+    srv.shutdown()
+    srv.server_close()
+
+
+def _pin(store: BoardStore, title: str = "Agent", **fields) -> str:
+    ts = format_iso(fields.pop("now", utc_now()))
+    item = BoardItem(id="", title=title, created_at=ts, updated_at=ts, **fields)
+    return store.pin_item("kai-cto", item)[0].id
+
+
+def test_room_payload_has_everything_the_wall_draws(room) -> None:
+    item_id = _pin(room.store, body="full text", scope="permanent")
+    room.store.set_theme("kai-cto", surface="chalkboard", frame="oak")
+    room.store.set_expressive_state("kai-cto", "waiting", "Which one?")
+    ProjectBoardStore(room.root).set_summary(by="kai-cto", body="We ship on Friday.")
+
+    code, payload = room.call("GET", "/api/room")
+    assert code == 200
+    st = payload["stations"][0]
+    assert st["items"][0]["body"] == "full text"
+    assert st["items"][0]["comments"] == []
+    assert item_id in st["positions"]
+    assert (st["theme"]["surface"], st["theme"]["frame"]) == ("chalkboard", "oak")
+    assert st["theme"]["figure"]["w"] == 400
+    assert st["state"]["effective_state"] == "waiting"
+    assert st["state"]["speech"] == "Which one?"
+    assert st["state"]["state_updated_at"]
+    assert (st["damaged"], st["avatar_error"], st["error"]) == (None, None, None)
+    assert "preview_items" not in st
+    assert not {"locale", "stamp_labels"} & set(payload)  # wording belongs to the UI
+    assert payload["teams"][0]["project_board"]["summary"]["body"] == "We ship on Friday."
+
+
+def test_layout_patch_moves_user_note_and_refuses_agent_item_figure_and_mixed_batch(room) -> None:
+    agent_id = _pin(room.store, scope="permanent")
+    _, note = room.call("POST", f"{room.board}/items", {"body": "mine"})
+    good = {"id": note["id"], "x": 700, "y": 500}
+    before = room.store.load_merged("kai-cto").positions
+
+    for batch in ([{"id": agent_id, "x": 1, "y": 1}], [{"id": "figure", "x": 1, "y": 1}],
+                  [good, {"id": agent_id, "x": 1, "y": 1}]):
+        code, answer = room.call("PATCH", f"{room.board}/layout", {"patches": batch})
+        assert (code, answer["error"]["code"]) == (403, "territory")
+    assert room.store.load_merged("kai-cto").positions == before
+
+    code, _ = room.call("PATCH", f"{room.board}/layout", {"patches": [good]})
+    assert code == 200
+    assert room.store.load_merged("kai-cto").positions[note["id"]].x == 700
+    code, _ = room.call("PATCH", f"{room.board}/layout", {"patches": [{**good, "x": 5000}]})
+    assert code == 400
+
+
+def test_no_http_route_changes_theme(room) -> None:
+    room.store.ensure_board("kai-cto")
+    before = room.store.durable_path("kai-cto").read_bytes()
+    for method in ("POST", "PATCH", "DELETE"):
+        for path in (f"{room.board}/theme", room.board, f"{room.shared}/theme", room.shared):
+            code, _ = room.call(method, path, {"surface": "kraft", "theme": {"surface": "kraft"}})
+            assert code == 404, (method, path)
+    assert room.store.durable_path("kai-cto").read_bytes() == before
+
+
+def test_operator_comment_requires_csrf_and_only_own_is_removed(room) -> None:
+    item_id = _pin(room.store)
+    path = f"{room.board}/items/{item_id}/comments"
+    code, _ = _req(f"{room.base}{path}", method="POST", data={"body": "hi"})
+    assert code == 403
+    code, mine = room.call("POST", path, {"body": "Looks right"})
+    assert code == 201 and mine["by"] == "user"
+    theirs = room.store.add_comment("kai-cto", item_id, by="lumen-cro", body="Not to me")
+    assert room.call("DELETE", f"{path}/{theirs.id}")[0] == 403
+    assert room.call("DELETE", f"{path}/{mine['id']}")[0] == 200
+    assert [c.id for c in room.store.list_items("kai-cto")[0].comments] == [theirs.id]
+
+
+def test_shared_board_takes_operator_notes_and_comments(room) -> None:
+    code, note = room.call("POST", f"{room.shared}/items", {"body": "Dinner at eight"})
+    assert code == 201
+    code, _ = room.call("POST", f"{room.shared}/items/{note['id']}/comments", {"body": "or nine"})
+    assert code == 201
+    code, board = room.call("GET", room.shared)
+    assert code == 200
+    assert board["items"][0]["comments"][0]["body"] == "or nine"
+    assert room.call("DELETE", f"{room.shared}/items/{note['id']}")[0] == 200
+
+
+def test_every_response_carries_csp_and_svg_is_sandboxed(room) -> None:
+    for path in ("/", "/api/room", f"{room.board}/avatar.svg", "/assets/svg1-kit/svg1-kit.js"):
+        with urllib.request.urlopen(f"{room.base}{path}", timeout=10) as resp:
+            policy = resp.headers["Content-Security-Policy"]
+        assert policy, path
+        assert ("sandbox" in policy) == path.endswith(".svg")
+
+
+def test_bad_json_and_bad_slug_on_every_mutation_return_4xx(room) -> None:
+    def raw(method: str, path: str, body: bytes) -> int:
+        req = urllib.request.Request(
+            f"{room.base}{path}", data=body, headers=room.auth, method=method
+        )
+        try:
+            return urllib.request.urlopen(req, timeout=5).status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    item_id = _pin(room.store)
+    for method, tail in (("POST", "/items"), ("POST", f"/items/{item_id}/comments"),
+                         ("PATCH", "/layout"), ("PATCH", f"/items/{item_id}")):
+        assert raw(method, room.board + tail, b"{nope") == 400, tail
+        assert raw(method, room.board + tail, b"[1]") == 400, tail
+    for method, tail in (("POST", "/items"), ("POST", "/viewed"), ("PATCH", "/layout"),
+                         ("PATCH", "/items/x"), ("DELETE", "/items/x")):
+        assert raw(method, f"/api/projects/{room.pid}/boards/Bad_Slug{tail}", b"{}") == 400, tail
+        assert raw(method, f"/api/projects/{room.pid}/boards/nobody-cto{tail}", b"{}") == 404, tail
+    assert not room.store.durable_path("nobody-cto").exists()
+    assert raw("POST", f"{room.board}/items", b" " * (256 * 1024 + 1)) == 413
+
+
+def test_patch_accepts_only_content_fields(room) -> None:
+    _, note = room.call("POST", f"{room.board}/items", {"body": "mine"})
+    path = f"{room.board}/items/{note['id']}"
+    assert room.call("PATCH", path, {"author": "agent"})[0] == 400
+    assert room.call("PATCH", path, {"color": "zzz"})[0] == 400
+    code, changed = room.call("PATCH", path, {"body": "ours", "color": "rose"})
+    assert (code, changed["body"], changed["color"]) == (200, "ours", "rose")
+
+
+def test_viewed_does_not_emit_board_updated(room) -> None:
+    _pin(room.store)
+    watcher = FileChangeWatcher(room.srv.registry, interval_s=10.0)
+    assert room.call("POST", f"{room.board}/viewed")[0] == 200
+    assert watcher.poll_once() == []
+
+
+def test_note_expired_before_first_view_is_counted_unread(room) -> None:
+    old = utc_now() - timedelta(days=5)
+    _pin(room.store, title="Burned", now=old, expires_at=format_iso(old + timedelta(days=1)))
+    _, payload = room.call("GET", "/api/room")
+    assert payload["stations"][0]["counts"]["expired_unread"] == 1
+    room.call("POST", f"{room.board}/viewed")
+    _, payload = room.call("GET", "/api/room")
+    assert payload["stations"][0]["counts"]["expired_unread"] == 0
+
+
+def test_one_bad_station_leaves_the_rest_of_the_room(room) -> None:
+    skill = room.root / ".claude" / "skills" / "conclave-lumen-cro"
+    (skill / "memory").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: conclave-lumen-cro\n---\n", encoding="utf-8")
+    (skill / "memory" / "personality.md").write_text("# Lumen\n", encoding="utf-8")
+    (skill / "memory" / "avatar.yaml").write_text(
+        "format: modular_svg\nrecipe:\n  hair: mohawk-xxl\n", encoding="utf-8"
+    )
+    room.store.ensure_board("lumen-cro")
+    room.store.durable_path("lumen-cro").write_text("<<<<<<< HEAD\n{}", encoding="utf-8")
+    _pin(room.store, title="Fine")
+
+    code, payload = room.call("GET", "/api/room")
+    assert code == 200
+    by_id = {s["advisor"]: s for s in payload["stations"]}
+    assert by_id["lumen-cro"]["damaged"]["code"] == "board_damaged"
+    assert "lumen-cro.json" in by_id["lumen-cro"]["damaged"]["detail"]
+    assert by_id["lumen-cro"]["avatar_error"]["code"] == "avatar_damaged"
+    assert "hair" in by_id["lumen-cro"]["avatar_error"]["detail"]
+    assert by_id["lumen-cro"]["avatar"]["recipe"]  # a fallback figure still stands there
+    assert by_id["kai-cto"]["items"][0]["title"] == "Fine"
+    assert (by_id["kai-cto"]["damaged"], by_id["kai-cto"]["avatar_error"]) == (None, None)
+    code, answer = room.call("POST", f"/api/projects/{room.pid}/boards/lumen-cro/items", {"body": "x"})
+    assert code == 409 and answer["error"]["code"] == "board_damaged"
+
+
+def test_kit_is_served_from_the_engine_not_the_spec_folder(room) -> None:
+    assert "ops/specs" not in str(room.srv.svg1_kit_dir)
+    code, js = _req(f"{room.base}/assets/svg1-kit/svg1-kit.js")
+    assert code == 200 and "renderModularSvg" in js

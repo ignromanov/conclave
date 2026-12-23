@@ -1,0 +1,44 @@
+import { createContext, useContext } from 'react';
+import { isQuiet } from './words';
+import type { BoardData, BrokenStation, ProjectBoard, Room, Station, Team } from './types';
+import type { T } from './words';
+
+export type Dialog = { kind: 'item'; key: string; id: string } | { kind: 'new'; key: string } | { kind: 'archive'; key: string };
+
+/** A board somebody can write on: an advisor's, or the shared one of a project. */
+export interface Owner { key: string; path: string; pid: string; shared: boolean; data: BoardData }
+
+export interface World {
+  t: T; now: number; room: Room; only: boolean; present: boolean; team: string;
+  open(dialog: Dialog): void; go(place: { team?: string; focus?: string }): void;
+  reload(): Promise<void>; complain(error: unknown): void;
+}
+const Context = createContext<World | null>(null);
+export const WorldProvider = Context.Provider;
+export const useWorld = () => useContext(Context)!;
+
+export const stationKey = (s: { project_id: string; advisor: string }) => s.project_id + '/' + s.advisor;
+export const isWhole = (s: Station | BrokenStation): s is Station => !s.error;
+export const wholeBoard = (team: Team): ProjectBoard | null => (team.project_board && !team.project_board.error ? (team.project_board as ProjectBoard) : null);
+
+export const stationOwner = (s: Station): Owner => ({ key: stationKey(s), path: '/api/projects/' + s.project_id + '/boards/' + s.advisor, pid: s.project_id, shared: false, data: s });
+export const sharedOwner = (b: ProjectBoard): Owner => ({ key: b.project_id, path: '/api/projects/' + b.project_id + '/board', pid: b.project_id, shared: true, data: b });
+
+export function findOwner(room: Room, key: string): Owner | null {
+  const station = room.stations.filter(isWhole).find((s) => stationKey(s) === key);
+  if (station) return stationOwner(station);
+  const board = room.teams.map(wholeBoard).find((b) => b?.project_id === key);
+  return board ? sharedOwner(board) : null;
+}
+export const stationsOf = (room: Room, pid: string, only = false) =>
+  room.stations.filter(isWhole).filter((s) => s.project_id === pid && (!only || s.state.effective_state !== 'offline'));
+
+export const shownItems = (data: BoardData, present: boolean) => data.items.filter((it) => !present || !it.hidden_from_peers);
+
+export function nameOf({ room, t }: World, pid: string, by: string): string {
+  return by === 'user' ? t('you') : room.stations.find((s) => s.project_id === pid && s.advisor === by)?.name ?? by;
+}
+export function inkOf({ room }: World, pid: string, by: string): string {
+  return by === 'user' ? '#3b7fa0' : stationsOf(room, pid).find((s) => s.advisor === by)?.theme.accent ?? '#6c655c';
+}
+export const quietClass = (s: Station) => (isQuiet(s.state) ? ' quiet' : '');

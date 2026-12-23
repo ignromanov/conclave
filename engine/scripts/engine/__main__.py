@@ -82,7 +82,10 @@ def _warn_on_cross_tree_run() -> None:
         pass
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
+    """Every noun, unless *argv* names one of the light ones: then the nouns whose adapters load
+    pydantic are left out, since importing them would double the start of a call that never uses
+    them. Help and "invalid choice" therefore still list everything."""
     p = argparse.ArgumentParser(prog="engine")
     sub = p.add_subparsers(dest="noun", required=True)
     # Each cmd module exposes register(subparsers) adding its noun + verbs.
@@ -141,13 +144,22 @@ def _build_parser() -> argparse.ArgumentParser:
         pass
     else:
         eval_cmd.register(sub)
+    if argv and argv[0] in sub.choices:
+        return p
+    from engine.cmd import board
+    board.register(sub)
+    from engine.cmd import avatar
+    avatar.register(sub)
+    from engine.cmd import room
+    room.register(sub)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    _bootstrap_interpreter(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    _bootstrap_interpreter(argv)
     _warn_on_cross_tree_run()
-    parser = _build_parser()
+    parser = _build_parser(argv)
     # Usage errors (unknown noun/verb/flag) → argparse SystemExit(2) by design: POSIX usage-error
     # convention, intentional (B4-decided 2026-07-01) — NOT bash's blanket exit 1.
     args = parser.parse_args(argv)

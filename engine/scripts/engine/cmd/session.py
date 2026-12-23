@@ -49,6 +49,17 @@ def _close(args) -> int:
     except ValueError as e:
         print(f"close-session: {e}", file=sys.stderr)
         return 1
+    try:
+        from enginelib import paths
+        from enginelib.board.registry import RoomRegistry, read_project_meta
+
+        meta = read_project_meta(paths.repo_root())
+        if meta is not None and opts.advisor:
+            RoomRegistry().close_session(
+                meta.project_id, opts.advisor, opts.session_id, auto_state="done"
+            )
+    except (OSError, ValueError) as exc:
+        print(f"close-session: board not updated ({exc})", file=sys.stderr)
     return 0
 
 
@@ -127,6 +138,27 @@ def _checkpoint(args) -> int:
         print("checkpoint: no CLAUDE_CODE_SESSION_ID — this record is fenced to no session, "
               "so a concurrent session of the same advisor shares it", file=sys.stderr)
     print(f"{path}: {line}")
+    try:
+        from enginelib import paths
+        from enginelib.board import BoardStore
+        from enginelib.board.registry import RoomRegistry, read_project_meta
+        from enginelib.board.state import BURST_STATES
+
+        data_root = paths.repo_root()
+        meta = read_project_meta(data_root)
+        if meta is not None:
+            RoomRegistry().refresh_heartbeat(
+                meta.project_id, advisor, session_id or "", adopt=bool(session_id)
+            )
+        boards = BoardStore(data_root)
+        if boards.session_path(advisor).is_file():
+            view = boards.load_merged(advisor)
+            if view.state.source == "agent" and view.state.current in BURST_STATES:
+                boards.clear_expressive_state(
+                    advisor, session_id=session_id or None, keep_hold=True
+                )
+    except (OSError, ValueError) as exc:
+        print(f"checkpoint: board not updated ({exc})", file=sys.stderr)
     return 0
 
 

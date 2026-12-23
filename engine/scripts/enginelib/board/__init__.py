@@ -1,0 +1,61 @@
+"""enginelib.board — pure core for Conclave Corkboard Room (Spec 123)."""
+from enginelib.board.duration import (
+    duration_to_hours,
+    format_iso,
+    parse_duration,
+    parse_iso,
+    utc_now,
+)
+from enginelib.board.files import BoardDamagedError, TerritoryError
+from enginelib.board.models import (
+    DEFAULT_SESSION_TTL_HOURS,
+    ITEM_COLORS,
+    ITEM_KINDS,
+    ITEM_SCOPES,
+    MAX_SPEECH_CHARS,
+    SURFACE_CHOICES,
+    AvatarRef,
+    BoardEvent,
+    BoardItem,
+    BoardTheme,
+    ChecklistEntry,
+    DurableBoard,
+    LayoutRect,
+    MergedBoardView,
+    SessionBoard,
+    SessionState,
+    ViewerState,
+)
+from enginelib.board.store import BoardStore
+from enginelib.board.validators import check_no_secrets, validate_advisor_slug, validate_sketch_svg
+
+__all__ = [
+    "DEFAULT_SESSION_TTL_HOURS",
+    "ITEM_COLORS",
+    "ITEM_KINDS",
+    "ITEM_SCOPES",
+    "MAX_SPEECH_CHARS",
+    "SURFACE_CHOICES",
+    "AvatarRef",
+    "BoardDamagedError",
+    "BoardEvent",
+    "BoardItem",
+    "BoardStore",
+    "BoardTheme",
+    "ChecklistEntry",
+    "DurableBoard",
+    "LayoutRect",
+    "MergedBoardView",
+    "SessionBoard",
+    "SessionState",
+    "TerritoryError",
+    "ViewerState",
+    "check_no_secrets",
+    "duration_to_hours",
+    "format_iso",
+    "parse_duration",
+    "parse_iso",
+    "utc_now",
+    "validate_advisor_slug",
+    "validate_sketch_svg",
+]
