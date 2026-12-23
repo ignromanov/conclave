@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import socket
+import struct
 import threading
 import urllib.error
 import urllib.request
@@ -378,3 +380,22 @@ def test_kit_is_served_from_the_engine_not_the_spec_folder(room) -> None:
     assert "ops/specs" not in str(room.srv.svg1_kit_dir)
     code, js = _req(f"{room.base}/assets/svg1-kit/svg1-kit.js")
     assert code == 200 and "renderModularSvg" in js
+
+
+def test_browser_resetting_an_unused_connection_is_not_an_error(room, monkeypatch) -> None:
+    errors: list[object] = []
+    released = threading.Event()
+    shutdown_request = room.srv.shutdown_request
+
+    def shutdown_and_signal(request) -> None:
+        shutdown_request(request)
+        released.set()
+
+    monkeypatch.setattr(room.srv, "handle_error", lambda _request, client: errors.append(client))
+    monkeypatch.setattr(room.srv, "shutdown_request", shutdown_and_signal)
+    with socket.create_connection(room.srv.server_address[:2], timeout=5) as conn:
+        conn.sendall(b"GET /")  # the request line never finishes
+        # Linger 0: closing sends RST, as a browser does when it drops a connection.
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    assert released.wait(5)
+    assert errors == []

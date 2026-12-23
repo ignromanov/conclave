@@ -350,6 +350,14 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
 
+    def handle(self) -> None:
+        # Browsers open spare connections and reset the unused ones, while the request line is
+        # still being read, outside `_guarded`. A client that left is not a server error.
+        try:
+            super().handle()
+        except ConnectionError:
+            self.close_connection = True
+
     def _bound_port(self) -> int:
         return int(self.server.server_address[1])
 
