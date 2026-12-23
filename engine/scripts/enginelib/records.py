@@ -89,5 +89,10 @@ def find_lost_values(fm_text: str) -> list[str]:
 
 def check_file(path: Path) -> list[str]:
     """Findings for one markdown record. A file without frontmatter has nothing to lose."""
-    m = _FENCE_RE.match(Path(path).read_text(encoding="utf-8"))
-    return find_lost_values(m.group(1)) if m else []
+    text = Path(path).read_text(encoding="utf-8")
+    m = _FENCE_RE.match(text)
+    if m:
+        return find_lost_values(m.group(1))
+    if text.split("\n", 1)[0].rstrip() == "---":
+        return ["the frontmatter fence is never closed — a YAML reader finds no fields"]
+    return []

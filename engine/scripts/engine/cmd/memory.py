@@ -22,18 +22,17 @@ def _index(args) -> int:
     except ValueError as e:
         print(f"memory-index: {e}", file=sys.stderr)
         return 1
-    _report_lost_values()
+    _report_lost_values("memory-index")
     return 0
 
 
-def _report_lost_values() -> None:
-    """Report records the rebuild just indexed whose written value did not survive.
+def _report_lost_values(prog: str) -> None:
+    """Report every record whose written value did not survive, on behalf of *prog*.
 
-    #249 item 1 names two surfaces for a parse-check: the close, and "the post-commit
-    index rebuild". This is the second one, and it is the one that catches the case the
-    close cannot — a HAND edit to a record written days earlier, which is how
+    What it catches is a HAND edit to a record written days earlier, which is how
     `2026-09-14-sage-cto-117-mechanism-decided.md` came to carry `issues: [#26]` five days
-    after the writer stopped producing that shape.
+    after the writer stopped producing that shape. `engine session close` calls it because
+    every session runs the close; no protocol runs the index rebuild (#374).
 
     Three deliberate limits:
 
@@ -54,7 +53,7 @@ def _report_lost_values() -> None:
         print(f"CRIT: {msg}", file=sys.stderr)
     if found.crit:
         print(
-            f"memory-index: {len(found.crit)} record(s) lost a value — "
+            f"{prog}: {len(found.crit)} record(s) lost a value — "
             f"run `engine audit records` for the full report",
             file=sys.stderr,
         )
