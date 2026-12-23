@@ -28,16 +28,24 @@ def drawing_height(item: BoardItem, w: float) -> float:
     return round(w * ratio + (0 if item.frame == "sticker" else 60))
 
 
-def natural_size(item: BoardItem) -> tuple[float, float]:
+#: Average width of a letter on a card, by the lettering of the board, measured in the browser.
+_LETTER_W = {"serif": 9.6, "sans": 9.8, "mono": 12.0}
+
+
+def natural_size(
+    item: BoardItem, *, lettering: str = "serif", max_h: float = 420.0
+) -> tuple[float, float]:
     """Width by kind, height estimated from the content (the browser lays text out for real)."""
     if item.kind == "sketch_svg":
         w = 200.0 if item.frame == "sticker" else 380.0
         return w, min(420.0, max(80.0, drawing_height(item, w)))
     w = 290.0 if item.kind == "sticky" else 330.0
-    per_line = w / 11
-    texts = [item.title, *item.body.splitlines(), *(e.text for e in item.checklist or [])]
-    lines = sum(math.ceil(len(t) / per_line) for t in texts if t)
-    return w, min(420.0, max(110.0, 40.0 + 27.0 * lines))
+    letter = _LETTER_W.get(lettering, _LETTER_W["mono"])
+    # The sheet of style.css: 18 of padding on each side, 25 more for the box of a checklist line.
+    lines = sum(math.ceil(len(t) * letter / (w - 36)) for t in item.body.splitlines() if t)
+    lines += sum(math.ceil(len(e.text) * letter / (w - 61)) for e in item.checklist or [])
+    title = 34 * math.ceil(len(item.title) * 11 / (w - 36))
+    return w, min(max_h, max(110.0, 60.0 + title + 27.0 * lines))
 
 
 def overlap_area(a: LayoutRect, b: LayoutRect, *, gap: float = 0.0) -> float:
@@ -47,13 +55,13 @@ def overlap_area(a: LayoutRect, b: LayoutRect, *, gap: float = 0.0) -> float:
 
 
 def auto_place(
-    items: list[BoardItem], taken: list[LayoutRect], *, floor: float = SCENE_H
+    items: list[BoardItem], taken: list[LayoutRect], *, floor: float = SCENE_H, lettering: str = "serif"
 ) -> dict[str, LayoutRect]:
     """First free spot for each item, scanning rows from the top left; least overlap when full."""
     placed: dict[str, LayoutRect] = {}
     busy = list(taken)
     for item in items:
-        w, h = natural_size(item)
+        w, h = natural_size(item, lettering=lettering, max_h=floor - 2 * _MARGIN)
         z = 1 + max((r.z for r in busy), default=0)
         best: tuple[float, LayoutRect] | None = None
         for y in range(_MARGIN, int(floor - h) + 1, _STEP):
@@ -66,7 +74,7 @@ def auto_place(
                     break
             if best is not None and best[0] == 0:
                 break
-        assert best is not None  # natural_size keeps h far below either floor
+        assert best is not None  # max_h leaves room above either floor
         placed[item.id] = best[1]
         busy.append(best[1])
     return placed

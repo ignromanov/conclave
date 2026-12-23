@@ -50,11 +50,15 @@ try {
   assert.equal(await picture.evaluate((el) => el.naturalWidth), 20);
   step('an avatar made of pictures is shown');
 
+  const view = (name = 'View') => page.getByRole('button', { name, exact: true }).click();
+  await view();
   await page.locator('.lang').selectOption('ru');
   assert.equal(await page.locator('h1').textContent(), 'Пробковая комната');
   await page.reload();
   await page.getByRole('heading', { name: 'Пробковая комната' }).waitFor();
+  await view('Вид');
   await page.locator('.lang').selectOption('en');
+  await page.keyboard.press('Escape');
   step('the language switches and is remembered');
 
   await kai(alpha).click();
@@ -134,16 +138,28 @@ try {
   python('-m', 'engine', 'board', 'state', 'waiting', '--advisor', 'kai-cto', '--speech', 'Ship on Friday?');
   await page.locator('.live .say', { hasText: 'Ship on Friday?' }).waitFor({ timeout: 5000 });
   assert.equal(await page.locator('.live .sign .tag').textContent(), 'WAITING');
-  await page.locator('.top').getByText('Presentation mode').click();
+  await view();
+  await page.getByText('Presentation mode').click();
   await page.locator('.live .say').waitFor({ state: 'detached' });
-  await page.locator('.top').getByText('Presentation mode').click();
+  await page.getByText('Presentation mode').click();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.live').count(), 1);
   step('a new state shows up by itself; presentation mode hides the speech');
 
   await page.goBack();
   await kai(alpha).waitFor();
+  const ask = page.locator('.ask', { hasText: 'Ship on Friday?' });
+  assert.equal(await ask.count(), 1);
+  assert.match(await page.title(), /^\(1\) /);
+  await ask.click();
+  await page.locator('.live .say', { hasText: 'Ship on Friday?' }).waitFor();
+  await page.keyboard.press('Escape');
+  await kai(alpha).waitFor();
+  step('whoever waits for the operator is named on the wall, one click away');
   await kai(beta).click();
   await page.locator('.live', { hasText: 'Beta is on schedule' }).waitFor();
-  await page.getByRole('button', { name: 'Back' }).click();
+  const tab = (name) => page.locator('.boards').getByRole('button', { name, exact: true });
+  await tab('All projects').click();
   await page.locator('main [data-project="' + alpha.pid + '"]').click();
   await page.locator('.live .mate').first().waitFor();
   assert.equal(await page.locator('.live .mate').count(), 2);
@@ -151,6 +167,18 @@ try {
   await kai(alpha).waitFor();
   step('two advisors with one id keep their own boards; Back and Esc return to the wall');
   assert.equal(dirty(beta), '');
+
+  await kai(beta).click();
+  await page.locator('.live', { hasText: 'Beta is on schedule' }).waitFor();
+  await page.locator('.boards .lead').first().click();
+  await page.locator('.live .brief').waitFor();
+  assert.equal(await page.locator('.boards [aria-current=true]').count(), 1);
+  await page.keyboard.press('Escape');
+  await page.goto(url + '/#view=crowd&team=' + beta.pid);
+  await page.locator('.live .brief').waitFor();
+  await page.keyboard.press('Escape');
+  await kai(alpha).waitFor();
+  step('one bar leads from a board of one project to another; old stand-up links still open');
 
   await page.setViewportSize({ width: 390, height: 800 });
   await kai(alpha).click();

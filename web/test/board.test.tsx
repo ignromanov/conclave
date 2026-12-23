@@ -16,7 +16,7 @@ const station = (part: Partial<Station>): Station => ({
   avatar: { format: 'modular_svg', poses: null, recipe: null, custom_layers: [] }, avatar_error: null, ...part,
 });
 const show = (s: Station, world: Partial<World> = {}) => renderToStaticMarkup(
-  <WorldProvider value={{ t: translator('en'), now: Date.parse(stamp), room: { state_colors: {}, teams: [], stations: [s] }, only: false, present: false, team: 'all', open() {}, go() {}, reload: async () => {}, complain() {}, ...world }}><Personal station={s} live /></WorldProvider>);
+  <WorldProvider value={{ t: translator('en'), now: Date.parse(stamp), room: { state_colors: {}, teams: [], stations: [s] }, only: false, present: false, open() {}, go() {}, reload: async () => {}, complain() {}, ...world }}><Personal station={s} live /></WorldProvider>);
 
 describe('an advisor board', () => {
   it('gives a handle only to the notes of the operator', () => {

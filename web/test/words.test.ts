@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LOCALES } from '../src/locales.js';
 import type { Item, StationState } from '../src/types';
-import { dates, isQuiet, knownLang, said, since, translator, shortRole } from '../src/words';
+import { nextStep, dates, isQuiet, knownLang, said, since, translator, shortRole } from '../src/words';
 
 const en = translator('en'), ru = translator('ru');
 const NOW = Date.parse('2026-12-22T18:00:00Z');
@@ -77,4 +77,16 @@ it('shows the name of a role, not its whole description', () => {
   expect(shortRole('Chief Experience Officer — the display contract for every human-facing surface')).toBe('Chief Experience Officer');
   expect(shortRole('COO of Conclave Self')).toBe('COO of Conclave Self');
   expect(shortRole('Full-stack engineer')).toBe('Full-stack engineer');
+});
+
+describe('the next step on the wall', () => {
+  const list = (updated_at: string, author: string, ...lines: [string, boolean][]) =>
+    ({ author, updated_at, checklist: lines.map(([text, done]) => ({ text, done })) }) as unknown as Parameters<typeof nextStep>[0][number];
+  it('is the first open line of the checklist touched last', () => {
+    expect(nextStep([list('2026-12-22', 'agent', ['Old', false]), list('2026-12-23', 'agent', ['Done', true], ['Ship', false], ['Rest', false])])).toBe('Ship');
+  });
+  it('skips finished lists and the notes of the operator', () => {
+    expect(nextStep([list('2026-12-22', 'agent', ['Open', false]), list('2026-12-23', 'agent', ['Done', true]), list('2026-12-24', 'user', ['Mine', false])])).toBe('Open');
+    expect(nextStep([])).toBe('');
+  });
 });

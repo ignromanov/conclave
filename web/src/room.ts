@@ -9,8 +9,8 @@ export type Dialog = { kind: 'item'; key: string; id: string } | { kind: 'new'; 
 export interface Owner { key: string; path: string; pid: string; shared: boolean; data: BoardData }
 
 export interface World {
-  t: T; now: number; room: Room; only: boolean; present: boolean; team: string;
-  open(dialog: Dialog): void; go(place: { team?: string; focus?: string }): void;
+  t: T; now: number; room: Room; only: boolean; present: boolean;
+  open(dialog: Dialog): void; go(board: string): void;
   reload(): Promise<void>; complain(error: unknown): void;
 }
 const Context = createContext<World | null>(null);
