@@ -40,7 +40,7 @@ The lifecycle ritual is the enforcement mechanism for constitutions II and III:
 | Phase | Constitution enforced |
 |-------|-----------------------|
 | `start` — briefing load | II (cache rebuilt if stale; truth loaded before work) |
-| `start` — GH issue check | II (GH = source of truth for tasks; briefing is the cache) |
+| `processing` — GH issue check | II (GH = source of truth for tasks; briefing is the cache) |
 | `done` — feedback emission | III (every session contributes to the self-improvement loop) |
 | `done` — artifact filing | III (decisions/mentions/reflexion persisted before session closes) |
 | `done` — briefing regen trigger | II (cache will rebuild at next `start` from updated truth) |
@@ -49,48 +49,42 @@ The lifecycle ritual is the enforcement mechanism for constitutions II and III:
 
 ## The five skills
 
-The mandatory ritual is composed of three skills — `start`, `done` and the `feedback` emission
-`done` gates on — plus `handoff` when work is incomplete. In Conclave, all of them are
+The mandatory ritual is composed of four skills — `start`, `processing` before the first change, `done`
+and the `feedback` emission `done` gates on — plus `handoff` when work is incomplete. In Conclave, all of them are
 implemented as lifecycle skills — not agents. They carry no model; they are invocation-time
 protocols that any advisor runs.
 
 ```
-start → [work] → done → handoff (if incomplete)
-                      ├─ feedback (mandatory emission, gated)
-                      └─ retro (optional, every 3rd done)
-
-processing (operator-invoked router — reached from no other step)
+start → processing → [work] → done → handoff (if incomplete)
+                                   ├─ feedback (mandatory emission, gated)
+                                   └─ retro (optional, every 3rd done)
 ```
 
-`processing` was described here as the mandatory second step until 2026-09-08. It is reachable
-from nothing: `start` ends by naming `done`, and no command names `/conclave:processing`. The
-arrow that stood here was the diagram asserting a route the files do not contain — pinned since by
-`engine/scripts/tests/test_lifecycle_reachability.py`, which walks the mention graph out from
-`start` rather than counting mentions.
+`processing` is reached from `start` Step 3 since spec 125. Before that no command named it, and this
+page once drew an arrow the files did not contain; `engine/scripts/tests/test_lifecycle_reachability.py`
+walks the mention graph out from `start`, so the route cannot disappear silently again.
 
 ---
 
 ## team.start — Session initialization
 
-**Purpose:** Load the advisor's context window with the current state of the world before any
-work begins. Detect whether interrupted work should resume. Classify request scale.
+**Purpose:** Load what choosing a task needs, show it on one card, offer tasks and ask. Light by
+default since spec 125: the contracts, the issue match, the branch audit and the skill chain moved to
+`team.processing`, which runs once the task is known.
 
-**Inputs:** advisor name, optional `--resume <file>` flag.
+**Inputs:** advisor name; the operator's request, if the message already carries one.
 
 ### Steps
 
 | Step | What happens | Output |
 |------|-------------|--------|
-| **1. Load briefing** | `session_init.py --advisor <name>` runs: TTL-gated `engine lifecycle gh-fetch` + `engine lifecycle git-fetch`; briefing build-and-compare (`engine briefing build` always runs, writes only if content differs); resume scan; reflexion extract (last 3 sessions); overlay scan; feedback cadence check | Briefing loaded into context; resume/reflexion/overlay findings printed as prefixed lines |
-| **1b. Resume check** | If `checkpoint:` or `handoff:` lines in step 1 output → present with `AskUserQuestion` (Resume / Start new / Skip) | User confirms whether to continue interrupted work |
+| **1. Load what is fresh** | `session_init.py --advisor <name>` runs: TTL-gated `engine lifecycle gh-fetch` + `engine lifecycle git-fetch`; briefing build-and-compare (`engine briefing build` always runs, writes only if content differs); resume scan; reflexion extract (last 3 sessions); overlay scan; feedback cadence check | Briefing loaded into context; findings printed as prefixed lines |
+| **1a. First launch** | `first-launch: yes` → `first-launch-protocol.md` is read and replaces the steps below | New advisor bootstrapped |
+| **1b. Resume check** | `checkpoint:` and `handoff:` lines name unfinished work | A handoff is the first task offered |
 | **1c. Reflexion context** | Last 3 non-empty `reflexion:` values from prior sessions applied as priors | Advisor starts session aware of recent failure patterns |
-| **2. Tier detection** | Classify by signal: Quick (<30 min, opinion) / Feature (1–4h, clear scope) / Epic (multi-session, worktree) | Tier governs ceremony depth for all subsequent steps |
-| **3. GH issue check** | Quick: count open issues. Feature/Epic: full list + match request to existing issue + reconcile briefing Action Items vs GH | Open issues surfaced; mismatches flagged for cleanup in `done` |
-| **4. Startup audit** | Feature/Epic only: `engine status --branches` joins local branches, PR state and worktrees, and lists the DATA repo's uncommitted paths | One verdict per branch, with the cleanup command where it is safe |
-| **4.5. Wiki context** | Feature/Epic only: load domain context from knowledge wiki per advisor role | Richer context for advisory work |
-| **5. Skill routing** | Map task type to its skill chain | Skill chain identified before work starts |
-| **6. Create tasks** | Feature/Epic only: `TaskCreate` for each work item + mandatory `/team.done` as final task | Task list tracking the session |
-| **7. Present & confirm** | Render `▍`-framed start summary; `AskUserQuestion` for tier/chain confirmation | Session confirmed before work begins |
+| **1d. Boards** | New operator notes and comments are read | Named on the card |
+| **2. Card and question** | `▍`-framed card; up to three tasks through `AskUserQuestion`. Skipped when the operator's message already carries the request | The task is known |
+| **3. Hand over** | A quick question is answered; anything that changes files, decisions or plans goes to `team.processing` | — |
 
 **Constitution II gate at step 1:** `session_init.py` always runs the briefing rebuild
 (`engine briefing build`) before loading, and
@@ -116,20 +110,22 @@ never reached briefing build at all.
 
 ## team.processing — Work routing
 
-**Purpose:** Detect what kind of session this is (mode), then invoke the skill chain the request's
-type already carries from `start`. Invoked by the operator when routing is not already
-settled at `start` §5 — no lifecycle step routes into it.
+**Purpose:** Load the contracts the work is held to and set the work up: mode, tier, issue, branches,
+skill chain. `team.start` Step 3 routes here before the first change; a quick question skips it.
 
-**Inputs:** current request content; tier from `team.start`.
+**Inputs:** the task the operator picked.
 
 ### Steps
 
 | Step | What happens | Output |
 |------|-------------|--------|
-| **GH bind** | Match request to open GH issue from `start` step 3; if matched, set Project Board → `In Progress` | Session bound to a tracked issue |
-| **Mode detection** | Quick Answer / Working Session / Meeting / Execution | Mode determines ceremony |
-| **Type + tier carried** | Working Session only: type and tier were classified by `team.start` and are read here, not reclassified | Skill chain already identified |
-| **Skill invocation** | Invoke the skill chain carried from `start`, via Skill tool | Work proceeds under skill discipline |
+| **Contracts** | Eight contracts arrive by `!\`cat …\`` import | The rules are in context before the first change |
+| **1. Mode and tier** | Quick Answer / Working Session / Meeting / Execution; Quick / Feature / Epic | Governs which steps run |
+| **2. GitHub issue** | Open issues listed, the request matched; if matched, Project Board → `In Progress` | Session bound to a tracked issue |
+| **3. Branch audit** | Feature/Epic: `engine status --branches` joins local branches, PR state and worktrees, and lists the DATA repo's uncommitted paths | One verdict per branch, with the cleanup command where it is safe |
+| **4. Wiki context** | Feature/Epic, when the task needs domain knowledge | Domain context |
+| **5. Skill chain** | Task type mapped to its chain, invoked via the Skill tool | Work proceeds under skill discipline |
+| **6. Tasks** | Feature/Epic: `TaskCreate` per work item + `/team.done` as the final one | Task list tracking the session |
 
 **Ambiguity rule:** if two modes are equally plausible, `processing` does not pick silently. It
 surfaces the conflict via `AskUserQuestion` with the cost of misroute explained.
@@ -139,7 +135,7 @@ surfaces the conflict via `AskUserQuestion` with the cost of misroute explained.
 | Mode | Trigger | Action |
 |------|---------|--------|
 | Quick Answer | Opinion question, <30 min | Answer directly; no workflow; record any decision |
-| Working Session | "let's work on X", task | Type + tier carried from `start` → skill chain invoked |
+| Working Session | "let's work on X", task | Steps 2-6 → skill chain invoked |
 | Meeting | "team meeting", "discuss" | Route to the instance's facilitator slot, if hired |
 | Execution | "execute plan", `plan.md` present | `subagent-driven-development` |
 
@@ -336,14 +332,15 @@ Originally filed as feedback item `it-1` in `fb-1781159734-e51973`.
 ```
 /team.start
   ├─ session_init.py (briefing build-and-compare)   ← constitution II
-  ├─ resume check
-  ├─ tier detection
-  ├─ GH issue check (truth reconciliation)       ← constitution II
-  └─ skill routing
+  ├─ resume check, boards
+  └─ card → the operator picks a task
 
-/team.processing
-  ├─ GH bind
-  └─ mode → skill chain invocation (type/tier carried from team.start)
+/team.processing   (skipped by a quick question)
+  ├─ contracts
+  ├─ mode and tier
+  ├─ GH issue check (truth reconciliation)       ← constitution II
+  ├─ branch audit
+  └─ skill chain, task list
 
 [work]
 

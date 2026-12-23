@@ -30,7 +30,6 @@ import pytest
 from briefing.scans import (
     AdvisorScopeRequired,
     ScanCtx,
-    closeability,
     current_work,
     mentions,
     owed,
@@ -136,7 +135,7 @@ def test_the_star_flag_is_not_universal_under_instance_scope(two_owners: Path) -
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("module", [queue, closeability, mentions, owed],
+@pytest.mark.parametrize("module", [queue, mentions, owed],
                          ids=lambda m: m.__name__.rsplit(".", 1)[-1])
 def test_an_advisor_keyed_scan_refuses_instance_scope(two_owners: Path, module) -> None:
     """No file holds the union of five per-advisor caches, so there is nothing to read.

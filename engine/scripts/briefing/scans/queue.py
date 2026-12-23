@@ -1,7 +1,10 @@
 """scans/queue.py — section 4: My open queue (from gh-cache).
 
+A count of every open issue, then rows for p0 and p1 only (spec 125): the section is read at every
+session start, and the full list lives in GitHub.
+
 Port of briefing-build.sh lines 233-248.
-Reads the gh-cache snapshot for the advisor, formats all rows as a list.
+Reads the gh-cache snapshot for the advisor.
 No live gh calls.
 
 Enrichments (spec 084 Task 2.3):
@@ -13,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +25,18 @@ from enginelib.advisors import advisor_label
 
 # Matches the json fence written by gh-fetch.sh (same regex as _gh_cache.py).
 _JSON_FENCE_RE = re.compile(r"^```json\s*\n(.*?)\n```", re.DOTALL | re.MULTILINE)
+
+
+_PRIORITIES = ("p0", "p1", "p2")
+_URGENT = ("p0", "p1")
+_URGENT_SHOWN = 10
+#: Shown when nothing is p0 or p1, so a repo without priority labels does not read as empty.
+_RECENT_SHOWN = 5
+
+
+def _priority(item: dict) -> str:
+    names = {lbl["name"] for lbl in item.get("labels", [])}
+    return next((p for p in _PRIORITIES if p in names), "")
 
 
 def _age_label(updated_at: str) -> str:
@@ -144,26 +160,35 @@ def issue_identity(item: dict) -> str:
 
 
 def build(ctx: ScanCtx) -> str:
-    """Return markdown list of all open issues from gh-cache.
+    """Return the open-issue count by priority and the rows worth reading at a start.
 
-    Each line is enriched with repo prefix (#14) and issue age (#8).
+    Rows are p0 then p1; with neither, the most recently updated issues. Each row is enriched
+    with repo prefix (#14) and issue age (#8).
     Placeholder: _(no open issues for advisor:<id>)_
     """
     key = ctx.advisor_key
     cache_path = ctx.gh_cache_dir / f"{key}.md"
     items = read_items(cache_path, advisor=key)
 
-    lines = []
-    for item in items:
-        row = format_row(item)
-        if row:
-            lines.append(f"- {row}")
-
-    if not lines:
+    items = [it for it in items if format_row(it)]
+    if not items:
         return f"_(no open issues for {advisor_label(key)})_"
+
+    counts = Counter(_priority(it) for it in items)
+    parts = [f"{counts[p]} {p}" for p in _PRIORITIES if counts[p]]
+    if counts[""]:
+        parts.append(f"{counts['']} without a priority")
+    lines = [f"{len(items)} open: {', '.join(parts)}", ""]
+
+    urgent = [it for p in _URGENT for it in items if _priority(it) == p]
+    shown = urgent[:_URGENT_SHOWN] or sorted(
+        items, key=lambda it: it.get("updatedAt") or "", reverse=True)[:_RECENT_SHOWN]
+    lines += [f"- {format_row(it)}" for it in shown]
+    if len(urgent) > _URGENT_SHOWN:
+        lines.append(f"- _({len(urgent) - _URGENT_SHOWN} more p0/p1 not listed)_")
     if _snapshot_truncated(cache_path):
         lines.append(
-            f"- _(snapshot truncated at {len(lines)} — more open issues exist; "
+            f"- _(snapshot truncated at {len(items)} — more open issues exist; "
             f"the count above is a floor, not the queue)_"
         )
     return "\n".join(lines)

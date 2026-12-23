@@ -21,7 +21,6 @@ from typing import Protocol
 
 from briefing.scans import (
     ScanCtx,
-    closeability,
     code_repo,
     current_work,
     decisions,
@@ -77,11 +76,10 @@ SECTIONS: tuple[Section, ...] = (
     Section("drift", drift, "drift"),
     Section("interrupted", interrupted, "interrupted"),
     Section("plans", plans, "plans"),
-    Section("closeability", closeability, "closeability"),
     Section("code_repo", code_repo, "code-repo"),
 )
 
 # The two keys every caller adds that are not sections: who the briefing is for, and when it
-# was built. Named here so "17 keys, 15 scans" is a stated fact rather than a discrepancy
+# was built. Named here so "16 keys, 14 scans" is a stated fact rather than a discrepancy
 # someone has to re-derive (it cost this plan a wrong count for its whole first draft).
 META_KEYS: tuple[str, ...] = ("advisor", "generated_at")
