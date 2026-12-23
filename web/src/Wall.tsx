@@ -12,7 +12,7 @@ export function Wall({ team }: { team: Team }) {
   const here = t('project.here', { n: all.filter((s) => s.state.effective_state !== 'offline').length, total: all.length });
   return <section className="project">
     <header><h2>{team.name}</h2><p>{here}</p>
-      {all.filter((s) => needsYou(s.state)).map((s) => <button key={s.advisor} className="ask" type="button" onClick={() => go(stationKey(s))}
+      {all.filter((s) => needsYou(s)).map((s) => <button key={s.advisor} className="ask" type="button" onClick={() => go(stationKey(s))}
         style={{ '--c': room.state_colors[s.state.effective_state] } as CSSProperties}><b>{s.name}</b> {!present && s.state.speech || t('state.' + s.state.effective_state)}</button>)}
     </header>
     <div className={board ? 'crew' : 'crew alone'}>
