@@ -16,6 +16,8 @@ from evals.runner import (
 )
 from evals.traps import Trap
 
+pytestmark = pytest.mark.heavy
+
 REPO = pathlib.Path(__file__).resolve().parents[4]
 STUB = pathlib.Path(__file__).resolve().parent / "stub_agent.py"
 

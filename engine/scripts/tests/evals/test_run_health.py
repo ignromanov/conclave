@@ -29,9 +29,13 @@ import json
 import subprocess
 import sys as _sys
 
+import pytest
+
 from engine.cmd import eval as evalcmd
 from engine.cmd.eval import _run
 from tests.evals.test_run_containment import _args, _preregistered_data_root
+
+pytestmark = pytest.mark.heavy
 
 # A 429 in the shape the CLI actually emitted: `subtype: success` and `is_error: true` together.
 # Written as a literal rather than a fixture so a future CLI change to this envelope shows up here

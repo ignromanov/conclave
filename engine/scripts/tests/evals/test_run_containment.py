@@ -12,10 +12,13 @@ import json
 import subprocess
 import sys as _sys
 
+import pytest
 import yaml
 
 from engine.cmd.eval import SCORER_RELPATHS, _run
 from evals.prereg import fingerprint
+
+pytestmark = pytest.mark.heavy
 
 # [0]=evals [1]=tests [2]=scripts [3]=engine [4]=repo root — same convention as test_fixture.py
 REPO = __import__("pathlib").Path(__file__).resolve().parents[4]

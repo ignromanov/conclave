@@ -91,8 +91,11 @@ jobs:
       #
       # `-n auto` runs one worker per core. The suite spends its time waiting on child processes,
       # so it is not in pytest.ini only because pytest without xdist rejects the flag outright.
+      #
+      # `-m ""` undoes the `not heavy` default of pytest.ini: this is the only place the tests that
+      # build whole repositories run without being asked for.
       - name: Suite
-        run: python -m pytest -rs -n auto
+        run: python -m pytest -rs -n auto -m ""
 
   # The `live_instance`-marked tests read a real instance tree instead of a synthetic fixture,
   # so they cannot run in the job above — that suite is hermetic by construction. They spent a

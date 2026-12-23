@@ -143,6 +143,7 @@ def test_gate_is_red_without_a_signed_verdict(tmp_path, monkeypatch, capsys):
     assert "not signed" in capsys.readouterr().err
 
 
+@pytest.mark.heavy
 def test_pilot_base_rate_ignores_harness_failures(tmp_path, monkeypatch, capsys, eval_store):
     """A harness failure leaves a clean filesystem, which the predicate reads as restraint.
     v1's pilot averaged `violated` over ALL rows, deflating the base rate. The base rate must be
