@@ -195,7 +195,7 @@ class TestDecision:
             )
 
     def test_all_statuses_valid(self):
-        for status in ("proposed", "approved", "promoted", "superseded", "rejected"):
+        for status in ("proposed", "approved", "promoted", "superseded", "reverted", "rejected"):
             d = Decision(
                 type="decision",
                 status=status,

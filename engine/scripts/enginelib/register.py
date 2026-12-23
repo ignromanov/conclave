@@ -29,12 +29,26 @@ def discover_advisors(roster_dir: Path) -> list[str]:
     return sorted(registry_advisors(roster_dir))
 
 
+_BLOCK_SCALAR_RE = re.compile(r"[>|][+-]?\d?")
+# "e.g." and its kind end in a full stop without ending the sentence.
+_SENTENCE_END_RE = re.compile(
+    r"(?<=[.!?])(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\betc\.)(?<!\bvs\.)(?<!\bincl\.)\s+")
+
+
+def _description_line(raw_yaml: str) -> str | None:
+    """The `description:` line as written, for frontmatter PyYAML refuses or misreads."""
+    m = re.search(r"^description:[ \t]*(.+)$", raw_yaml, re.MULTILINE)
+    value = m.group(1).strip() if m else ""
+    return None if not value or _BLOCK_SCALAR_RE.fullmatch(value) else value
+
+
 def advisor_role(agent_file: Path) -> str:
     """Return the first sentence of the agent .md description, or '—' if absent.
 
     Parses YAML frontmatter (or bare YAML metadata stubs) via ``yaml.safe_load`` so folded
     (``>-``) and literal (``|``) block scalars resolve to their real text rather than leaking
-    the block indicator into the table cell (#80).
+    the block indicator into the table cell (#80). An unquoted colon or a leading `[` is not
+    valid YAML for a string, yet people write both, so such a description is read as a line.
 
     DELIBERATE DEVIATION from bash: the bash ``|| echo "—"`` fallback was dead code
     (the pipe always exits 0, so empty string "" was returned on a missing file or
@@ -61,17 +75,17 @@ def advisor_role(agent_file: Path) -> str:
         return "—"
     try:
         data = yaml.safe_load(raw_yaml)
-    except yaml.YAMLError:
-        return "—"
-    if not isinstance(data, dict):
-        return "—"
-    desc = data.get("description")
+    except (yaml.YAMLError, ValueError):  # ValueError: a date such as 2026-13-45
+        data = None
+    desc = data.get("description") if isinstance(data, dict) else None
+    if not isinstance(desc, str):
+        desc = _description_line(raw_yaml)
     if desc is None:
         return "—"
-    cleaned = " ".join(str(desc).split()).replace('"', "").replace("|", "").strip()
+    cleaned = " ".join(desc.split()).replace('"', "").replace("|", "").strip()
     if not cleaned:
         return "—"
-    first_sentence = re.split(r"(?<=[.!?])\s+", cleaned, maxsplit=1)[0].strip()
+    first_sentence = _SENTENCE_END_RE.split(cleaned, maxsplit=1)[0].strip()
     return first_sentence or "—"
 
 

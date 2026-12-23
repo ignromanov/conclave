@@ -1,6 +1,8 @@
 """`engine knowledge autoload` / `rotation-worklist` (spec 110 rotation slice, GH#369)."""
 from __future__ import annotations
 
+import json
+
 from tests.cmd.helpers import run_engine
 
 
@@ -52,3 +54,33 @@ def test_autoload_check_names_a_non_mapping_ceiling_block(tmp_path):
     r = run_engine("knowledge", "autoload", "--check", env=env)
     assert r.returncode == 1 and "knowledge.autoload_ceilings" in r.stderr
     assert "Traceback" not in r.stderr
+
+
+def _gh(monkeypatch, states):
+    """`states`: repo -> {number: state}, or None for a repo gh cannot read."""
+    import subprocess
+
+    from engine.cmd import knowledge
+
+    monkeypatch.setattr("enginelib.lifecycle.gh_fetch.resolve_repos", lambda _o: list(states))
+    monkeypatch.setattr("enginelib.roster.roster_get", lambda _k: "o")
+
+    def _run(cmd, **_kw):
+        rows = states[cmd[cmd.index("-R") + 1]]
+        if rows is None:
+            return subprocess.CompletedProcess(cmd, 1, "", "boom")
+        listed = [{"number": n, "state": s} for n, s in rows.items()] if cmd[1] == "issue" else []
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(listed), "")
+
+    monkeypatch.setattr(knowledge.subprocess, "run", _run)
+    return knowledge._gh_states()
+
+
+def test_a_number_that_differs_across_repos_has_no_state(monkeypatch):
+    states, _ = _gh(monkeypatch, {"o/a": {5: "CLOSED", 6: "CLOSED"}, "o/b": {5: "OPEN"}})
+    assert states == {6: "CLOSED"}
+
+
+def test_one_unreadable_repo_makes_every_state_unread(monkeypatch):
+    states, line = _gh(monkeypatch, {"o/a": {5: "CLOSED"}, "o/b": None})
+    assert states is None and "o/b" in line

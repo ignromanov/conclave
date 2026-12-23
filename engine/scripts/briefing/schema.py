@@ -110,7 +110,7 @@ class Decision(BaseModel, frozen=True):
     """agent-memory/advisors/decisions/ — status adds `rejected` vs spec 077."""
 
     type: Literal["decision"]
-    status: Literal["active", "proposed", "approved", "promoted", "superseded", "rejected"]
+    status: Literal["active", "proposed", "approved", "promoted", "superseded", "reverted", "rejected"]
     owner: str | None = None
     by: str | None = None
     created: date | None = None

@@ -90,15 +90,17 @@ live peer lands in its current turn. In order:
    the base tool list until loaded through `ToolSearch` — and a contract cannot know which
    harness runs it, so check your own tool list rather than assuming; and never poll
    `ListAgents` in a loop, which burns a turn per iteration.
-2. **Online → `SendMessage`**, addressed by the live row's address, never by a bare name: an
-   offline row days old can carry the same name as the live peer, and a send by name then
-   fails (measured 2026-09-23). Write no mention. Write one `hot.md` line — the file-half, and
-   the line a later count compares against the mentions' own `(priority: …)` lines:
+2. **Online → `SendMessage`**, to the address `ListAgents` prints on the live row, never by a
+   bare name: an offline row days old can carry the same name as the live peer, and a send by
+   name then fails (measured 2026-09-23). Read the result: a message reported as held, refused or
+   not delivered was not sent, so go to step 3. Delivered → write no mention, but one `hot.md`
+   line, the file-half. A later count compares `(live)` lines, in `hot.md` and
+   `hot-archive.md` both, with mention *files*: only p0 and p1 mentions reach `hot.md`.
    ```bash
    python -m engine memory hot-append --section watch --advisor <from> \
      --line "[<from>→<to>] <topic> (live)"
    ```
-3. **Offline, the send failed, or the tools are not in this session → `engine mention create`**
+3. **Offline, the send failed or was held, or the tools are not in this session → `engine mention create`**
    (`/conclave:done` step 3). A session with no `SendMessage` and no `ToolSearch` says so to the
    operator, who can relay the one line that matters now; the mention still carries all of it.
 

@@ -168,7 +168,7 @@ def test_the_audit_is_registered_under_its_own_name(name):
 
 
 def test_unused_data_repo_with_zero_issues_is_skipped(monkeypatch, capsys):
-    """GH#399: paired DATA repo with 0 issues and 0 advisor labels produces no WARN."""
+    """GH#399: a paired DATA repo with 0 issues produces no WARN, even after a hire labelled it."""
     from engine.cmd import audit as audit_cmd
     from enginelib import gh
 
@@ -180,7 +180,7 @@ def test_unused_data_repo_with_zero_issues_is_skipped(monkeypatch, capsys):
     )
     monkeypatch.setattr(
         gh, "list_labels",
-        lambda r: ["advisor:forge-chro", "advisor:sage-cto"] if r == "o/code" else [],
+        lambda r: ["advisor:forge-chro", "advisor:sage-cto"] if r == "o/code" else ["advisor:sage-cto"],
     )
     monkeypatch.setattr(gh, "has_any_issues", lambda _r: False)
     monkeypatch.setattr(gh, "open_issue_label_counts", lambda _r: ({}, False))
@@ -193,7 +193,7 @@ def test_unused_data_repo_with_zero_issues_is_skipped(monkeypatch, capsys):
 
 
 def test_data_repo_with_issues_or_explicit_repo_is_not_skipped(monkeypatch, capsys):
-    """GH#399: skip applies only when paired, 0 issues, 0 advisor labels, and no --repo."""
+    """GH#399: skip applies only when paired, 0 issues, and no --repo."""
     from engine.cmd import audit as audit_cmd
     from enginelib import gh
 

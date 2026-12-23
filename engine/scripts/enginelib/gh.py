@@ -187,10 +187,10 @@ def has_any_issues(repo: str) -> bool:
 def closed_issue_and_pr_numbers(repo: str) -> set[int]:
     """Return the union of closed issue numbers and merged PR numbers on *repo*."""
     issues_raw = _run_gh([
-        "issue", "list", "-R", repo, "--state", "closed", "--limit", "500", "--json", "number",
+        "issue", "list", "-R", repo, "--state", "closed", "--limit", "1000", "--json", "number",
     ])
     prs_raw = _run_gh([
-        "pr", "list", "-R", repo, "--state", "merged", "--limit", "500", "--json", "number",
+        "pr", "list", "-R", repo, "--state", "merged", "--limit", "1000", "--json", "number",
     ])
     nums = {int(row["number"]) for row in json.loads(issues_raw) if "number" in row}
     nums |= {int(row["number"]) for row in json.loads(prs_raw) if "number" in row}

@@ -312,3 +312,25 @@ def test_every_status_the_schema_allows_is_reachable_through_triage():
 
     assert _VALID_STATUSES == frozenset(typing.get_args(Status)), (
         "triage accepts a different status set than the schema validates")
+
+
+# ---------------------------------------------------------------------------
+# Gate — the retrospective runs while the review can still take its findings (#378)
+# ---------------------------------------------------------------------------
+
+
+def test_the_retrospective_precedes_the_emission_everywhere_the_order_is_written():
+    arch = REPO_ROOT / "docs/architecture/lifecycle.md"
+    for path in (DONE, arch):
+        orders = [ln for ln in path.read_text(encoding="utf-8").splitlines()
+                  if "Reflexion" in ln and ln.count("→") >= 3]
+        assert orders, f"{path.name} no longer states the execution order"
+        for ln in orders:
+            assert "Feedback emission" in ln, f"{path.name}: a second, partial order: {ln}"
+            assert ln.index("Lifecycle Retrospective") < ln.index("Feedback emission"), ln
+
+
+def test_the_emission_commands_refuse_an_unset_engine_root():
+    text = DONE.read_text(encoding="utf-8")
+    uses = text.count('python3 "$PLUGIN_ROOT/')
+    assert uses and text.count(': "${PLUGIN_ROOT:?') == uses

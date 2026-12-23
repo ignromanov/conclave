@@ -77,13 +77,13 @@ def _rename(args) -> int:
 def _label(args) -> int:
     """Ensure `advisor:<id>` exists on every repo in scope (#153). Idempotent.
 
-    Scope is the resolver `audit advisor-labels` measures with, so hire creates the label on
-    exactly the boards the audit checks. Exit 0 all present, 1 a repo failed or bad id,
+    Scope is the resolver `audit advisor-labels` measures with. A DATA repo with no issues gets
+    the label too: every new instance starts there, and `gh issue create --label` aborts on a
+    label that does not exist, so its first issue would fail. Exit 0 all present, 1 a repo failed or bad id,
     2 no repo scope (refused, never widened — #50).
     """
     from enginelib import gh
     from enginelib.advisors import advisor_label
-    from enginelib.audit import advisor_labels as advisor_labels_audit
     from enginelib.lifecycle.gh_fetch import resolve_repos
     from enginelib.roster import roster_get
 
@@ -98,25 +98,11 @@ def _label(args) -> int:
               file=sys.stderr)
         return 2
 
-    owner = (roster_get("github.owner") or "").strip()
-    ai_repo = (roster_get("github.ai_repo") or "").strip()
-    ai_repo_slug = ai_repo if "/" in ai_repo else (f"{owner}/{ai_repo}" if owner and ai_repo else "")
-
     label = advisor_label(args.id)
     failed = 0
     for repo in repos:
         try:
-            existing_labels = gh.list_labels(repo)
-            if (
-                not args.repo
-                and advisor_labels_audit.is_unused_ai_repo(
-                    repo, repos, ai_repo_slug, existing_labels, False
-                )
-                and not gh.has_any_issues(repo)
-            ):
-                print(f"skipped\t{repo}\t0 issues (DATA repo)")
-                continue
-            if label in existing_labels:
+            if label in gh.list_labels(repo):
                 print(f"exists\t{repo}\t{label}")
                 continue
             gh.create_label(repo, label)

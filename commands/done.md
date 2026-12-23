@@ -19,6 +19,11 @@ description: >-
 
 ## Closing the session
 
+**Execution order**: Infra → Lifecycle Retrospective → Feedback emission → artifacts → Reflexion → hot.md → `engine session close` → commit
+
+Infra and the Retrospective are described further down and run first: the retrospective quotes
+Infra's output, and its findings are items of the review that the next phase finalizes.
+
 ### Phase: Feedback emission
 
 **MANDATORY** — every advisor emits a work review via `/conclave:feedback` before filing
@@ -26,6 +31,7 @@ session artifacts. This is the single feedback channel (spec 086).
 
 ```bash
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-${CONCLAVE_ENGINE_ROOT%/engine}}"
+: "${PLUGIN_ROOT:?no engine root — export CONCLAVE_ENGINE_ROOT (the engine/ dir) or CLAUDE_PLUGIN_ROOT}"
 python3 "$PLUGIN_ROOT/engine/scripts/feedback/feedback_emit.py" \
   --agent <advisor-slug> \
   --agent-type advisor \
@@ -33,11 +39,12 @@ python3 "$PLUGIN_ROOT/engine/scripts/feedback/feedback_emit.py" \
   --skill-version sha256:<12-hex>
 ```
 
-Fill `items[]` (cap 3–5, `evidence` mandatory — including any **Lifecycle Retrospective** findings, collected *here* before finalizing!), then **finalize** — which validates the
+Fill `items[]` (cap 3–5, `evidence` mandatory, **Lifecycle Retrospective** findings included), then **finalize** — which validates the
 review against the schema and flips `_draft` only if it passes:
 
 ```bash
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-${CONCLAVE_ENGINE_ROOT%/engine}}"
+: "${PLUGIN_ROOT:?no engine root — export CONCLAVE_ENGINE_ROOT (the engine/ dir) or CLAUDE_PLUGIN_ROOT}"
 python3 "$PLUGIN_ROOT/engine/scripts/feedback/feedback_emit.py" --finalize ops/feedback/<today>/<your-file>.md
 ```
 
@@ -340,7 +347,7 @@ Zero new instrumentation for what is covered; what is not covered is missing, no
 
 ### When
 
-After Study phase, before Reflexion. Non-blocking.
+First, before the Lifecycle Retrospective. Non-blocking.
 
 ### Script
 
@@ -394,9 +401,9 @@ Structured self-review of the **lifecycle infrastructure itself** through this s
 
 ### When
 
-**Execution order**: Study → Infra → **Lifecycle Retrospective** → Reflexion → hot.md → `engine session close`. Runs every session — non-blocking.
+After Infra and before **Feedback emission** (order at the top of this checklist). Runs every session — non-blocking.
 
-Rationale for slot: Infra's exit-codes are the outputs the **stuck** prompt quotes; Reflexion (the one-sentence post-mortem persisted to session frontmatter) can then quote the highest-leverage Retrospective finding. Documentation order matches execution order — Study → Infra → Lifecycle Retrospective → Reflexion → hot.md.
+Rationale for slot: Infra's exit-codes are the outputs the **stuck** prompt quotes; Reflexion (the one-sentence post-mortem persisted to session frontmatter) can then quote the highest-leverage Retrospective finding. It precedes Feedback emission because a finalized review is closed to further edits: a finding made after the gate has nowhere to go (#378).
 
 ### The six prompts
 
@@ -470,7 +477,7 @@ improves next-session performance without retraining (+11% accuracy on HumanEval
 
 ### When
 
-After the Lifecycle Retrospective phase, before `engine session close` is invoked.
+After Feedback emission, before `engine session close` is invoked.
 
 ### What
 

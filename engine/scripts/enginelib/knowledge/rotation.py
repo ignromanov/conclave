@@ -11,7 +11,11 @@ from dataclasses import dataclass
 from typing import Literal
 
 _HEADING = re.compile(r"^(##|###) (.*)$")
-_REF = re.compile(r"(?<![\w/])(?:GH|PR )?#(\d{1,5})\b")
+# `#12/#13` is two refs; `owner/repo#12` is not a ref to this instance's own numbers.
+_REF = re.compile(r"(?:(?<![\w/])|(?<=\d/))(?:GH|PR ?)?#(\d{1,5})\b")
+# Cited work the number table cannot answer for: another repo's ref, or an issue/PR URL.
+_OTHER_REF = re.compile(
+    r"github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/\d+|[\w.-]*\w#\d{1,5}\b")
 _CLOSED = re.compile(r"\b(closed|merged|retired|shipped|superseded|done)\b|✅", re.I)
 _MARKERS = ("⛔", "⚠️", "corrected", "superseded", "refuted",
             "Устарело", "Исправлено", "опровергнуто", "Разворот", "Обновлено")
@@ -27,6 +31,7 @@ class Block:
     size: int  # bytes, heading included
     refs: tuple[int, ...]
     corrections: int
+    unresolved: int = 0  # refs cited in a form whose state is never asked for
 
 
 @dataclass(frozen=True)
@@ -47,7 +52,8 @@ def blocks(text: str) -> list[Block]:
         if body or heading != "(preamble)":
             refs = tuple(dict.fromkeys(int(n) for n in _REF.findall(body)))
             marks = sum(body.count(m) for m in _MARKERS)
-            out.append(Block(heading, start, len(body.encode()), refs, marks))
+            other = len(_OTHER_REF.findall(_REF.sub("", body)))
+            out.append(Block(heading, start, len(body.encode()), refs, marks, other))
 
     for i, line in enumerate(text.splitlines(keepends=True), start=1):
         m = _HEADING.match(line.rstrip("\n"))
@@ -70,7 +76,7 @@ def classify(block: Block, states: dict[int, str] | None) -> Row:
     self_closed = bool(_CLOSED.search(block.heading))
     # An unread ref may be the open remainder a "closed" heading still carries, so a heading's
     # own claim never outranks a reading that did not happen.
-    if block.refs and (states is None or any(s is None for s in known.values())):
+    if block.unresolved or any(s is None for s in known.values()):
         claim = "heading says closed, but " if self_closed else ""
         return Row(block, "unknown", claim + "cites refs whose state could not be read")
     all_closed = bool(block.refs) and all(s in ("CLOSED", "MERGED") for s in known.values())

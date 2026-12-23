@@ -12,13 +12,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-#: Claude Code memory docs: imports nest at most five hops deep.
-MAX_IMPORT_DEPTH = 5
+#: Claude Code memory docs: "a maximum depth of four hops".
+MAX_IMPORT_DEPTH = 4
 ENTRY_POINTS = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
 
 _FENCE = re.compile(r"^```.*?^```[^\n]*$", re.S | re.M)
 _INLINE = re.compile(r"`[^`\n]*`")
 _IMPORT = re.compile(r"(?:^|(?<=\s))@([^\s`]+)")
+#: What pathlib raises on text that is not a usable path: an unknown `~user` or a symlink loop
+#: (RuntimeError), a NUL byte (ValueError), a name too long or a dangling link (OSError).
+_NOT_A_PATH = (OSError, RuntimeError, ValueError)
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,20 @@ def has_paths_frontmatter(text: str) -> bool:
     return end != -1 and any(ln.startswith("paths:") for ln in text[4:end].splitlines())
 
 
+def _rule_files(rules: Path) -> list[Path]:
+    """Every `.md` under `rules`, through symlinked directories too (`rglob` skips those)."""
+    walked: set[Path] = set()
+    out: list[Path] = []
+    for here, dirs, files in os.walk(rules, followlinks=True):
+        real = Path(os.path.realpath(here))
+        if real in walked:
+            dirs.clear()  # a link back up the tree
+            continue
+        walked.add(real)
+        out += [Path(here) / name for name in files if name.endswith(".md")]
+    return sorted(out)
+
+
 def autoload_set(project_root: Path) -> list[Loaded]:
     seen: set[Path] = set()
     out: list[Loaded] = []
@@ -48,28 +65,33 @@ def autoload_set(project_root: Path) -> list[Loaded]:
     def visit(p: Path, via: str, depth: int) -> None:
         try:
             real = p.resolve()
-        except OSError:
-            return
-        # A name that is not a file is not an import: `@vera-cto` in prose resolves to nothing.
-        if real in seen or not real.is_file():
+            # A name that is not a file is not an import: `@vera-cto` in prose is just a name.
+            if real in seen or not real.is_file():
+                return
+            data = real.read_bytes()
+        except _NOT_A_PATH:
             return
         seen.add(real)
-        data = real.read_bytes()
         rel = os.path.relpath(p, project_root)
         out.append(Loaded(real, rel, len(data), via))
         if depth >= MAX_IMPORT_DEPTH:
             return
         for target in imports_in(data.decode("utf-8", errors="replace")):
-            tp = Path(target).expanduser()
+            try:
+                tp = Path(target).expanduser()
+            except _NOT_A_PATH:
+                continue
             visit(tp if tp.is_absolute() else p.parent / tp, f"@import from {rel}", depth + 1)
 
     for entry in ENTRY_POINTS:
         visit(project_root / entry, "entry", 0)
-    rules = project_root / ".claude" / "rules"
-    if rules.is_dir():
-        for rule in sorted(rules.rglob("*.md")):
-            if not has_paths_frontmatter(rule.read_text(encoding="utf-8", errors="replace")):
-                visit(rule, "rule", 0)
+    for rule in _rule_files(project_root / ".claude" / "rules"):
+        try:
+            scoped = has_paths_frontmatter(rule.read_text(encoding="utf-8", errors="replace"))
+        except _NOT_A_PATH:
+            continue
+        if not scoped:
+            visit(rule, "rule", 0)
     return out
 
 
@@ -106,7 +128,7 @@ def check_ceilings(
     for rel, ceiling in sorted(ceilings.items()):
         try:
             real: Path | None = (project_root / rel).resolve()
-        except OSError:
+        except _NOT_A_PATH:
             real = None
         hit = by_real.get(real) if real is not None else None
         if hit is None:

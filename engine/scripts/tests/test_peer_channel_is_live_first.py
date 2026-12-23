@@ -90,7 +90,14 @@ def test_the_absent_tool_path_is_named():
     s = _section()
     assert "`ToolSearch`" in s, "the load path for a deferred tool must be named"
     assert "never poll" in s
-    assert "operator" in s, "with no tool at all, the fallback must say who is told"
+    assert re.search(r"no `ToolSearch` says so to the\s+operator", s), (
+        "with no tool at all, the fallback must say who is told")
+
+
+def test_a_held_message_falls_back_to_a_mention():
+    step2, step3 = _section().split("\n2. ")[1].split("\n3. ")
+    assert "held" in step2 and "step 3" in step2, "a message nobody received still needs a mention"
+    assert "was held" in step3.split("→")[0]
 
 
 def test_a_bare_name_is_not_an_address():

@@ -153,3 +153,9 @@ def test_gate_reddens_when_the_producer_is_removed(keys: set[str]) -> None:
         "removing the first-launch emission left the gate green — it is not measuring "
         "the thing it names."
     )
+
+
+def test_start_tells_a_breach_from_a_check_that_did_not_run():
+    start = (Path(__file__).resolve().parents[3] / "commands/start.md").read_text(
+        encoding="utf-8")
+    assert "memory: warning" in start, "both shapes of the `memory:` line must be named"
