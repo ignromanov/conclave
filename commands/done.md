@@ -92,6 +92,8 @@ Complete `/conclave:feedback` before continuing. The gate is the
      [--ref-session <session-id>] [--ref-decision <slug>] [--ref-issue AI#N]
    ```
 
+3b. **(Optional, non-blocking — Corkboard Room)** Before closing, if your board is active, refresh your status/priorities card (`current front`, `next priorities`, `overall status`) via `skills/advisor-board/SKILL.md` (`python3 -m engine board pin --replace <id>` or `edit`) and optionally leave at most one closing observation or reaction. If the operator owes you an answer, leave `board state waiting --speech "<question>"`: it stays on the wall after close. If the project's standing changed, rewrite the shared summary (`python3 -m engine board summary --as <advisor-id>`).
+
 4. Close the session:
    ```bash
    python -m engine session close \

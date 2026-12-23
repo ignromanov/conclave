@@ -1,0 +1,216 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from 'react';
+import { renderModularSvg } from '@kit';
+import { call } from './api';
+import { inkOf, nameOf, quietClass, sharedOwner, shownItems, stationKey, stationOwner, stationsOf, useWorld, wholeBoard } from './room';
+import type { Owner } from './room';
+import { safeLayer, safeSvg } from './sanitize';
+import type { Item, Station, Team, Theme } from './types';
+import { dates, past, said, shortRole, since } from './words';
+
+const SCENE = { w: 1600, h: 900, floor: 600 };
+const MAX_LINES = 9;
+const BASE: Record<string, string> = { cork: '#cba06b', kraft: '#c9ae88', chalkboard: '#2c3f3a', whiteboard: '#f6f8f7' };
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
+
+const useUid = () => 'r' + useId().replace(/\W/g, '');
+const spot = (p: { x: number; y: number; w: number; rotation?: number; z?: number }) =>
+  ({ '--x': p.x, '--y': p.y, '--w': p.w, '--r': (p.rotation || 0) + 'deg', '--z': p.z || 1 }) as CSSProperties;
+const isColumn = () => matchMedia('(max-width:1200px)').matches;
+
+function isDark(theme: Theme) {
+  const n = parseInt((theme.tint || BASE[theme.surface] || BASE.cork).slice(1), 16);
+  return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 < 118;
+}
+
+export function Drawing({ svg, box }: { svg: string; box?: string }) {
+  const uid = useUid(), html = useMemo(() => safeSvg(svg, uid + '-', box), [svg, uid, box]);
+  return <div className="drawing" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function Figure({ station: s }: { station: Station }) {
+  const { t } = useWorld(), state = s.state.effective_state, pose = s.avatar.poses?.[state];
+  if (!pose) return <Drawn station={s} />;
+  const file = pose.split('/').map(encodeURIComponent).join('/');
+  return <img src={'/assets/avatars/' + s.project_id + '/' + s.advisor + '/' + file} alt={t('state.' + state)} draggable={false} />;
+}
+
+function Drawn({ station: s }: { station: Station }) {
+  const { t } = useWorld(), uid = useUid(), state = s.state.effective_state, label = t('state.' + state);
+  // The payload is new on every reload; the picture changes only when its text does.
+  const recipe = JSON.stringify(s.avatar.recipe), layers = JSON.stringify(s.avatar.custom_layers);
+  const html = useMemo(() => {
+    const own = (JSON.parse(layers) as Station['avatar']['custom_layers']).map((l, i) => ({ ...l, svg: safeLayer(l.svg, uid + i + '-') }));
+    return renderModularSvg(JSON.parse(recipe), state, uid, own).replace(/aria-label="[^"]*"/, () => 'aria-label="' + label.replace(/[&<>"]/g, '') + '"');
+  }, [recipe, layers, state, uid, label]);
+  return <div dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+export function Role({ station: s, as: As = 'div' }: { station: Station; as?: 'div' | 'p' }) {
+  return <As className="role" title={s.role}>{shortRole(s.role)}</As>;
+}
+export function Tag({ station }: { station: Station }) {
+  const { t, room } = useWorld(), state = station.state.effective_state;
+  return <span className="tag" style={{ '--c': room.state_colors[state] } as CSSProperties}>{t('state.' + state)}</span>;
+}
+export function Since({ station }: { station: Station }) {
+  const { t, now } = useWorld();
+  return <span className="since">{since(t, station.state, now)}</span>;
+}
+
+/** What a note says. The board shows the start of a long one, the dialog all of it. */
+export function Content({ item, whole }: { item: Item; whole?: boolean }) {
+  const { t } = useWorld();
+  if (item.kind === 'sketch_svg') return <Drawing svg={item.body} />;
+  const rows = item.checklist ?? [], shown = whole ? rows : rows.slice(0, MAX_LINES);
+  return <>
+    {item.body && <p className={whole ? 'words' : 'words cut'}>{item.body}</p>}
+    {shown.length > 0 && <ul>{shown.map((row, i) => <li key={i} className={row.done ? 'ok' : ''}><i aria-hidden="true" /><span>{row.text}</span></li>)}</ul>}
+    {rows.length > shown.length && <p className="rest">{t('list.more', { n: rows.length - shown.length })}</p>}
+  </>;
+}
+
+export function Note({ owner, item, live }: { owner: Owner; item: Item; live: boolean }) {
+  const world = useWorld(), { t, now } = world;
+  const saved = owner.data.positions[item.id] ?? { x: 40, y: 40, w: 290, h: 180, rotation: 0, z: 1 };
+  const own = live && item.author === 'user';
+  const [moved, setMoved] = useState<{ x: number; y: number; z: number } | null>(null);
+  const [held, setHeld] = useState(false);
+  const drag = useRef<{ x: number; y: number; left: number; top: number; unit: number; far: boolean } | null>(null);
+  const skipClick = useRef(false), timer = useRef(0), place = { ...saved, ...moved };
+  useEffect(() => setMoved(null), [saved.x, saved.y, saved.z]);
+  const pending = useRef<(() => void) | null>(null);
+  useEffect(() => () => pending.current?.(), []);
+
+  const put = (el: HTMLElement, unit: number, x: number, y: number) => {
+    const tall = Math.max(saved.h, el.offsetHeight / unit), floor = owner.shared ? SCENE.floor : SCENE.h;
+    const next = {
+      x: Math.round(Math.max(0, Math.min(SCENE.w - saved.w, x))), y: Math.round(Math.max(0, Math.min(floor - tall, y))),
+      z: Math.max(place.z, 1 + Math.max(0, ...Object.entries(owner.data.positions).filter(([id]) => id !== item.id).map(([, p]) => p.z))),
+    };
+    setMoved(next);
+    return next;
+  };
+  const save = (next: { x: number; y: number; z: number }) => {
+    call('PATCH', owner.path + '/layout', { patches: [{ id: item.id, ...next }] }).then(world.reload, (e) => { setMoved(null); world.complain(e); });
+  };
+  const unitOf = (el: HTMLElement) => el.closest('.scene')!.getBoundingClientRect().width / SCENE.w;
+
+  const down = (e: PointerEvent<HTMLElement>) => {
+    skipClick.current = false;
+    if (!own || e.button || isColumn()) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, y: e.clientY, left: place.x, top: place.y, unit: unitOf(e.currentTarget), far: false };
+  };
+  const move = (e: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.far && Math.hypot(dx, dy) < 5) return;
+    if (!d.far) { d.far = true; setHeld(true); }
+    put(e.currentTarget, d.unit, d.left + dx / d.unit, d.top + dy / d.unit);
+  };
+  const up = (e: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d?.far) return;
+    setHeld(false);
+    skipClick.current = true;
+    save(put(e.currentTarget, d.unit, d.left + (e.clientX - d.x) / d.unit, d.top + (e.clientY - d.y) / d.unit));
+  };
+  const lost = () => { if (drag.current?.far) { setHeld(false); setMoved(null); } drag.current = null; };
+  const keys = (e: KeyboardEvent<HTMLElement>) => {
+    const step = ARROWS[e.key];
+    if (!own || !step || isColumn()) return;
+    e.preventDefault();
+    const next = put(e.currentTarget, unitOf(e.currentTarget), place.x + step[0], place.y + step[1]);
+    clearTimeout(timer.current);
+    pending.current = () => { clearTimeout(timer.current); pending.current = null; save(next); };
+    timer.current = window.setTimeout(() => pending.current?.(), 500);
+  };
+  const click = () => {
+    if (skipClick.current) skipClick.current = false;
+    else if (live) world.open({ kind: 'item', key: owner.key, id: item.id });
+  };
+
+  const last = item.comments.at(-1), more = item.comments.length - 1;
+  const who = item.author === 'user' || owner.shared ? nameOf(world, owner.pid, item.by) : '';
+  const hung = item.hidden_from_peers ? t('hidden') + ', ' + dates(t, item, now) : dates(t, item, now);
+  const sticker = item.frame === 'sticker', Title = owner.shared && world.team === 'all' ? 'h3' : 'h2';
+  return <div className={'at item' + (sticker ? ' sticker' : '') + (held ? ' drag' : '')} style={spot(place)} data-item={item.id} data-move={own ? '' : undefined}
+    onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={lost} onKeyDown={keys} onClick={click}>
+    {sticker ? <><Content item={item} /><button type="button">{t('note.open', { name: item.title || t('note') })}</button></>
+      : <div className={'sheet' + (item.kind === 'sticky' ? ' ' + item.color : '')}>
+        {item.title && <Title>{item.title}</Title>}
+        <Content item={item} />
+        <div className="foot"><span>{who && <><b>{who}</b>, </>}{hung}</span><button type="button">{more > 0 ? t('replies.more', { n: more }) : t('reply')}</button></div>
+      </div>}
+    {last && <div className="slip" style={{ '--by': inkOf(world, owner.pid, last.by) } as CSSProperties}><b>{nameOf(world, owner.pid, last.by)}:</b> {last.body}</div>}
+  </div>;
+}
+
+function Stage({ owner, live, children }: { owner: Owner; live: boolean; children: ReactNode }) {
+  const { t } = useWorld(), theme = owner.data.theme, dark = isDark(theme);
+  const classes = ['stage', theme.surface, theme.frame === 'none' ? 'none' : theme.frame, theme.fastener === 'none' ? 'fnone' : theme.fastener, theme.lettering,
+    dark && 'ondark', !dark && ['cork', 'kraft'].includes(theme.surface) && 'strip', live && 'live flow'].filter(Boolean).join(' ');
+  // A miniature is a picture: its caption and its one button say everything.
+  const still = live ? {} : { inert: '', 'aria-hidden': true };
+  return <div className={classes} data-owner={owner.key} style={{ '--accent': theme.accent, ...(theme.tint && { '--tint': theme.tint }) } as CSSProperties} {...still}>
+    {theme.backdrop_svg && <div className="backdrop" aria-hidden="true"><Drawing svg={theme.backdrop_svg} /></div>}
+    <div className="scene">
+      {children}
+      {owner.data.damaged && <div className="broken" role="alert"><p>{t('problem.board_damaged')}</p><code>{owner.data.damaged.detail}</code></div>}
+    </div>
+  </div>;
+}
+
+function Empty({ owner, text, place }: { owner: Owner; text: string; place: { x: number; y: number; w: number } }) {
+  const { t, open } = useWorld();
+  return <div className="at empty" style={spot(place)}><p>{text}</p><button className="btn" type="button" onClick={() => open({ kind: 'new', key: owner.key })}>{t('note.new')}</button></div>;
+}
+
+export function Personal({ station: s, live }: { station: Station; live: boolean }) {
+  const { t, present } = useWorld(), owner = stationOwner(s), items = shownItems(s, present);
+  const { figure, speech } = s.theme, words = present ? '' : said(t, s.state, s.theme.motto), Name = live ? 'h1' : 'div';
+  // The wider side of the board, so the invitation never lies under the figure.
+  const right = SCENE.w - figure.x - figure.w, side = right >= figure.x ? { x: figure.x + figure.w + 90, w: right - 150 } : { x: 60, w: figure.x - 120 };
+  return <Stage owner={owner} live={live}>
+    <div className="at sign" style={spot({ x: figure.x + 24, y: Math.max(20, figure.y - 196), w: 400 })}>
+      <Name className="who">{s.name}</Name><Role station={s} /><Tag station={s} /><Since station={s} />
+    </div>
+    {words && <div className="at talk" style={spot(speech)}><p className="say">{words}</p></div>}
+    <div className={'at fig' + quietClass(s)} style={spot(figure)}><Figure station={s} /></div>
+    {items.map((it) => <Note key={it.id} owner={owner} item={it} live={live} />)}
+    {live && !items.length && !s.damaged && <Empty owner={owner} text={t('board.empty', { name: s.name })} place={{ x: side.x, y: 430, w: Math.min(720, side.w) }} />}
+  </Stage>;
+}
+
+export function Shared({ team, live }: { team: Team; live: boolean }) {
+  const world = useWorld(), { t, now, room, only, present } = world, board = wholeBoard(team);
+  if (!board) return null;
+  const mates = stationsOf(room, team.project_id, only), owner = sharedOwner(board), { summary } = board, items = shownItems(board, present);
+  const Name = live && world.team !== 'all' ? 'h1' : 'h2';
+  const w = Math.min(400, 1540 / Math.max(mates.length, 1)), left = (SCENE.w - w * mates.length) / 2 + 8;
+  return <Stage owner={owner} live={live}>
+    <div className="at brief" style={spot({ x: 40, y: 48, w: 410 })}>
+      <Name className="name">{live && world.team === 'all' ? <button type="button" data-project={team.project_id} onClick={() => world.go({ team: team.project_id })}>{team.name}</button> : team.name}</Name>
+      <p className="sum">{summary.body || t('project.nosummary')}</p>
+      {summary.body && <div className="foot"><span><b>{nameOf(world, team.project_id, summary.by)}</b>{summary.updated_at && ', ' + past(t, summary.updated_at, now)}</span></div>}
+    </div>
+    {live && !items.length && !board.damaged && <Empty owner={owner} text={t('board.empty.team')} place={{ x: 540, y: 200, w: 720 }} />}
+    {items.map((it) => <Note key={it.id} owner={owner} item={it} live={live} />)}
+    {mates.map((s, i) => <div key={s.advisor} className={'at mate' + quietClass(s)}
+      style={{ '--c': room.state_colors[s.state.effective_state], ...spot({ x: Math.round(left + i * w), y: 612, w: Math.round(w) }) } as CSSProperties}>
+      {s.state.speech && !present && <div className="slipsay">{s.state.speech}</div>}
+      <div className="fig"><Figure station={s} /></div>
+      <div className="card"><div className="who">{s.name}</div><Role station={s} /><Tag station={s} /><br /><Since station={s} /></div>
+      {live && <Opener station={s} />}
+    </div>)}
+  </Stage>;
+}
+
+export function Opener({ station: s }: { station: Station }) {
+  const { t, go } = useWorld();
+  return <button className="open" type="button" data-open={stationKey(s)} onClick={() => go({ focus: stationKey(s) })}
+    aria-label={t('board.open', { name: s.name, state: t('state.' + s.state.effective_state) })} />;
+}

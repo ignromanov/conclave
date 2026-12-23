@@ -1,0 +1,87 @@
+"""Two throwaway projects for the end-to-end check. Usage: seed.py <empty folder>; prints their DATA roots."""
+from __future__ import annotations
+
+import json
+import struct
+import subprocess
+import sys
+import zlib
+from datetime import timedelta
+from pathlib import Path
+
+from enginelib.board import BoardItem, BoardStore, format_iso, utc_now
+from enginelib.board.registry import RoomRegistry
+
+SKETCH = (
+    '<svg viewBox="0 0 90 40"><defs><linearGradient id="sky"><stop offset="0" stop-color="#9e2b25"/>'
+    '</linearGradient></defs><rect width="90" height="40" fill="url(#sky)"/></svg>'
+)
+
+
+def advisor(root: Path, slug: str, name: str, role: str) -> None:
+    skill = root / ".claude" / "skills" / f"conclave-{slug}"
+    (skill / "memory").mkdir(parents=True)
+    (skill / "SKILL.md").write_text(f"---\nname: conclave-{slug}\n---\n", encoding="utf-8")
+    (skill / "memory" / "personality.md").write_text(
+        f"# {name}\n\n## Identity card\n\n| Field | Value |\n|---|---|\n"
+        f"| **Name** | {name} |\n| **Role** | {role} |\n| **Color** | blue |\n",
+        encoding="utf-8",
+    )
+
+
+def picture_avatar(root: Path, slug: str) -> None:
+    """An avatar made of pictures, with one pose that has to serve every state."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    pack = root / "agent-memory" / "advisors" / "avatars" / slug
+    pack.mkdir(parents=True)
+    rows = (b"\0" + b"\x9e\x2b\x25" * 20) * 30
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 20, 30, 8, 2, 0, 0, 0))
+    (pack / "idle.png").write_bytes(png + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    (pack / "avatar.yaml").write_text("format: raster\nstates:\n  idle: idle.png\n", encoding="utf-8")
+    memory = root / ".claude" / "skills" / f"conclave-{slug}" / "memory"
+    (memory / "avatar.yaml").write_text(
+        f"format: custom\npath: agent-memory/advisors/avatars/{slug}\n", encoding="utf-8"
+    )
+
+
+def main(home: Path) -> None:
+    registry = RoomRegistry(home=home / "room")
+    out = []
+    now = utc_now()
+    for name in ("Alpha", "Beta"):
+        root = home / name.lower() / ".conclave"
+        root.mkdir(parents=True)
+        (root / "roster.yaml").write_text(f"project:\n  name: {name}\n", encoding="utf-8")
+        # The same advisor id lives in both projects: the room must not mix them up.
+        advisor(root, "kai-cto", "Kai", "Engineering")
+        advisor(root, "sage-cto", "Sage", "Architecture")
+        if name == "Beta":
+            picture_avatar(root, "sage-cto")
+        entry = registry.register_project(root)
+        store = BoardStore(root)
+        for title, kind, body, scope, age in (
+            ("Plan", "checklist", f"{name} is on schedule", "session", 0),
+            ("Sketch", "sketch_svg", SKETCH, "permanent", 0),
+            ("Burned", "sticky", "Nobody read this", "session", 200),
+        ):
+            at = now - timedelta(hours=age)
+            store.pin_item(
+                "kai-cto",
+                BoardItem(
+                    id="", scope=scope, kind=kind, title=title, body=body,
+                    checklist=[{"text": "Ship it", "done": True}] if kind == "checklist" else None,
+                    created_at=format_iso(at), updated_at=format_iso(at),
+                ),
+                now=at,
+            )
+        for cmd in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "seed"]):
+            subprocess.run(["git", *cmd], cwd=root, check=True)
+        out.append({"root": str(root), "pid": entry.project_id})
+    print(json.dumps(out))
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

@@ -1,0 +1,180 @@
+// A real "engine room serve", two throwaway projects, the installed Chrome.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const scripts = fileURLToPath(new URL('../../engine/scripts', import.meta.url));
+const home = mkdtempSync(join(tmpdir(), 'room-e2e-'));
+// Every root is pinned to the throwaway folder: this check must never reach the DATA of a real project.
+const env = { ...process.env, PYTHONPATH: scripts, CONCLAVE_ROOM_HOME: join(home, 'room'), CONCLAVE_AI_ROOT: join(home, 'alpha', '.conclave'), CLAUDE_PROJECT_DIR: join(home, 'alpha') };
+delete env.ADVISOR_NAME;
+const python = (...args) => execFileSync('python3', args, { env, cwd: home, encoding: 'utf8' });
+const step = (name) => console.log('ok  ' + name);
+
+let server, browser;
+try {
+  const [alpha, beta] = JSON.parse(python(fileURLToPath(new URL('seed.py', import.meta.url)), home));
+  // Commands write a run log of their own; the question here is what the room does to boards.
+  const dirty = (p) => execFileSync('git', ['status', '--porcelain', '--', 'agent-memory/advisors/boards'], { cwd: p.root, encoding: 'utf8' }).trim();
+  const start = async (port) => {
+    server = spawn('python3', ['-m', 'engine', 'room', 'serve', '--port', String(port)], { env, cwd: home });
+    let err = '';
+    server.stderr.on('data', (chunk) => { err += chunk; });
+    return new Promise((done, fail) => {
+      server.stdout.on('data', (chunk) => { const url = /http:\/\/127\.0\.0\.1:\d+/.exec(String(chunk)); if (url) done(url[0]); });
+      server.on('exit', () => fail(new Error('server stopped: ' + err)));
+    });
+  };
+  const url = await start(0);
+
+  browser = await chromium.launch({ channel: 'chrome' });
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ru-RU' })).newPage();
+  let complaints = [];
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) complaints.push(m.text()); });
+  page.on('pageerror', (e) => complaints.push(String(e)));
+  page.on('request', (r) => { if (!r.url().startsWith(url) && !r.url().startsWith('data:')) complaints.push('left the machine: ' + r.url()); });
+
+  await page.goto(url);
+  const kai = (p) => page.locator('main [data-open="' + p.pid + '/kai-cto"]');
+  await kai(beta).waitFor();
+  assert.equal(await page.locator('h1').textContent(), 'Corkboard room');
+  assert.equal(await page.locator('.mini').count(), 6);
+  step('the wall opens in English, both projects on it');
+
+  const picture = page.locator('.mini', { has: page.locator('[data-open="' + beta.pid + '/sage-cto"]') }).locator('.fig img');
+  await page.waitForFunction((el) => el.complete, await picture.elementHandle());
+  assert.equal(await picture.evaluate((el) => el.naturalWidth), 20);
+  step('an avatar made of pictures is shown');
+
+  await page.locator('.lang').selectOption('ru');
+  assert.equal(await page.locator('h1').textContent(), 'Пробковая комната');
+  await page.reload();
+  await page.getByRole('heading', { name: 'Пробковая комната' }).waitFor();
+  await page.locator('.lang').selectOption('en');
+  step('the language switches and is remembered');
+
+  await kai(alpha).click();
+  await page.locator('.live [data-item]').first().waitFor();
+  assert.match(await page.locator('.live').textContent(), /Alpha is on schedule/);
+  assert.match(await page.locator('.burned').textContent(), /expired unread: 1/);
+  const plan = page.locator('.live .item', { hasText: 'Plan' });
+  assert.match(await plan.textContent(), /created \d{4}-\d\d-\d\d, \d+ d left/);
+  step('a board opens with dates and the number of burned notes');
+
+  await page.getByRole('button', { name: /^Archive/ }).click();
+  await page.locator('dialog', { hasText: 'Nobody read this' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.live').count(), 1);
+  step('the archive holds the burned note; Esc closes the dialog, not the board');
+
+  assert.equal(dirty(alpha) + dirty(beta), '');
+  step('looking around leaves git clean');
+
+  await plan.getByRole('button').click();
+  await page.locator('dialog textarea').fill('Which day?');
+  await page.locator('dialog').getByRole('button', { name: 'Reply', exact: true }).click();
+  await page.locator('dialog .thread', { hasText: 'Which day?' }).waitFor();
+  await page.locator('dialog').getByRole('button', { name: 'Close' }).click();
+  assert.match(python('-m', 'engine', 'board', 'read', '--self', '--advisor', 'kai-cto'), /Which day\?/);
+  step('a comment reaches the advisor through the command line');
+
+  await page.getByRole('button', { name: 'New note' }).click();
+  await page.locator('dialog textarea').fill('Look <b>here</b>');
+  await page.getByRole('button', { name: 'Pin to board' }).click();
+  const mine = page.locator('.live [data-move]');
+  await mine.waitFor();
+  assert.match(await mine.textContent(), /Look <b>here<\/b>/);
+  const saved = async () => (await (await page.request.get(url + '/api/projects/' + alpha.pid + '/boards/kai-cto')).json());
+  const id = await mine.getAttribute('data-item');
+  const settles = async (what, check) => { for (let i = 0; i < 40; i++) { if (check(await saved())) return; await page.waitForTimeout(100); } assert.fail(what); };
+  const from = (await saved()).positions[id], box = await mine.boundingBox();
+  await page.mouse.move(box.x + 60, box.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 160, box.y + 90, { steps: 6 });
+  await page.mouse.up();
+  await settles('the drag was not saved', (b) => b.positions[id].x !== from.x);
+  assert.equal(await page.locator('dialog').count(), 0);
+  const put = (await saved()).positions[id].x;
+  await mine.getByRole('button').focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await settles('the arrow keys were not saved', (b) => b.positions[id].x === put - 20);
+  step('my own note is pinned, dragged and moved by keys');
+
+  const before = (await saved()).positions, planId = await plan.getAttribute('data-item'), at = await plan.boundingBox();
+  await page.mouse.move(at.x + 60, at.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 260, at.y + 120, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  assert.deepEqual((await saved()).positions[planId], before[planId]);
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  step('a note of the advisor stays where it hangs');
+
+  await mine.getByRole('button').click();
+  await page.getByRole('button', { name: 'Edit note' }).click();
+  await page.locator('dialog textarea').first().fill('Changed');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.locator('dialog .text', { hasText: 'Changed' }).waitFor();
+  await page.getByRole('button', { name: 'Remove note' }).click();
+  await mine.waitFor({ state: 'detached' });
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  step('my note is edited and removed');
+
+  python('-m', 'engine', 'board', 'state', 'waiting', '--advisor', 'kai-cto', '--speech', 'Ship on Friday?');
+  await page.locator('.live .say', { hasText: 'Ship on Friday?' }).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('.live .sign .tag').textContent(), 'WAITING');
+  await page.locator('.top').getByText('Presentation mode').click();
+  await page.locator('.live .say').waitFor({ state: 'detached' });
+  await page.locator('.top').getByText('Presentation mode').click();
+  step('a new state shows up by itself; presentation mode hides the speech');
+
+  await page.goBack();
+  await kai(alpha).waitFor();
+  await kai(beta).click();
+  await page.locator('.live', { hasText: 'Beta is on schedule' }).waitFor();
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.locator('main [data-project="' + alpha.pid + '"]').click();
+  await page.locator('.live .mate').first().waitFor();
+  assert.equal(await page.locator('.live .mate').count(), 2);
+  await page.keyboard.press('Escape');
+  await kai(alpha).waitFor();
+  step('two advisors with one id keep their own boards; Back and Esc return to the wall');
+  assert.equal(dirty(beta), '');
+
+  await page.setViewportSize({ width: 390, height: 800 });
+  await kai(alpha).click();
+  await page.locator('.live .item').first().waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the narrow board scrolls sideways');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  step('a narrow screen gets one column');
+
+  assert.deepEqual(complaints, []);
+  step('no console or CSP errors, no request leaves the machine');
+
+  const port = new URL(url).port;
+  server.removeAllListeners('exit');
+  const stopped = new Promise((done) => server.on('exit', done));
+  server.kill('SIGINT');
+  await stopped;
+  await page.locator('.lost').waitFor({ timeout: 10000 });
+  await start(port);
+  await page.locator('.lost').waitFor({ state: 'detached', timeout: 20000 });
+  await page.getByRole('button', { name: 'New note' }).click();
+  await page.locator('dialog textarea').fill('After the restart');
+  await page.getByRole('button', { name: 'Pin to board' }).click();
+  await page.locator('dialog .problem', { hasText: 'Reload the page' }).waitFor();
+  assert.equal(await page.locator('dialog textarea').inputValue(), 'After the restart');
+  step('a restarted server is explained, and the typed text is kept');
+} finally {
+  await browser?.close();
+  server?.removeAllListeners('exit');
+  server?.kill('SIGINT');
+  rmSync(home, { recursive: true, force: true });
+}

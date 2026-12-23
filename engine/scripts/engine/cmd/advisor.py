@@ -25,6 +25,8 @@ def _create(args) -> int:
         emoji=args.emoji or "",
         tone=args.tone or "",
         description=args.description or "",
+        avatar_recipe=getattr(args, "avatar_recipe", "") or "",
+        avatar_custom=getattr(args, "avatar_custom", "") or "",
     )
     try:
         info = advisor.create(opts)
@@ -145,6 +147,8 @@ def register(sub) -> None:
              "Shown in the / menu and read by the model when routing. "
              "Omitted → a stub the description gate rejects.",
     )
+    c.add_argument("--avatar-recipe", default="", help="Optional YAML SVG-1 recipe file.")
+    c.add_argument("--avatar-custom", default="", help="Optional custom avatar pack directory.")
     c.set_defaults(func=_create)
 
     r = vsub.add_parser("scaffold-router", help="Scaffold the /conclave-<id> router skill.")

@@ -1,0 +1,37 @@
+// What GET /api/room answers with. Written by engine/room_server/server.py.
+export interface Problem { code: string; detail: string }
+export interface Rect { x: number; y: number; w: number; h: number; rotation: number; z: number }
+export interface Placement { x: number; y: number; w: number }
+export interface Theme {
+  surface: string; tint: string; frame: string; fastener: string; lettering: string; accent: string;
+  motto: string; backdrop_svg: string; figure: Placement; speech: Placement;
+}
+export interface Comment { id: string; author: 'agent' | 'user'; by: string; body: string; created_at: string }
+export interface Item {
+  id: string; scope: 'permanent' | 'session'; author: 'agent' | 'user'; by: string;
+  kind: 'sticky' | 'card' | 'checklist' | 'sketch_svg'; frame: 'paper' | 'sticker';
+  title: string; body: string; checklist: { text: string; done: boolean }[] | null; color: string;
+  hidden_from_peers: boolean; comments: Comment[]; created_at: string; updated_at: string; expires_at: string | null;
+}
+export interface BoardData {
+  theme: Theme; items: Item[]; positions: Record<string, Rect>; damaged: Problem | null;
+  counts: { expired_unread: number }; last_board_update_at: string | null; error: null;
+}
+export interface StationState {
+  effective_state: string; speech: string; is_active: boolean; is_quiet: boolean; ended: 'closed' | 'lost' | null;
+  session_count: number; last_heartbeat_at: string | null; state_updated_at: string | null;
+}
+export interface Avatar {
+  format: string; poses: Record<string, string> | null; recipe: Record<string, string> | null;
+  custom_layers: { layer: string; mode: string; states: string[]; svg: string }[];
+}
+interface Who { project_id: string; advisor: string; name: string }
+export type Station = Who & BoardData & { role: string; state: StationState; avatar: Avatar; avatar_error: Problem | null };
+export type BrokenStation = Who & { error: Problem };
+export type ProjectBoard = BoardData & { project_id: string; summary: { body: string; by: string; updated_at: string | null } };
+export interface Team {
+  project_id: string; name: string; data_root: string; available: boolean;
+  project_board: ProjectBoard | { project_id: string; error: Problem } | null;
+}
+export interface Room { state_colors: Record<string, string>; teams: Team[]; stations: (Station | BrokenStation)[] }
+export interface ArchiveEvent { event: string; ts: string; item_id: string | null; snapshot: Item | null }

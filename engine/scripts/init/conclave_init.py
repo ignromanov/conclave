@@ -109,6 +109,7 @@ _GITIGNORE_BODY = (
     "agent-memory/gh-cache/\n"
     "agent-memory/git-cache/\n"
     "agent-memory/run-log/\n"
+    "agent-memory/advisors/boards/.runtime/\n"
     "# Obsidian volatile per-machine workspace state\n"
     "wiki/.obsidian/workspace*.json\n"
 )

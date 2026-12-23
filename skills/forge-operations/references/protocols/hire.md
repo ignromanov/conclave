@@ -190,11 +190,13 @@ and is checked by `audit.md` Cat 13.
 - `SKILL.md ## Scope` — boundaries computed via discovery of existing advisors
 - `SKILL.md ## Domain Chains` — role-specific chain from Phase 2 Toolbox
 - `personality.md` — filled from Discovery Interview hints (philosophy, tone)
+- `memory/avatar.yaml` — automatically seeded by `engine advisor create` with a teammate-distinct SVG-1 (`modular_svg`) recipe (optional `--avatar-recipe <file.yaml>` or `--avatar-custom <dir>`), plus only a 1-line `## Avatar` pointer inside `memory/personality.md` so briefings stay token-lean. Refine `memory/avatar.yaml` here if desired (`engine avatar init`).
 
 ## Hire-time memory scaffolding
 
 Create in `.claude/skills/team.<advisor>/memory/`:
-- `personality.md` — from `templates/personality.md` (customize via aspects)
+- `personality.md` — from `templates/personality.md` (customize via aspects; holds only the 1-line `## Avatar` pointer)
+- `avatar.yaml` — seeded automatically by `engine advisor create` (single source of truth for SVG-1 / custom avatar)
 - `references/` — empty directory; references added later via `forge evolve aspects/references.md`
 
 Do NOT create: `BRIEFING.md`, `topics/*`, any dynamic-state files. These are shared, managed by scripts under `.ai/agent-memory/advisors/`.

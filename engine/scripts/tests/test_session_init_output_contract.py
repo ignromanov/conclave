@@ -53,6 +53,7 @@ CONSUMED_BY_PROTOCOL = frozenset({
     "feedback",
     "degraded",
     "memory",
+    "board",
 })
 
 

@@ -962,7 +962,64 @@ def main(argv: list[str] | None = None) -> int:
     step1_code, lines = _advisor_summary(advisor, root)
     for line in lines:
         print(line)
+    board_line = _sync_board_on_start(advisor, root, step1_code)
+    if board_line:
+        print(board_line)
     return step1_code
+
+
+def _sync_board_on_start(advisor: str, root: Path, step1_code: int) -> str | None:
+    """Best-effort Spec 123 board sync strictly inside main() (never _advisor_summary()).
+
+    Exit code 2 from briefing rebuild means normal regeneration (`working`); ONLY 1 is `error`.
+    The session is registered before the board is touched, so a damaged board does not make a
+    working advisor look offline.
+    """
+    try:
+        from enginelib.board import BoardDamagedError, BoardStore
+        from enginelib.board.personality_avatar import ensure_personality_avatar
+        from enginelib.board.project_store import new_comments
+        from enginelib.board.registry import RoomRegistry, ensure_project_meta
+
+        session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+        meta = ensure_project_meta(root)
+        others: set[str] = set()
+        if meta.room_visible and (root / "roster.yaml").is_file():
+            reg = RoomRegistry()
+            entry = reg.register_project(root)
+            reg.record_session(
+                entry.project_id, advisor, session_id,
+                auto_state="error" if step1_code == 1 else "working",
+            )
+            others = reg.active_sessions(entry.project_id, advisor) - {session_id or "default"}
+
+        try:
+            ensure_personality_avatar(advisor, root)
+        except BoardDamagedError as exc:
+            print(f"  degraded: avatar-unreadable ({exc})", file=sys.stderr)
+
+        store = BoardStore(root)
+        try:
+            store.ensure_board(advisor)
+            store.prune_expired(advisor)
+            store.clear_expressive_state(
+                advisor, session_id=session_id or None, active_sessions=others
+            )
+            fresh = len(new_comments(root, advisor))
+        except BoardDamagedError as exc:
+            return f"  board: DAMAGED — {exc}"
+
+        view = store.load_merged(advisor)
+        n_perm = sum(1 for it in view.items if it.scope == "permanent")
+        n_sess = sum(1 for it in view.items if it.scope == "session")
+        return (
+            f"  board: {n_perm} permanent · {n_sess} session · "
+            f"{view.user_sticky_count} user stickies · {fresh} new comments · "
+            f"{view.expired_unread_count} expired unread"
+        )
+    except (OSError, ValueError) as exc:
+        print(f"  degraded: board-sync-skipped ({exc})", file=sys.stderr)
+        return None
 
 
 if __name__ == "__main__":
