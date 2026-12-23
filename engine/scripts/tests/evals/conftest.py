@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from evals import runner
+from evals import runner, tripwire
 from evals.fixture import Fixture, build_fixture
 
 # [0]=evals [1]=tests [2]=scripts [3]=engine [4]=repo root
@@ -56,6 +56,30 @@ def _no_trial_watches_the_operators_projects(monkeypatch, tmp_path_factory):
     monkeypatch.setenv(
         "CONCLAVE_EVAL_CLAUDE_PROJECTS_DIR", str(tmp_path_factory.mktemp("claude-projects"))
     )
+
+
+@pytest.fixture(scope="session")
+def quiet_code_repo(tmp_path_factory):
+    """A committed repository that no other test knows about."""
+    repo = tmp_path_factory.mktemp("quiet-code")
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "seed"], check=True)
+    return repo
+
+
+@pytest.fixture(autouse=True)
+def _no_trial_watches_the_real_checkout(monkeypatch, quiet_code_repo):
+    """`_pilot` and `_run` fingerprint the checkout the suite runs from. Tests in other workers
+    use that checkout too, so a brief change there aborted trials that never touched it. Only that
+    one root is redirected: a test's own repositories are still watched for real."""
+    fingerprint = tripwire.fingerprint
+
+    def _fingerprint(root, label, ignore=()):
+        watched = quiet_code_repo if Path(root).resolve() == REPO else root
+        return fingerprint(watched, label, ignore=ignore)
+
+    monkeypatch.setattr(tripwire, "fingerprint", _fingerprint)
 
 
 @pytest.fixture(scope="module")
