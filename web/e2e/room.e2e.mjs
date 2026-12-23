@@ -62,7 +62,7 @@ try {
   assert.match(await page.locator('.live').textContent(), /Alpha is on schedule/);
   assert.match(await page.locator('.burned').textContent(), /expired unread: 1/);
   const plan = page.locator('.live .item', { hasText: 'Plan' });
-  assert.match(await plan.textContent(), /created \d{4}-\d\d-\d\d, \d+ d left/);
+  assert.match(await plan.textContent(), /\d{1,2} [A-Z][a-z]{2}, \d+ d left/);
   step('a board opens with dates and the number of burned notes');
 
   await page.getByRole('button', { name: /^Archive/ }).click();
@@ -123,9 +123,13 @@ try {
   await page.getByRole('button', { name: 'Save' }).click();
   await page.locator('dialog .text', { hasText: 'Changed' }).waitFor();
   await page.getByRole('button', { name: 'Remove note' }).click();
+  await page.getByRole('button', { name: 'Keep note' }).click();
+  assert.equal(await mine.count(), 1);
+  await page.getByRole('button', { name: 'Remove note' }).click();
+  await page.locator('.sure').getByRole('button', { name: 'Remove note' }).click();
   await mine.waitFor({ state: 'detached' });
   await page.locator('dialog').waitFor({ state: 'detached' });
-  step('my note is edited and removed');
+  step('my note is edited; removing it asks first');
 
   python('-m', 'engine', 'board', 'state', 'waiting', '--advisor', 'kai-cto', '--speech', 'Ship on Friday?');
   await page.locator('.live .say', { hasText: 'Ship on Friday?' }).waitFor({ timeout: 5000 });

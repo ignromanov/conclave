@@ -26,8 +26,8 @@ export function Wall({ team }: { team: Team }) {
   </section>;
 }
 function Fresh({ board }: { board: BoardData }) {
-  const { t } = useWorld();
-  const n = board.counts.expired_unread, text = [boardDate(t, board), n > 0 && t('archive.burned', { n })].filter(Boolean).join(', ');
+  const { t, now } = useWorld();
+  const n = board.counts.expired_unread, text = [boardDate(t, board, now), n > 0 && t('archive.burned', { n })].filter(Boolean).join(', ');
   return text ? <span className="fresh">{text}</span> : null;
 }
 /** What the room could not show, said out loud. */

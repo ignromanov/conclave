@@ -3,17 +3,18 @@ import type { BoardData, Item, StationState } from './types';
 
 type Text = string | Record<string, string>;
 const TABLES = LOCALES as Record<string, Record<string, Text>>;
-export type T = (key: string, vars?: Record<string, string | number>) => string;
+export type T = ((key: string, vars?: Record<string, string | number>) => string) & { lang: string };
 
 export const LANGUAGES = Object.entries(TABLES).map(([id, table]) => ({ id, name: String(table.language) }));
 export const knownLang = (id: string | null | undefined) => (id && Object.hasOwn(TABLES, id) ? id : DEFAULT_LANG);
 
 export function translator(lang: string): T {
-  return (key, vars = {}) => {
+  const t = (key: string, vars: Record<string, string | number> = {}) => {
     let text: Text = TABLES[lang]?.[key] ?? TABLES[DEFAULT_LANG][key] ?? key;
     if (typeof text === 'object') text = text[new Intl.PluralRules(lang).select(Number(vars.n))] ?? text.other;
     return text.replace(/\{(\w+)\}/g, (whole, name) => String(vars[name] ?? whole));
   };
+  return Object.assign(t, { lang });
 }
 
 const NEEDS_YOU = ['error', 'waiting', 'objecting', 'stuck'];
@@ -31,10 +32,12 @@ export function span(t: T, min: number): string {
 }
 export const past = (t: T, iso: string, now: number) => (ago(iso, now) < 1 ? t('now') : t('ago', { time: span(t, ago(iso, now)) }));
 
-/** The reader's own calendar day, always as YYYY-MM-DD. */
-export function day(iso: string): string {
-  const d = new Date(iso), two = (n: number) => String(n).padStart(2, '0');
-  return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+/** The reader's own calendar day: "22 Dec", with the year only when it is not this one. */
+export function day(t: T, iso: string, now: number): string {
+  const d = new Date(iso), old = d.getFullYear() !== new Date(now).getFullYear();
+  const parts = new Intl.DateTimeFormat(t.lang, { day: 'numeric', month: 'short', year: 'numeric' }).formatToParts(d);
+  const part = (type: string) => parts.find((p) => p.type === type)!.value.replace('.', '');
+  return [part('day'), part('month'), old && part('year')].filter(Boolean).join(' ');
 }
 
 /** How long the state has held, and whether anyone is still behind it. */
@@ -60,7 +63,7 @@ export const isQuiet = (s: StationState) => s.effective_state !== 'offline' && (
 /** Created, changed, and how long it still hangs. */
 export function dates(t: T, it: Item, now: number): string {
   const left = it.expires_at ? t('left', { time: span(t, Math.max(1, minutes(now, Date.parse(it.expires_at)))) }) : t('permanent');
-  const born = day(it.created_at), changed = day(it.updated_at);
+  const born = day(t, it.created_at, now), changed = day(t, it.updated_at, now);
   return [t('created', { date: born }), changed !== born && t('updated', { date: changed }), left].filter(Boolean).join(', ');
 }
-export const boardDate = (t: T, b: BoardData) => (b.last_board_update_at ? t('board.updated', { date: day(b.last_board_update_at) }) : '');
+export const boardDate = (t: T, b: BoardData, now: number) => (b.last_board_update_at ? t('board.updated', { date: day(t, b.last_board_update_at, now) }) : '');

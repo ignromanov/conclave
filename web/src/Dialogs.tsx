@@ -37,7 +37,7 @@ function TextForm(p: { label: string; hint?: string; max: number; start?: string
 
 function ItemDialog({ owner, item, onClose }: { owner: Owner; item: Item; onClose(): void }) {
   const world = useWorld(), { t, now } = world;
-  const [editing, setEditing] = useState(false), [problem, setProblem] = useState<Problem | null>(null);
+  const [editing, setEditing] = useState(false), [sure, setSure] = useState(false), [problem, setProblem] = useState<Problem | null>(null);
   const path = owner.path + '/items/' + item.id, own = item.author === 'user';
   const attempt = (work: Promise<unknown>) => { setProblem(null); return work.then(world.reload, (e) => setProblem(asProblem(e))); };
   const about = [nameOf(world, owner.pid, item.by), item.hidden_from_peers && t('hidden'), dates(t, item, now)].filter(Boolean).join(', ');
@@ -54,8 +54,12 @@ function ItemDialog({ owner, item, onClose }: { owner: Owner; item: Item; onClos
     <TextForm label={t('comment')} max={280} submit={t('reply')} send={async (body) => { await call('POST', path + '/comments', { body }); await world.reload(); }}>
       <button className="btn ghost" type="button" onClick={close}>{t('close')}</button>
       {own && !editing && <button className="btn ghost" type="button" onClick={() => setEditing(true)}>{t('note.edit')}</button>}
-      {own && <button className="btn ghost" type="button" onClick={() => attempt(call('DELETE', path).then(close))}>{t('note.remove')}</button>}
+      {own && !sure && <button className="btn ghost" type="button" onClick={() => setSure(true)}>{t('note.remove')}</button>}
     </TextForm>
+    {sure && <div className="sure" role="group" aria-labelledby="sure"><p id="sure">{t('note.sure')}</p><div className="row">
+      <button className="btn" type="button" onClick={() => attempt(call('DELETE', path).then(close))}>{t('note.remove')}</button>
+      <button className="btn ghost" type="button" autoFocus onClick={() => setSure(false)}>{t('note.keep')}</button>
+    </div></div>}
   </>}</Modal>;
 }
 
@@ -69,7 +73,7 @@ function NewDialog({ owner, onClose }: { owner: Owner; onClose(): void }) {
 
 const GONE = ['expired', 'unpin', 'user_delete'];
 function ArchiveDialog({ owner, onClose }: { owner: Owner; onClose(): void }) {
-  const world = useWorld(), { t, present } = world;
+  const world = useWorld(), { t, now, present } = world;
   const [events, setEvents] = useState<ArchiveEvent[] | null>(null), [problem, setProblem] = useState<Problem | null>(null);
   useEffect(() => { call<{ events: ArchiveEvent[] }>('GET', owner.path + '/archive').then((a) => setEvents(a.events), (e) => setProblem(asProblem(e))); }, [owner.path]);
   const gone = events?.filter((e) => e.snapshot && GONE.includes(e.event) && !(present && e.snapshot.hidden_from_peers)).reverse();
@@ -78,7 +82,7 @@ function ArchiveDialog({ owner, onClose }: { owner: Owner; onClose(): void }) {
     {gone?.length === 0 && <p className="dim">{t('archive.empty')}</p>}
     <ul className="gone">{gone?.map((e, i) => <li key={i}>
       <h3>{e.snapshot!.title || t('note')}</h3>
-      <p className="dim">{nameOf(world, owner.pid, e.snapshot!.by)}, {t('archive.' + e.event, { date: day(e.ts) })}</p>
+      <p className="dim">{nameOf(world, owner.pid, e.snapshot!.by)}, {t('archive.' + e.event, { date: day(t, e.ts, now) })}</p>
       <div className="text"><Content item={e.snapshot!} whole /></div>
       {e.snapshot!.comments.map((c) => <p key={c.id} className="dim"><b>{nameOf(world, owner.pid, c.by)}:</b> {c.body}</p>)}
     </li>)}</ul>
