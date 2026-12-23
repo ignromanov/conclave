@@ -38,8 +38,10 @@ describe('what a station says about itself', () => {
 
 it('dates every note: created, changed, time left', () => {
   const item = { created_at: '2026-12-20T15:00:00Z', updated_at: '2026-12-22T15:00:00Z', expires_at: '2026-12-25T18:00:00Z' } as Item;
-  expect(dates(en, item, NOW)).toBe('created 2026-12-20, updated 2026-12-22, 3 d left');
-  expect(dates(en, { ...item, updated_at: item.created_at, expires_at: null }, NOW)).toBe('created 2026-12-20, permanent');
+  expect(dates(en, item, NOW)).toBe('20 Dec, updated 22 Dec, 3 d left');
+  expect(dates(en, { ...item, updated_at: item.created_at, expires_at: null }, NOW)).toBe('20 Dec, permanent');
+  expect(dates(ru, item, NOW)).toBe('20 дек, изменено 22 дек, ещё 3 д');
+  expect(dates(en, { ...item, created_at: '2025-12-20T15:00:00Z' }, NOW)).toBe('20 Dec 2025, updated 22 Dec, 3 d left');
 });
 
 describe('languages', () => {
