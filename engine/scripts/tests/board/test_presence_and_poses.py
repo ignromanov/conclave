@@ -148,18 +148,21 @@ def test_an_svg1_avatar_has_no_poses(tmp_path: Path) -> None:
     assert _serialize_avatar("kai-cto", tmp_path, AvatarRef())["avatar"]["poses"] is None
 
 
-def test_every_command_the_skill_shows_is_one_the_cli_accepts() -> None:
+@pytest.mark.parametrize("doc, least", [("SKILL.md", 20), ("references/look-upgrade.md", 2)])
+def test_every_command_the_skill_shows_is_one_the_cli_accepts(doc: str, least: int) -> None:
     from engine.__main__ import _build_parser
 
-    text = (REPO / "skills" / "advisor-board" / "SKILL.md").read_text(encoding="utf-8")
+    text = (REPO / "skills" / "advisor-board" / doc).read_text(encoding="utf-8")
     blocks = "\n".join(re.findall(r"```bash\n(.*?)```", text, re.DOTALL)).replace("\\\n", " ")
     commands = [ln for ln in blocks.splitlines() if ln.startswith("python3 -m engine ")]
-    assert len(commands) > 20
+    assert len(commands) > least
     parser = _build_parser()
     for line in commands:
         line = re.sub(r"<<'EOF'.*", "", line).replace("[--public]", "--public")
         argv = shlex.split(re.sub(r"<([\w-]+)>", r"\1", line), comments=True)[3:]
         try:
             parser.parse_args(argv)
-        except SystemExit:
+        except SystemExit as exc:
+            if not exc.code:
+                continue  # --help
             pytest.fail(f"the skill shows a command the CLI rejects: {line}")

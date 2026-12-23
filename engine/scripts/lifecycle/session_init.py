@@ -979,7 +979,7 @@ def _sync_board_on_start(advisor: str, root: Path, step1_code: int) -> str | Non
     """
     try:
         from enginelib.board import BoardDamagedError, BoardStore
-        from enginelib.board.personality_avatar import ensure_personality_avatar
+        from enginelib.board.look import unmade_parts
         from enginelib.board.project_store import new_comments
         from enginelib.board.registry import RoomRegistry, ensure_project_meta
 
@@ -995,12 +995,15 @@ def _sync_board_on_start(advisor: str, root: Path, step1_code: int) -> str | Non
             )
             others = reg.active_sessions(entry.project_id, advisor) - {session_id or "default"}
 
+        store = BoardStore(root)
         try:
-            ensure_personality_avatar(advisor, root)
+            unmade = unmade_parts(advisor, root, store.load_merged(advisor).theme)
         except BoardDamagedError as exc:
             print(f"  degraded: avatar-unreadable ({exc})", file=sys.stderr)
+        else:
+            if unmade:
+                print(f"  look: {' · '.join(unmade)} — yours to make: skill advisor-board, section 5")
 
-        store = BoardStore(root)
         try:
             store.ensure_board(advisor)
             store.prune_expired(advisor)

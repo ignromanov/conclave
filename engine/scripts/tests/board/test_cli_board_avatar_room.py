@@ -7,6 +7,7 @@ from pathlib import Path
 
 from enginelib.board.duration import format_iso
 from enginelib.board.registry import RoomRegistry, ensure_project_meta
+from tests.board.sample_look import recipe
 from tests.cmd.helpers import run_engine
 
 
@@ -142,31 +143,32 @@ def test_promote_demote_purge_and_peer_read_filtering(tmp_path: Path) -> None:
     assert r_purge.returncode == 0, r_purge.stderr
 
 
-def test_avatar_init_writes_avatar_yaml_and_pointer_and_backfill_fills_missing(
-    tmp_path: Path,
-) -> None:
+def test_avatar_init_wants_every_choice_and_reset_takes_it_all_off(tmp_path: Path) -> None:
     data_root, room_home = _setup_project(tmp_path, advisor="kai-cto", role="CTO")
-    recipe_file = tmp_path / "kai.yaml"
-    recipe_file.write_text(
-        "recipe:\n  outfit: long-trench\n  prop: compass\n  accent: '#2f5d8c'\n",
-        encoding="utf-8",
-    )
-    r_init = run_engine(
-        "avatar", "init", "--advisor", "kai-cto", "--recipe", str(recipe_file),
-        env=_env(data_root, room_home),
-    )
-    assert r_init.returncode == 0, r_init.stderr
-    av_path = Path(r_init.stdout.strip())
-    assert av_path.name == "avatar.yaml"
-    assert av_path.is_file()
+    env = _env(data_root, room_home)
+    file = tmp_path / "kai.yaml"
+    file.write_text("recipe:\n  outfit: long-trench\n", encoding="utf-8")
+    base = ("avatar", "init", "--advisor", "kai-cto")
+    refused = run_engine(*base, "--recipe", str(file), "--hair", "buzz", env=env)
+    assert refused.returncode == 1
+    assert "face_shape" in refused.stderr and "outfit" not in refused.stderr
+    assert run_engine(*base, env=env).returncode == 1
+    assert run_engine("avatar", "render", "--advisor", "kai-cto", env=env).returncode == 1
+
+    file.write_text(json.dumps({"recipe": recipe(outfit="long-trench")}), encoding="utf-8")
+    made = run_engine(*base, "--recipe", str(file), env=env)
+    assert made.returncode == 0, made.stderr
+    av_path = Path(made.stdout.strip())
     persona = data_root / ".claude" / "skills" / "conclave-kai-cto" / "memory" / "personality.md"
     assert "memory/avatar.yaml" in persona.read_text(encoding="utf-8")
 
-    # Add second advisor without avatar.yaml and backfill
-    _setup_project(tmp_path, advisor="lumen-cro", role="Growth")
-    r_bf = run_engine("avatar", "backfill", env=_env(data_root, room_home))
-    assert r_bf.returncode == 0, r_bf.stderr
-    assert json.loads(r_bf.stdout)["created"] == ["lumen-cro"]
+    gone = run_engine("avatar", "reset", "--advisor", "kai-cto", env=env)
+    assert gone.returncode == 0, gone.stderr
+    backup = Path(gone.stdout.strip().removeprefix("backup: "))
+    assert (backup / "avatar.yaml").is_file()
+    assert not backup.is_relative_to(data_root)
+    assert not av_path.exists()
+    assert "## Avatar" not in persona.read_text(encoding="utf-8")
 
 
 def test_room_register_relink_projects_unregister(tmp_path: Path) -> None:

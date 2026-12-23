@@ -26,12 +26,8 @@ import os
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from enginelib import advisors, frontmatter, paths, roster, router, snapshot
-
-if TYPE_CHECKING:
-    from enginelib.board.models import AvatarRef
 
 
 @dataclass
@@ -43,8 +39,6 @@ class AdvisorOpts:
     emoji: str = ""
     tone: str = ""
     description: str = ""
-    avatar_recipe: str = ""
-    avatar_custom: str = ""
 
 
 def stub_description(emoji: str, role: str, tone: str) -> str:
@@ -56,41 +50,6 @@ def stub_description(emoji: str, role: str, tone: str) -> str:
     description gate a recognisable stub to reject before it ships.
     """
     return f"{emoji} {role} advisor — {tone}"
-
-
-def _requested_avatar(opts: AdvisorOpts, name: str) -> AvatarRef | None:
-    """The avatar named by `--avatar-custom` / `--avatar-recipe`, or None when neither is given.
-
-    Called before anything is written: seeding a default face is best-effort, but a file the
-    operator named and we cannot use is an error, not a reason to pick another face quietly.
-    """
-    if not (opts.avatar_custom or opts.avatar_recipe):
-        return None
-    import yaml
-
-    from enginelib.board.avatar import validate_pack
-    from enginelib.board.models import AvatarRef
-    from enginelib.board.svg1_recipe import ModularSvgRecipe
-
-    if opts.avatar_custom:
-        errors = validate_pack(Path(opts.avatar_custom))
-        if errors:
-            raise ValueError(f"invalid --avatar-custom pack: {'; '.join(errors)}")
-        return AvatarRef(format="custom", id=f"{opts.id}-custom", path=opts.avatar_custom)
-    try:
-        raw = yaml.safe_load(Path(opts.avatar_recipe).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        raise ValueError(f"cannot read --avatar-recipe: {exc}") from None
-    recipe = raw.get("recipe", raw) if isinstance(raw, dict) else None
-    if not isinstance(recipe, dict):
-        raise ValueError(f"--avatar-recipe must be a YAML mapping: {opts.avatar_recipe}")
-    ModularSvgRecipe.model_validate(recipe)
-    return AvatarRef(
-        format="modular_svg",
-        id=f"{opts.id}-modular",
-        display_name=f"{name} (SVG-1)",
-        recipe=recipe,
-    )
 
 
 def create(opts: AdvisorOpts) -> dict:
@@ -113,8 +72,6 @@ def create(opts: AdvisorOpts) -> dict:
     name = opts.name or id_  # used in personality stub (#55); flat template has no ${NAME}
     emoji = opts.emoji or "🧭"
     tone = opts.tone or "pragmatic"
-
-    avatar = _requested_avatar(opts, name)
 
     # 3. Project name from roster
     project_name = roster.roster_get("project.name") or "the project"
@@ -228,30 +185,7 @@ def create(opts: AdvisorOpts) -> dict:
     )
     snapshot.snapshot_write(skill_file.parent / "memory" / "personality.md", personality)
 
-    # 8.5a. Provision memory/avatar.yaml + 1-line ## Avatar pointer in personality.md (Spec 123).
-    # Best-effort so avatar seeding can never block advisor creation.
-    try:
-        from enginelib.board.personality_avatar import (
-            collect_team_recipes,
-            ensure_personality_avatar,
-        )
-        from enginelib.board.svg1_recipe import seed_modular_svg_recipe
-
-        data_root = agents_dir.parent.parent
-        if avatar is not None and avatar.format == "modular_svg":
-            recipe = seed_modular_svg_recipe(
-                id_,
-                role=opts.role,
-                color=opts.color,
-                existing=collect_team_recipes(data_root, exclude=id_),
-                overrides=avatar.recipe or {},
-            )
-            avatar = avatar.model_copy(update={"recipe": recipe.model_dump()})
-        ensure_personality_avatar(
-            id_, data_root, role=opts.role, color=opts.color, avatar=avatar
-        )
-    except (OSError, ValueError):
-        pass
+    # No avatar here (Spec 123): an advisor makes its own, in its first session.
 
     # 8.5b. Seed the briefing stub (#75). hire.md's Post-hire step asserts as
     # established fact that "the scaffold left the briefing holding the

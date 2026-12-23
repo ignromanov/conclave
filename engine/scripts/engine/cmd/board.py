@@ -25,10 +25,7 @@ from enginelib.board import (
     utc_now,
 )
 from enginelib.board.models import FASTENER_CHOICES, FRAME_CHOICES, ITEM_FRAMES, LETTERING_CHOICES
-from enginelib.board.personality_avatar import (
-    ensure_personality_avatar,
-    resolve_advisor_avatar_readonly,
-)
+from enginelib.board.personality_avatar import resolve_advisor_avatar_readonly
 from enginelib.board.project_store import ProjectBoardStore, new_comments
 from enginelib.board.registry import RoomRegistry, read_project_meta
 from enginelib.board.state import BURST_STATES, CANONICAL_STATES, DEFAULT_BURST_TTL_SECONDS
@@ -238,7 +235,6 @@ def _init(args: Any) -> int:
         motto=args.motto or "",
         default_ttl_hours=duration_to_hours(args.ttl) if args.ttl else DEFAULT_SESSION_TTL_HOURS,
     )
-    ensure_personality_avatar(t.key, t.store.data_root)
     print(json.dumps(board.model_dump(mode="json"), indent=2, ensure_ascii=False))
     return 0
 
@@ -432,6 +428,7 @@ def _theme(args: Any) -> int:
         backdrop_svg=backdrop,
         accent=args.accent,
         motto=args.motto,
+        reset=args.reset,
         default_ttl_hours=duration_to_hours(args.default_ttl) if args.default_ttl else None,
     )
     shown = board.theme.model_dump(mode="json")
@@ -540,9 +537,9 @@ def register(sub: Any) -> None:
     p = sub.add_parser("board", help="Advisor corkboard commands (Spec 123).")
     vsub = p.add_subparsers(dest="board_verb", required=True)
 
-    pi = vsub.add_parser("init", help="Ensure advisor board and SVG-1 avatar exist.")
+    pi = vsub.add_parser("init", help="Create the advisor's board, bare, if it has none.")
     _board_args(pi, project=False)
-    pi.add_argument("--surface", choices=SURFACE_CHOICES, default="cork")
+    pi.add_argument("--surface", choices=SURFACE_CHOICES, default=None)
     pi.add_argument("--accent", default="")
     pi.add_argument("--motto", default="")
     pi.add_argument(
@@ -649,6 +646,8 @@ def register(sub: Any) -> None:
     th.add_argument("--accent", default=None)
     th.add_argument("--motto", default=None)
     th.add_argument("--default-ttl", default="")
+    th.add_argument("--reset", action="store_true",
+                    help="Start from a bare board. Notes stay; the old look goes to the archive log.")
     th.set_defaults(func=_theme)
 
     rd = vsub.add_parser("read", help="Read your board, a peer's public items, or the shared board.")

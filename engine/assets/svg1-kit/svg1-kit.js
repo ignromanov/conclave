@@ -3,33 +3,34 @@
 
 // ---------------------------------------------------------------- schema
 
-const axis = (label, def, values) => ({ label, default: def, values });
+// There are no default values: an advisor chooses every trait itself.
+const axis = (label, values) => ({ label, values });
 
 export const SCHEMA = {
   axes: {
-    body_build: axis('Телосложение', 'balanced', ['slim', 'balanced', 'broad']),
-    face_shape: axis('Форма лица', 'oval', ['oval', 'angular', 'square', 'soft', 'long']),
-    face_detail: axis('Детали лица', 'none', ['none', 'freckles', 'laugh-lines', 'tired-eyes', 'beauty-mark']),
-    hair: axis('Причёска', 'short-sweep', ['short-sweep', 'side-part', 'wavy-mid', 'long-straight', 'long-wavy', 'bun-high', 'bun-low', 'bob-sharp', 'curly-full', 'afro-crop', 'buzz', 'undercut', 'ponytail', 'bald']),
-    headwear: axis('Головной убор', 'none', ['none', 'beanie', 'beret', 'flat-cap', 'headscarf', 'cap', 'headband']),
-    facial_hair: axis('Борода и усы', 'none', ['none', 'stubble', 'trimmed-beard', 'full-beard', 'mustache', 'goatee']),
-    glasses: axis('Очки', 'none', ['none', 'round-wire', 'square-horn', 'half-rim', 'cat-eye', 'aviator-wire', 'tinted-visor']),
-    outfit: axis('Верх', 'chore-jacket', ['chore-jacket', 'long-trench', 'blazer-tie', 'blazer-open', 'ribbed-sweater', 'cardigan', 'utility-vest', 'studio-hoodie', 'turtleneck', 'rolled-shirt', 'lab-coat', 'bomber-jacket']),
-    bottoms: axis('Низ', 'straight-pants', ['straight-pants', 'pleated-trousers', 'wide-culottes', 'midi-skirt', 'cargo-pants', 'cuffed-denim']),
-    footwear: axis('Обувь', 'oxfords', ['oxfords', 'work-boots', 'sneakers', 'loafers', 'chelsea-boots']),
-    accessory: axis('Аксессуар', 'none', ['none', 'lanyard-badge', 'draped-scarf', 'neck-headphones', 'comms-earpiece', 'pocket-chart', 'stopwatch-chain', 'messenger-strap', 'silk-neckerchief', 'clipboard']),
-    lapel_pin: axis('Значок', 'none', ['none', 'diamond', 'shield', 'compass-star', 'enamel-stripes', 'quill']),
-    prop: axis('Предмет', 'notebook', ['lamp', 'lens', 'shield', 'notebook', 'blueprint', 'compass', 'stopwatch', 'film', 'hourglass', 'pulse', 'megaphone', 'scales', 'wrench', 'coffee-mug', 'abacus-chart', 'key']),
+    body_build: axis('Телосложение', ['slim', 'balanced', 'broad']),
+    face_shape: axis('Форма лица', ['oval', 'angular', 'square', 'soft', 'long']),
+    face_detail: axis('Детали лица', ['none', 'freckles', 'laugh-lines', 'tired-eyes', 'beauty-mark']),
+    hair: axis('Причёска', ['short-sweep', 'side-part', 'wavy-mid', 'long-straight', 'long-wavy', 'bun-high', 'bun-low', 'bob-sharp', 'curly-full', 'afro-crop', 'buzz', 'undercut', 'ponytail', 'bald']),
+    headwear: axis('Головной убор', ['none', 'beanie', 'beret', 'flat-cap', 'headscarf', 'cap', 'headband']),
+    facial_hair: axis('Борода и усы', ['none', 'stubble', 'trimmed-beard', 'full-beard', 'mustache', 'goatee']),
+    glasses: axis('Очки', ['none', 'round-wire', 'square-horn', 'half-rim', 'cat-eye', 'aviator-wire', 'tinted-visor']),
+    outfit: axis('Верх', ['chore-jacket', 'long-trench', 'blazer-tie', 'blazer-open', 'ribbed-sweater', 'cardigan', 'utility-vest', 'studio-hoodie', 'turtleneck', 'rolled-shirt', 'lab-coat', 'bomber-jacket']),
+    bottoms: axis('Низ', ['straight-pants', 'pleated-trousers', 'wide-culottes', 'midi-skirt', 'cargo-pants', 'cuffed-denim']),
+    footwear: axis('Обувь', ['oxfords', 'work-boots', 'sneakers', 'loafers', 'chelsea-boots']),
+    accessory: axis('Аксессуар', ['none', 'lanyard-badge', 'draped-scarf', 'neck-headphones', 'comms-earpiece', 'pocket-chart', 'stopwatch-chain', 'messenger-strap', 'silk-neckerchief', 'clipboard']),
+    lapel_pin: axis('Значок', ['none', 'diamond', 'shield', 'compass-star', 'enamel-stripes', 'quill']),
+    prop: axis('Предмет', ['lamp', 'lens', 'shield', 'notebook', 'blueprint', 'compass', 'stopwatch', 'film', 'hourglass', 'pulse', 'megaphone', 'scales', 'wrench', 'coffee-mug', 'abacus-chart', 'key']),
   },
   colors: {
-    ink: { label: 'Чернила', default: '#22231f' },
-    skin: { label: 'Кожа', default: '#dcb795' },
-    hair_color: { label: 'Волосы', default: '#3a2f28' },
-    jacket: { label: 'Верх', default: '#5d6f68' },
-    shirt: { label: 'Рубашка', default: '#efe4cc' },
-    pants: { label: 'Низ', default: '#343a3b' },
-    accent: { label: 'Акцент', default: '#b5472f' },
-    secondary: { label: 'Вторая краска', default: '#d09a3a' },
+    ink: { label: 'Чернила' },
+    skin: { label: 'Кожа' },
+    hair_color: { label: 'Волосы' },
+    jacket: { label: 'Верх' },
+    shirt: { label: 'Рубашка' },
+    pants: { label: 'Низ' },
+    accent: { label: 'Акцент' },
+    secondary: { label: 'Вторая краска' },
   },
 };
 
@@ -641,27 +642,24 @@ export const PARTS = {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-// Fills omitted fields with defaults and reports values it had to replace, so a typo is never silent.
-export function normalizeRecipe(input = {}) {
-  const src = input || {}, recipe = {}, warnings = [];
-  for (const [key, a] of Object.entries(SCHEMA.axes)) {
-    const ok = a.values.includes(src[key]);
-    recipe[key] = ok ? src[key] : a.default;
-    if (!ok && src[key] !== undefined) warnings.push(key + ': unknown value "' + src[key] + '", used "' + a.default + '"');
-  }
-  for (const [key, c] of Object.entries(SCHEMA.colors)) {
-    const ok = typeof src[key] === 'string' && HEX.test(src[key]);
-    recipe[key] = ok ? src[key].toLowerCase() : c.default;
-    if (!ok && src[key] !== undefined) warnings.push(key + ': expected #rrggbb, got "' + src[key] + '", used ' + c.default);
-  }
-  return { recipe, warnings };
+function checkRecipe(src) {
+  const recipe = {}, wrong = [];
+  for (const [key, a] of Object.entries(SCHEMA.axes)) (a.values.includes(src[key]) ? (recipe[key] = src[key]) : wrong.push(key));
+  for (const [key] of Object.entries(SCHEMA.colors)) (HEX.test(src[key]) ? (recipe[key] = src[key].toLowerCase()) : wrong.push(key));
+  if (wrong.length) throw new Error('recipe: missing or unknown ' + wrong.join(', '));
+  return recipe;
 }
+
+// Nobody yet: a cut-out place for a person, the same for everyone and in every state.
+const outline = (state) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 360" role="img" aria-label="' + STATE_META[state].label + '" data-state="' + state + '" data-empty="true">' +
+  path('M120,48 a34,34 0 0 1 20,61.5 C166,114 178,130 178,156 V334 H62 V156 C62,130 74,114 100,109.5 A34,34 0 0 1 120,48Z', PAPER, '#8d8678', 2.4, 'fill-opacity=".55" stroke-dasharray="7 6" stroke-linejoin="round"') + '</svg>';
 
 // customLayers: [{ layer, mode: 'overlay' | 'under' | 'replace', svg, states? }], same contract as
 // memory/avatar.yaml custom_layers. The svg must already be validated; palette tokens like {{accent}} are filled here.
 export function renderModularSvg(input, stateName = 'working', uidRaw = 'svg1', customLayers = []) {
-  const { recipe } = normalizeRecipe(input);
   const state = STATE_META[stateName] ? stateName : 'offline';
+  if (!input) return outline(state);
+  const recipe = checkRecipe(input);
   const uid = String(uidRaw).replace(/[^\w-]/g, '_');
   const { ink, skin, jacket, shirt, pants, accent, secondary } = recipe;
   const pose = POSES[state];
@@ -689,7 +687,7 @@ export function renderModularSvg(input, stateName = 'working', uidRaw = 'svg1', 
     : (frontArms.includes('L') ? arm.L : '') + (frontArms.includes('R') ? arm.R : '') + looseItem(x);
   const own = (name, mode) => customLayers.filter((c) => c.layer === name && (c.mode || 'overlay') === mode && (!c.states || !c.states.length || c.states.includes(state)))
     .map((c) => c.svg.replace(/\{\{(\w+)\}\}/g, (m, key) => (HEX.test(recipe[key]) ? recipe[key] : m))).join('');
-  const layer = (name, s) => { const swap = own(name, 'replace'); return g(own(name, 'under') + (swap || s) + own(name, 'overlay'), 'data-layer="' + name + '"'); };
+  const layer = (name, s) => { const swap = own(name, 'replace'); return '<g data-layer="' + name + '">' + own(name, 'under') + (swap || s) + own(name, 'overlay') + '</g>'; };
 
   const neck = path('M110.8,97 V113 Q110.6,117.4 106,119.6 Q120,129 134,119.6 Q129.4,117.4 129.2,113 V97Z', skin) + path('M110.8,' + f(x.F.chin - 4) + ' Q120,' + f(x.F.chin + 9) + ' 129.2,' + f(x.F.chin - 4) + ' V' + f(x.F.chin + 3) + ' Q120,' + f(x.F.chin + 11) + ' 110.8,' + f(x.F.chin + 3) + 'Z', x.ink, null, 0, 'opacity=".2"') + line('M110.8,97 V113 Q110.6,117.4 106,119.6 M129.2,97 V113 Q129.4,117.4 134,119.6', ink, 1.9);
   const ears = both('<ellipse cx="' + f(120 - x.F.ear - 0.8) + '" cy="83" rx="3.8" ry="5.8" fill="' + skin + '" stroke="' + ink + '" stroke-width="1.8"/>' + line('M' + f(119 - x.F.ear) + ',80.6 q-2,2 0,4.6', mix(skin, ink, 0.5), 1.1));
@@ -730,132 +728,4 @@ export function renderModularSvg(input, stateName = 'working', uidRaw = 'svg1', 
     layer('state-fx', FX[state](STATE_META[state].color)) +
     g(g(plate('-plate-b', -2, 1.4) + plate('-plate-a', 2.5, 2), 'data-layer="riso-offset"') + g(figure, 'id="' + uid + '-figure"' + (state === 'offline' ? ' filter="url(#' + uid + '-mute)"' : '')), 'filter="url(#' + uid + '-cutout)"') +
     '</svg>';
-}
-
-// ---------------------------------------------------------------- palettes and characters
-
-const pal = (label, ink, skin, hair_color, jacket, shirt, pants, accent, secondary) => ({ label, colors: { ink, skin, hair_color, jacket, shirt, pants, accent, secondary } });
-export const PALETTES = {
-  'lumen-moss': pal('Мох и янтарь', '#20241f', '#dcb48f', '#2a2822', '#2f7a4d', '#f0dfb4', '#2b302c', '#2f7a4d', '#e0a22b'),
-  'velum-oxblood': pal('Сланец и бычья кровь', '#1f2226', '#e3c4a4', '#26252b', '#33434e', '#e9e2d3', '#262b30', '#9e2b25', '#3f5a6b'),
-  'kai-zinc': pal('Цинк и холодный синий', '#202326', '#e3cdb8', '#303338', '#5b636a', '#e6e1d6', '#33393e', '#2f5d8c', '#6f777d'),
-  'saffron-teal': pal('Шафран и бирюза', '#1f2528', '#8a5638', '#231b19', '#d99a2b', '#f3ead6', '#1f5f63', '#1f6f73', '#d1572f'),
-  'newsprint-red': pal('Газета и сурик', '#1e1d1c', '#e8c7ac', '#c9c3b8', '#2f2e2d', '#efe8da', '#7b766c', '#c2362b', '#a79f90'),
-  'ledger-plum': pal('Слива и латунь', '#251f28', '#d9a98a', '#8f8a86', '#54324f', '#efe6da', '#3a2f3d', '#a87a2c', '#c7a15a'),
-  'signal-olive': pal('Олива и сигнальный', '#1d211c', '#6b4330', '#1c1817', '#55603a', '#e4dcc3', '#33382c', '#e0672b', '#b9a13c'),
-  'rose-cobalt': pal('Роза и кобальт', '#20222e', '#f0d2b8', '#241d22', '#d98a86', '#f7efe2', '#2d4a9a', '#2d4a9a', '#e3b23c'),
-  'brick-denim': pal('Кирпич и деним', '#211f1f', '#e0ab86', '#8c4526', '#a34b32', '#eadfc8', '#4d6683', '#33587a', '#d59a3c'),
-  'lilac-fern': pal('Сирень и папоротник', '#26232d', '#c98f6b', '#d8d2ca', '#8f7fb0', '#f4eee0', '#4a4460', '#3f7a5c', '#e58f5b'),
-};
-
-const person = (name, role, motto, palette, parts, tweak = {}) => ({ name, role, motto, palette, recipe: { ...parts, ...PALETTES[palette].colors, ...tweak } });
-const look = (body_build, face_shape, face_detail, hair, headwear, facial_hair, glasses, outfit, bottoms, footwear, accessory, lapel_pin, prop) =>
-  ({ body_build, face_shape, face_detail, hair, headwear, facial_hair, glasses, outfit, bottoms, footwear, accessory, lapel_pin, prop });
-
-export const PRESETS = {
-  'lumen-cro': person('Lumen', 'Growth & Monetization Advisor', 'Ватты обещают. Люмены доходят.', 'lumen-moss',
-    look('balanced', 'oval', 'none', 'wavy-mid', 'none', 'none', 'none', 'chore-jacket', 'straight-pants', 'oxfords', 'pocket-chart', 'diamond', 'lamp')),
-  'velum-cdpo': person('Velum', 'Privacy & Trust Advisor', 'Утечка есть, пока не доказано обратное.', 'velum-oxblood',
-    look('slim', 'long', 'none', 'bun-low', 'none', 'none', 'round-wire', 'long-trench', 'pleated-trousers', 'chelsea-boots', 'draped-scarf', 'shield', 'shield')),
-  'kai-cto': person('Kai', 'CTO Advisor', 'Бетон, а не строительные леса.', 'kai-zinc',
-    look('balanced', 'angular', 'tired-eyes', 'short-sweep', 'none', 'stubble', 'none', 'ribbed-sweater', 'cargo-pants', 'work-boots', 'lanyard-badge', 'enamel-stripes', 'blueprint')),
-  'azimuth-cpo': person('Azimuth', 'Product Strategist', 'Сначала направление, потом скорость.', 'saffron-teal',
-    look('slim', 'oval', 'beauty-mark', 'curly-full', 'none', 'none', 'none', 'blazer-open', 'wide-culottes', 'loafers', 'silk-neckerchief', 'compass-star', 'compass')),
-  'caustic-critic': person('Caustic', 'Systems Critic', 'Покажите, где это сломается.', 'newsprint-red',
-    look('slim', 'long', 'laugh-lines', 'bald', 'none', 'goatee', 'square-horn', 'turtleneck', 'pleated-trousers', 'chelsea-boots', 'none', 'quill', 'lens')),
-  'tally-cfo': person('Tally', 'CFO / Finance Advisor', 'Прибыль — мнение. Касса — факт.', 'ledger-plum',
-    look('broad', 'square', 'laugh-lines', 'side-part', 'none', 'mustache', 'half-rim', 'blazer-tie', 'pleated-trousers', 'oxfords', 'stopwatch-chain', 'none', 'abacus-chart')),
-  'bastion-ciso': person('Bastion', 'Security / CISO Advisor', 'Доверяй логам, а не людям.', 'signal-olive',
-    look('balanced', 'angular', 'none', 'buzz', 'none', 'none', 'tinted-visor', 'bomber-jacket', 'cargo-pants', 'work-boots', 'comms-earpiece', 'shield', 'key')),
-  'serif-design': person('Serif', 'Design Director', 'Уберите половину. Теперь ещё половину.', 'rose-cobalt',
-    look('slim', 'soft', 'beauty-mark', 'bob-sharp', 'beret', 'none', 'none', 'cardigan', 'midi-skirt', 'loafers', 'none', 'none', 'film')),
-  'ballast-coo': person('Ballast', 'COO / Ops Advisor', 'Готово — это когда доехало.', 'brick-denim',
-    look('broad', 'square', 'none', 'short-sweep', 'flat-cap', 'full-beard', 'none', 'utility-vest', 'cuffed-denim', 'work-boots', 'clipboard', 'none', 'stopwatch')),
-  'tempo-health': person('Tempo', 'Personal Energy & Health Mentor', 'Отдых тоже стоит в плане.', 'lilac-fern',
-    look('balanced', 'soft', 'freckles', 'long-wavy', 'headband', 'none', 'none', 'studio-hoodie', 'straight-pants', 'sneakers', 'neck-headphones', 'none', 'pulse')),
-  'clause-legal': person('Clause', 'Legal & Compliance Advisor', 'Мелкий шрифт читаю вслух.', 'saffron-teal',
-    look('balanced', 'oval', 'none', 'bun-low', 'headscarf', 'none', 'cat-eye', 'blazer-open', 'midi-skirt', 'chelsea-boots', 'none', 'quill', 'scales'),
-    { skin: '#c68e68', jacket: '#27424f', shirt: '#efe2c9', pants: '#6e2f3c', accent: '#8c3a4a', secondary: '#c99a3f' }),
-  'quanta-data': person('Quanta', 'Research / Data Scientist', 'Среднее по больнице никого не лечит.', 'kai-zinc',
-    look('slim', 'angular', 'none', 'afro-crop', 'none', 'trimmed-beard', 'aviator-wire', 'lab-coat', 'cuffed-denim', 'sneakers', 'messenger-strap', 'none', 'coffee-mug'),
-    { ink: '#1f2130', skin: '#7a4b34', hair_color: '#1d1718', jacket: '#9fb8c4', shirt: '#f0c25a', pants: '#3e4f78', accent: '#4a3f94', secondary: '#e2783a' }),
-};
-
-// ---------------------------------------------------------------- casting: advisor id + role -> a coherent character
-
-const hash = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
-const rng = (seed) => { let a = seed; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
-
-// Wardrobe per profession. Repeating a value makes it likelier.
-const trade = (match, outfit, bottoms, footwear, accessory, lapel_pin, prop, headwear) => ({ match, outfit, bottoms, footwear, accessory, lapel_pin, prop, headwear });
-const TRADES = {
-  security: trade(/secur|\bciso\b|privacy|\btrust|\bcdpo\b|\brisk/i, ['bomber-jacket', 'long-trench', 'utility-vest', 'turtleneck'], ['cargo-pants', 'straight-pants', 'pleated-trousers'], ['work-boots', 'chelsea-boots', 'sneakers'], ['comms-earpiece', 'draped-scarf', 'lanyard-badge', 'messenger-strap'], ['shield', 'shield', 'enamel-stripes', 'none'], ['shield', 'key', 'lens'], ['none', 'none', 'cap', 'beanie']),
-  legal: trade(/legal|complian|\blaw|policy|govern/i, ['blazer-tie', 'blazer-open', 'long-trench', 'cardigan'], ['midi-skirt', 'pleated-trousers', 'straight-pants'], ['oxfords', 'loafers', 'chelsea-boots'], ['silk-neckerchief', 'draped-scarf', 'none'], ['quill', 'quill', 'diamond'], ['scales', 'scales', 'notebook', 'key'], ['none', 'none', 'headscarf']),
-  finance: trade(/financ|\bcfo\b|revenue|growth|\bcro\b|monetiz|pricing|\bsales/i, ['blazer-tie', 'blazer-open', 'chore-jacket', 'cardigan'], ['pleated-trousers', 'straight-pants', 'midi-skirt', 'wide-culottes'], ['oxfords', 'loafers', 'chelsea-boots'], ['stopwatch-chain', 'pocket-chart', 'pocket-chart', 'silk-neckerchief', 'none'], ['diamond', 'diamond', 'enamel-stripes', 'none'], ['abacus-chart', 'lamp', 'scales', 'megaphone'], ['none', 'none', 'none', 'beret']),
-  design: trade(/design|brand|\bcxo\b|experience|creative|content|market|\bcmo\b|\bart\b/i, ['cardigan', 'chore-jacket', 'blazer-open', 'turtleneck', 'studio-hoodie'], ['wide-culottes', 'midi-skirt', 'cuffed-denim', 'pleated-trousers'], ['loafers', 'chelsea-boots', 'sneakers'], ['silk-neckerchief', 'draped-scarf', 'none', 'messenger-strap'], ['none', 'enamel-stripes', 'diamond'], ['film', 'megaphone', 'lamp', 'notebook'], ['none', 'beret', 'beret', 'headband']),
-  ops: trade(/ops\b|\bcoo\b|operat|deliver|process|people|\bchro\b/i, ['utility-vest', 'rolled-shirt', 'chore-jacket', 'bomber-jacket'], ['cuffed-denim', 'cargo-pants', 'straight-pants'], ['work-boots', 'chelsea-boots', 'sneakers'], ['clipboard', 'clipboard', 'stopwatch-chain', 'messenger-strap'], ['enamel-stripes', 'none', 'shield'], ['stopwatch', 'wrench', 'megaphone', 'hourglass'], ['none', 'flat-cap', 'cap', 'beanie']),
-  health: trade(/health|energy|wellbeing|coach|mentor|sport|habit/i, ['studio-hoodie', 'cardigan', 'ribbed-sweater', 'rolled-shirt'], ['straight-pants', 'cuffed-denim', 'wide-culottes'], ['sneakers', 'sneakers', 'loafers'], ['neck-headphones', 'none', 'stopwatch-chain', 'silk-neckerchief'], ['none', 'none', 'compass-star'], ['pulse', 'pulse', 'hourglass', 'coffee-mug'], ['none', 'headband', 'headband', 'beanie']),
-  research: trade(/research|data|scien|analy|critic|eval/i, ['lab-coat', 'turtleneck', 'cardigan', 'rolled-shirt'], ['straight-pants', 'cuffed-denim', 'pleated-trousers', 'midi-skirt'], ['sneakers', 'loafers', 'oxfords'], ['lanyard-badge', 'messenger-strap', 'pocket-chart', 'none'], ['none', 'quill', 'compass-star'], ['lens', 'abacus-chart', 'coffee-mug', 'notebook'], ['none', 'none', 'none', 'flat-cap']),
-  engineering: trade(/\bcto\b|engineer|system|architect|\bdev|tech|platform|infra/i, ['ribbed-sweater', 'studio-hoodie', 'chore-jacket', 'utility-vest', 'rolled-shirt'], ['cargo-pants', 'cuffed-denim', 'straight-pants'], ['work-boots', 'sneakers', 'chelsea-boots'], ['lanyard-badge', 'neck-headphones', 'none', 'messenger-strap'], ['enamel-stripes', 'none', 'none'], ['blueprint', 'wrench', 'coffee-mug', 'notebook'], ['none', 'none', 'beanie', 'cap']),
-  strategy: trade(/./, ['blazer-open', 'long-trench', 'cardigan', 'turtleneck', 'blazer-tie'], ['pleated-trousers', 'wide-culottes', 'straight-pants', 'midi-skirt'], ['loafers', 'chelsea-boots', 'oxfords'], ['silk-neckerchief', 'pocket-chart', 'none', 'draped-scarf'], ['compass-star', 'compass-star', 'none'], ['compass', 'hourglass', 'notebook', 'megaphone'], ['none', 'none', 'none', 'beret']),
-};
-const HAIR_POOL = {
-  femme: ['wavy-mid', 'long-straight', 'long-wavy', 'bun-high', 'bun-low', 'bob-sharp', 'curly-full', 'ponytail', 'buzz', 'side-part'],
-  masc: ['short-sweep', 'side-part', 'buzz', 'undercut', 'bald', 'afro-crop', 'curly-full', 'bun-high'],
-};
-// Skin and the natural hair colours that sit well with it.
-const COMPLEXIONS = [
-  ['#f0d2b8', ['#8c4526', '#c79a55', '#3a2f28', '#241d22']], ['#e3c4a4', ['#26252b', '#5a3d2a', '#a5662f']], ['#dcb48f', ['#2a2822', '#4a3226', '#7a4a2b']],
-  ['#c98f6b', ['#231b19', '#3a2720']], ['#a86f4c', ['#1f1918', '#33231d']], ['#8a5638', ['#1f1817', '#2f211c']], ['#6b4330', ['#171415', '#241b19']],
-];
-const SILVER = ['#c9c3b8', '#8f8a86', '#d8d2ca'];
-
-function draw(id, role, attempt) {
-  const r = rng(hash(id + '|' + role + '|' + attempt));
-  const pick = (list) => list[Math.floor(r() * list.length)];
-  const chance = (p) => r() < p;
-  const t = Object.values(TRADES).find((k) => k.match.test(role));
-  const masc = chance(0.5), senior = chance(0.3);
-  const palette = pick(Object.keys(PALETTES));
-  const [skin, hairs] = pick(COMPLEXIONS);
-  const parts = {
-    body_build: pick(['slim', 'balanced', 'balanced', 'broad']), face_shape: pick(SCHEMA.axes.face_shape.values),
-    face_detail: senior ? pick(['laugh-lines', 'laugh-lines', 'tired-eyes']) : pick(['none', 'none', 'freckles', 'beauty-mark', 'tired-eyes']),
-    hair: pick(HAIR_POOL[masc ? 'masc' : 'femme']), headwear: pick(t.headwear),
-    facial_hair: masc ? pick(['none', 'stubble', 'trimmed-beard', 'full-beard', 'mustache', 'goatee']) : 'none',
-    glasses: chance(0.5) ? pick(masc ? ['round-wire', 'square-horn', 'half-rim', 'aviator-wire'] : ['round-wire', 'cat-eye', 'square-horn', 'aviator-wire']) : 'none',
-    outfit: pick(t.outfit), bottoms: pick(t.bottoms), footwear: pick(t.footwear), accessory: pick(t.accessory), lapel_pin: pick(t.lapel_pin), prop: pick(t.prop),
-  };
-  // Styling rules: things a wardrobe department would refuse.
-  if (parts.bottoms === 'midi-skirt' && masc) parts.bottoms = 'pleated-trousers';
-  if (parts.bottoms === 'midi-skirt' && parts.footwear === 'work-boots') parts.footwear = 'chelsea-boots';
-  if (parts.headwear === 'headscarf') { if (masc) parts.headwear = 'none'; else if (['draped-scarf', 'silk-neckerchief', 'comms-earpiece'].includes(parts.accessory)) parts.accessory = 'none'; }
-  if (parts.outfit === 'studio-hoodie' && ['draped-scarf', 'silk-neckerchief'].includes(parts.accessory)) parts.accessory = 'none';
-  if (parts.outfit === 'blazer-tie' && ['silk-neckerchief', 'lanyard-badge'].includes(parts.accessory)) parts.accessory = 'none';
-  if (parts.prop === 'stopwatch' && parts.accessory === 'stopwatch-chain') parts.accessory = 'clipboard';
-  if (parts.hair === 'bald' && parts.facial_hair === 'none') parts.facial_hair = 'trimmed-beard';
-  return { palette, recipe: { ...parts, ...PALETTES[palette].colors, skin, hair_color: senior ? pick(SILVER) : pick(hairs) } };
-}
-
-// How differently two people read across a room: silhouette first, small details last.
-const WEIGHTS = { hair: 3, outfit: 4, headwear: 2, prop: 3, body_build: 2, bottoms: 1.5, facial_hair: 1.5, glasses: 1.5, accessory: 1.5, jacket: 3, skin: 1.5, hair_color: 1, face_shape: 0.5 };
-export const distance = (a, b) => Object.entries(WEIGHTS).reduce((s, [k, w]) => s + (a[k] === b[k] ? 0 : w), 0);
-
-// Same id + role always gives the same person. Pass the recipes already on the wall and the
-// new hire is chosen to look least like any of them.
-export function castAdvisor(id, { role = '', existing = [], overrides = {} } = {}) {
-  let best = null;
-  for (let attempt = 0; attempt < (existing.length ? 48 : 1); attempt++) {
-    const c = draw(id, role || id, attempt);
-    c.recipe = { ...c.recipe, ...overrides };
-    c.score = existing.length ? Math.min(...existing.map((e) => distance(c.recipe, e))) : 0;
-    if (!best || c.score > best.score) best = c;
-  }
-  return { id, role, palette: best.palette, recipe: best.recipe };
-}
-
-export function castTeam(members) {
-  const done = [];
-  for (const m of members) done.push(castAdvisor(m.id, { ...m, existing: done.map((d) => d.recipe) }));
-  return done;
 }

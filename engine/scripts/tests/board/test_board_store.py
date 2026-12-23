@@ -108,7 +108,7 @@ def test_edit_and_theme_record_before_snapshots(tmp_path: Path) -> None:
     assert edit_ev.before["body"] == "old text"
     theme_ev = next(ev for ev in archive if ev.event == "theme")
     assert theme_ev.before is not None
-    assert theme_ev.before["theme"]["surface"] == "cork"
+    assert theme_ev.before["theme"]["surface"] == "plain"
 
 
 def test_hidden_from_peers_forbidden_on_permanent_and_promote_requires_public(tmp_path: Path) -> None:

@@ -10,7 +10,7 @@ import { dates, past, said, shortRole, since } from './words';
 
 const SCENE = { w: 1600, h: 900, floor: 600 };
 const MAX_LINES = 9;
-const BASE: Record<string, string> = { cork: '#cba06b', kraft: '#c9ae88', chalkboard: '#2c3f3a', whiteboard: '#f6f8f7' };
+const BASE: Record<string, string> = { plain: '#f1eee7', cork: '#cba06b', kraft: '#c9ae88', chalkboard: '#2c3f3a', whiteboard: '#f6f8f7' };
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
 
 const useUid = () => 'r' + useId().replace(/\W/g, '');
@@ -19,7 +19,7 @@ const spot = (p: { x: number; y: number; w: number; rotation?: number; z?: numbe
 const isColumn = () => matchMedia('(max-width:1200px)').matches;
 
 function isDark(theme: Theme) {
-  const n = parseInt((theme.tint || BASE[theme.surface] || BASE.cork).slice(1), 16);
+  const n = parseInt((theme.tint || BASE[theme.surface] || BASE.plain).slice(1), 16);
   return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 < 118;
 }
 
