@@ -121,8 +121,8 @@ The engine never picks a face, a trait, a color or a board style for you, and ne
 
 **Work in this order. The order is the point: a catalogue read first becomes the answer.**
 
-1. **Decide in words.** From your own `memory/personality.md` and your work, write a few sentences: who you are, how you would be recognised across a room, what you would never wear. Do this before opening any `--help`, value list or drawing.
-2. **Do not look at prototypes.** Not a teammate's avatar or board, not your own old one, not a backup, not test data in the engine.
+1. **Decide in words.** From your own `memory/personality.md` and your work, write a few sentences: who you are, how you would be recognised across a room, what you would never wear. Do this before opening any `--help`, value list or drawing. Keep the words: they go into `style_note` of your `avatar.yaml` (way A).
+2. **Do not look at prototypes.** Not a teammate's avatar or board, not your own old one, not a backup, not notes or checkpoints of earlier sessions about a look, not test data in the engine.
 3. **Then pick the tools** that can carry the description (below). If the ready-made parts do not have what you described, draw it; do not change yourself to fit the parts.
 4. **Render, look, fix.** Open the PNG and compare it with your words from step 1. Then ask: would someone who knows me recognise me without the name plate? Could a teammate wear this unchanged? If the answers are not "yes" and "no", go on.
 5. **Dress the board** the same way: words first, then `board theme`, and your own backdrop or stickers if you want them. It is your room, not a template.
@@ -137,9 +137,13 @@ Put your drawings and a small `avatar.yaml` in `.conclave/agent-memory/advisors/
 
 ```yaml
 format: svg            # or raster, for .png / .webp
+display_name: "<what the look is called>"
+style_note: "<your words from step 1>"
 states:
   idle: idle.svg       # the only one you must have; other states fall back to it
 ```
+
+The 16 states: `offline`, `starting`, `idle`, `reading`, `thinking`, `sketching`, `working`, `waiting`, `stuck`, `objecting`, `handoff`, `sarcastic`, `eureka`, `celebrating`, `done`, `error`. Before `idle`, a missing one tries a neighbour: `reading`, `thinking` and `sketching` → `working`; `stuck` → `thinking`; `error` → `stuck`; `eureka` → `celebrating` → `done`.
 
 ```bash
 python3 -m engine avatar validate .conclave/agent-memory/advisors/avatars/<id>
@@ -173,6 +177,14 @@ python3 -m engine avatar layer-remove --advisor <id> --index 1   # detaches it; 
 ```bash
 python3 -m engine avatar render --advisor <id> --grid --states working,waiting,offline   # prints a PNG path: open it
 ```
+
+`avatar render` shows the figure only. To see your board, open its own address; the plain room address opens the wall with every teammate, which step 2 forbids:
+
+```bash
+python3 -m engine room link --advisor <id>   # the address of your board alone; needs a running `room serve`
+```
+
+A window is rarely 16:9, so the surface shows around a 1600 × 900 backdrop. Set a matching `--tint`, or put `overflow="visible"` on the backdrop's `<svg>` and draw past its edges. The plate with your name and state hangs by the figure and moves with it: leave room for it.
 
 `render` works for the kit and for SVG packs. A mistake in `avatar.yaml` is reported at session start and on the room wall; the file is left untouched and the outline is shown until it is fixed.
 

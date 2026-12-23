@@ -26,9 +26,11 @@ from enginelib.board.files import (
     validated,
 )
 from enginelib.board.layout import (
+    MIN_SIDE,
     SCENE_H,
     auto_place,
     check_in_frame,
+    drawing_height,
     overlap_area,
 )
 from enginelib.board.models import (
@@ -829,6 +831,8 @@ class BoardStore:
                     for k in ("x", "y", "w", "h", "rotation", "z")
                     if patch.get(k) is not None
                 }
+                if item.kind == "sketch_svg" and "w" in wanted and "h" not in wanted:
+                    wanted["h"] = max(MIN_SIDE, drawing_height(item, float(wanted["w"])))
                 rect = validated(LayoutRect, {**old.model_dump(), **wanted})
                 check_in_frame(rect, floor=self.floor)
                 pair.home(item.scope).positions[item_id] = rect
