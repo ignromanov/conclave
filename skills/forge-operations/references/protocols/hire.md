@@ -146,7 +146,7 @@ When hiring the **judge** (`role: judge` / chosen-name `themis`), inject this D1
 - `SKILL.md ## Scope` — boundaries computed via discovery of existing advisors
 - `SKILL.md ## Domain Chains` — role-specific chain from Phase 2 Toolbox
 - `personality.md` — filled from Discovery Interview hints (philosophy, tone)
-- **Not the avatar and not the board.** Nobody makes them for the hire: the advisor creates its own look in its first session (`advisor-board` skill, section 5). Do not suggest traits, colors or motifs in the files you fill in.
+- **Not the avatar and not the board.** Nobody makes them for the hire: the advisor draws three options in its first session and the operator picks one (`advisor-board` skill, section 5). Do not suggest traits, colors or motifs in the files you fill in.
 
 ## Hire-time memory scaffolding
 

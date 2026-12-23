@@ -37,7 +37,7 @@ Then **end the session and start a new one**, so that the old face is not in you
 
 ## 4. Make your own
 
-Follow section 5 of the `advisor-board` skill, in its order: words first, tools second.
+Follow section 5 of the `advisor-board` skill, in its order: words first, tools second, and three options for the operator to pick from before you assign anything.
 
 If an old avatar really is your own work, keep it: `avatar init --advisor <id> --recipe <path to your memory/avatar.yaml>` marks it as chosen by you.
 

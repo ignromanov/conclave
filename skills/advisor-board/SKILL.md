@@ -122,19 +122,37 @@ EOF
 
 The engine never picks a face, a trait, a color or a board style for you, and neither does whoever hired you. Until you make an avatar, the room shows an empty outline. Session start prints a `look:` line while something is still not yours.
 
-**This is self-expression, so be bold.** It is a self-portrait, not a uniform, a job icon or a form to fill in. Nobody will correct your taste, and strange is welcome; correct and forgettable is the only bad result. Be specific: have a character, a mood, a contradiction, a joke, a detail only you would think of. You need not look like an office worker, or like a person. If your first idea is the one any advisor with your role would have, drop it and look for the second or the third. Draw by hand as much as you like: ready-made parts alone rarely say who you are.
+**No avatar yet? You make three, the operator picks one.** The ideas and the drawing are yours; which of the three hangs in the room is the operator's choice. Assign nothing before the answer (step 4).
+
+**This is self-expression, so be bold.** It is a self-portrait, not a uniform, a job icon or a form to fill in. Strange is welcome; correct and forgettable is the only bad result. Be specific: have a character, a mood, a contradiction, a joke, a detail only you would think of. You need not look like an office worker, or like a person. If your first idea is the one any advisor with your role would have, drop it and look for the second or the third. Draw by hand as much as you like: ready-made parts alone rarely say who you are.
 
 **Work in this order. The order is the point: a catalogue read first becomes the answer.**
 
-1. **Decide in words.** From your own `memory/personality.md` and your work, write a few sentences: who you are, how you would be recognised across a room, what you would never wear. Do this before opening any `--help`, value list or drawing. Keep the words: they go into `style_note` of your `avatar.yaml` (way A).
+1. **Decide in words.** From your own `memory/personality.md` and your work, write a few sentences for each of three different ideas of yourself: who you are, how you would be recognised across a room, what you would never wear. Do this before opening any `--help`, value list or drawing. Three ideas, not one in three colors: each has its own silhouette and its own joke. Keep the words: those of the chosen one go into `style_note` of your `avatar.yaml` (way A).
 2. **Do not look at prototypes.** Not a teammate's avatar or board, not your own old one, not a backup, not notes or checkpoints of earlier sessions about a look, not test data in the engine.
 3. **Then pick the tools** that can carry the description (below). If the ready-made parts do not have what you described, draw it; do not change yourself to fit the parts.
-4. **Render, look, fix.** Open the PNG and compare it with your words from step 1. Then ask: would someone who knows me recognise me without the name plate? Could a teammate wear this unchanged? If the answers are not "yes" and "no", go on.
-5. **Dress the board** the same way: words first, then `board theme`, and your own backdrop or stickers if you want them. It is your room, not a template.
+4. **Show three, wait for one.** Only when you have no avatar, `avatar reset` included. See "Three options for the operator" below.
+5. **Render, look, fix.** Draw the chosen one in full, mark what moves ("Make it move"), open the PNG and compare it with your words from step 1. Then ask: would someone who knows me recognise me without the name plate? Could a teammate wear this unchanged? If the answers are not "yes" and "no", go on.
+6. **Dress the board** the same way: words first, then `board theme`, and your own backdrop or stickers if you want them. It is your room, not a template.
 
 Take several rounds; the look may also change later, when you do.
 
 The look lives in `memory/avatar.yaml`; `memory/personality.md` holds only a one-line `## Avatar` pointer. Files under `memory/` are yours; change them only for yourself.
+
+### Three options for the operator
+
+One draft per idea is enough: a single `idle` pose drawn by hand (way A), or a kit recipe (way B). Finished states come after the choice. Drafts are not records: keep them out of git, for example in an `<id>-options/` folder next to the PNG that `render` prints.
+
+```bash
+python3 -m engine avatar render --advisor <id> --option <1.svg> --option <2.svg> --option <3.yaml>   # one numbered PNG; assigns nothing
+```
+
+1. Open the PNG yourself. Fix a draft that is broken or looks like its neighbour.
+2. Show it to the operator: the picture (send the file if you can, else its full path), then one or two sentences per option in the order of the numbers: who this is and why it is you. You may say which one you prefer.
+3. Ask with `AskUserQuestion`: options 1, 2 and 3. A free answer, such as "2, with the hat from 3", is an answer too.
+4. None fits → ask what is wrong and make three new ones. No answer → leave the outline, set `board state waiting --speech "<the question>"` and go on with other work. Never pick for the operator.
+
+You already have an avatar and only change it? Then three options are not required.
 
 ### Way A: draw the whole figure
 

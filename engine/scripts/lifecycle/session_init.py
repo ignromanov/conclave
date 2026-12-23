@@ -1097,7 +1097,10 @@ def _sync_board_on_start(advisor: str, root: Path, step1_code: int) -> str | Non
             print(f"  degraded: avatar-unreadable ({exc})", file=sys.stderr)
         else:
             if unmade:
-                print(f"  look: {' · '.join(unmade)} — yours to make: skill advisor-board, section 5")
+                how = "yours to make: skill advisor-board, section 5"
+                if "no avatar" in unmade:
+                    how += "; the operator picks from 3 options first"
+                print(f"  look: {' · '.join(unmade)} — {how}")
 
         try:
             store.ensure_board(advisor)

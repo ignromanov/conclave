@@ -129,7 +129,8 @@ def test_session_init_makes_no_avatar_says_so_and_prints_counts(
     assert "1 user stickies" in line
     assert "1 expired unread" in line
     assert not find_avatar_yaml_path("kai-cto", root).exists()
-    assert "look: no avatar · bare board" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "look: no avatar · bare board" in out and "picks from 3 options" in out
 
 
 def test_session_init_never_fails_if_room_home_unwritable(

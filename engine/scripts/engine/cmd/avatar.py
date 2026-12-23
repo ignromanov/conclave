@@ -9,8 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from engine.avatar_render import load_recipe_file
 from enginelib import paths
 from enginelib.board import BoardStore
 from enginelib.board.avatar import load_manifest, validate_pack
@@ -37,16 +36,6 @@ from enginelib.board.validators import validate_advisor_slug
 _SAFE_LAYER_SLUG_RE = re.compile(r"[^a-z0-9-]+")
 
 
-def _load_recipe_file(recipe_path: Path) -> dict[str, Any]:
-    raw = yaml.safe_load(recipe_path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError(f"recipe file must contain a YAML mapping: {recipe_path}")
-    inner = raw.get("recipe")
-    if isinstance(inner, dict):
-        return inner
-    return raw
-
-
 def _init(args: Any) -> int:
     advisor = validate_advisor_slug(args.advisor or os.environ.get("ADVISOR_NAME") or "")
     args._runlog_verb = "avatar-init"
@@ -58,7 +47,7 @@ def _init(args: Any) -> int:
             raise ValueError("--format custom requires --custom <dir>")
         return _assign_custom(advisor, root, Path(args.custom))
 
-    chosen: dict[str, Any] = _load_recipe_file(Path(args.recipe)) if args.recipe else {}
+    chosen: dict[str, Any] = load_recipe_file(Path(args.recipe)) if args.recipe else {}
     for name in (*TRAITS, "tag_code"):
         value = getattr(args, name)
         if value:
@@ -129,8 +118,9 @@ def _reset(args: Any) -> int:
         print(f"{advisor} has no avatar")
         return 0
     preview = BoardStore(root).runtime_dir / "previews"
-    for old in (*preview.glob(f"{advisor}.png"), *preview.glob(f"{advisor}.svg")):
-        old.unlink()
+    for stem in (advisor, f"{advisor}-options"):
+        for ext in ("png", "svg"):
+            (preview / f"{stem}.{ext}").unlink(missing_ok=True)
     print(f"backup: {backup}")
     return 0
 
@@ -268,16 +258,18 @@ def _render(args: Any) -> int:
         rasterize_svg_to_png,
         render_advisor_contact_sheet_svg,
         render_advisor_svg,
+        render_options_sheet_svg,
     )
 
     advisor = validate_advisor_slug(args.advisor or os.environ.get("ADVISOR_NAME") or "")
     args._runlog_verb = "avatar-render"
     args._runlog_advisor = advisor
     root = paths.repo_root()
-    if read_avatar_file(find_avatar_yaml_path(advisor, root)) is None:
-        raise ValueError(f"{advisor} has no avatar yet: nothing to render")
-
-    if args.states:
+    if args.option:
+        svg = render_options_sheet_svg([Path(p) for p in args.option])
+    elif read_avatar_file(find_avatar_yaml_path(advisor, root)) is None:
+        raise ValueError(f"{advisor} has no avatar yet: show the operator drafts with --option")
+    elif args.states:
         state_list = [s.strip() for s in args.states.split(",") if s.strip()]
         svg = render_advisor_contact_sheet_svg(
             advisor, root, states=state_list, grid=bool(args.grid), cols=args.cols
@@ -288,7 +280,8 @@ def _render(args: Any) -> int:
     store = BoardStore(root)
     store.ensure_runtime_gitignore()
     ext = "svg" if args.format == "svg" else "png"
-    default_out = store.runtime_dir / "previews" / f"{advisor}.{ext}"
+    stem = f"{advisor}-options" if args.option else advisor
+    default_out = store.runtime_dir / "previews" / f"{stem}.{ext}"
     out_path = Path(args.out) if args.out else default_out
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -389,6 +382,11 @@ def register(sub: Any) -> None:
     rn.add_argument("--advisor", default="")
     rn.add_argument("--state", default="working")
     rn.add_argument("--states", default="", help="Comma-separated states for a contact sheet.")
+    rn.add_argument(
+        "--option", action="append", default=[], metavar="FILE",
+        help="Repeatable: a draft pose or a .yaml recipe. Draws them numbered side by side, "
+        "before there is an avatar, and assigns nothing.",
+    )
     rn.add_argument("--grid", action="store_true", help="Overlay 20px calibration grid & anchors.")
     rn.add_argument("--cols", type=int, default=3)
     rn.add_argument("--format", choices=("png", "svg"), default="png")
