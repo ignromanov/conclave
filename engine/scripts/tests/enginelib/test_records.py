@@ -139,3 +139,19 @@ def test_render_record_writes_a_correctly_serialized_record(tmp_path):
     tpl = tmp_path / "t.md"
     tpl.write_text("---\nref_issue: {{ref}}\n---\n\nbody\n", encoding="utf-8")
     assert "ref_issue: '#297'" in frontmatter.render_record(tpl, {"ref": "#297"})
+
+
+# --- a record whose fence a hand edit broke -------------------------------------------
+
+def test_an_unclosed_frontmatter_fence_is_reported(tmp_path):
+    """Reddens under: treating "no closing fence" as "no frontmatter, nothing to lose"."""
+    p = tmp_path / "r.md"
+    p.write_text("---\nadvisor: sage-cto\nissues: ['#26']\n\nbody\n", encoding="utf-8")
+    found = records.check_file(p)
+    assert len(found) == 1 and "never closed" in found[0]
+
+
+def test_a_file_without_frontmatter_is_not_a_finding(tmp_path):
+    p = tmp_path / "r.md"
+    p.write_text("# just prose\n", encoding="utf-8")
+    assert records.check_file(p) == []

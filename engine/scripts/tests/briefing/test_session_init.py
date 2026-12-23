@@ -1268,6 +1268,50 @@ class TestRenderDashboard:
         assert "feedback_critical: 2" in result
 
 
+class TestDamagedRecords:
+    """#374: a record edited by hand after the close is seen by the next session start."""
+
+    def _root(self, tmp_path: Path, monkeypatch, fm: str) -> Path:
+        root = _make_root(tmp_path)
+        for advisor in ("privacy-trust", "vera-cto"):
+            _write(root / ".claude" / "agents" / f"{advisor}.md", "# advisor\n")
+        _write(root / "agent-memory" / "advisors" / "sessions" / "2026-09-14-x.md",
+               f"---\n{fm}\n---\n\nbody\n")
+        monkeypatch.setenv("CONCLAVE_AI_ROOT", str(root))
+        monkeypatch.setenv("CONCLAVE_ENGINE_ROOT", str(root))
+        monkeypatch.setenv("LOCK_DIR", str(root / "locks"))
+        monkeypatch.setattr(session_init, "_step1_load_briefing", lambda a, r: (0, []))
+        monkeypatch.setattr(session_init, "_step_cadence_guard",
+                            lambda: session_init.CadenceGuard([]))
+        return root
+
+    def test_session_start_names_the_damaged_record(self, tmp_path, monkeypatch, capsys):
+        """Reddens under: removing the step from main()."""
+        self._root(tmp_path, monkeypatch, "issues: [#26]")
+        assert session_init.main(["--advisor", "privacy-trust"]) == 0
+        out = capsys.readouterr().out
+        assert "  records: 1 damaged" in out
+        assert "2026-09-14-x.md" in out
+
+    def test_the_dashboard_says_it_once_for_all_advisors(self, tmp_path, monkeypatch):
+        """The corpus is the instance's, not an advisor's. Reddens under: moving the step
+        into _advisor_summary, which repeats the walk and the line per advisor."""
+        root = self._root(tmp_path, monkeypatch, "issues: [#26]")
+        assert session_init.render_dashboard(root).count("  records: 1 damaged") == 1
+
+    def test_a_clean_corpus_prints_no_line(self, tmp_path, monkeypatch, capsys):
+        root = self._root(tmp_path, monkeypatch, "issues: [26]")
+        session_init.main(["--advisor", "privacy-trust"])
+        assert "records:" not in capsys.readouterr().out
+        assert "records:" not in session_init.render_dashboard(root)
+
+    def test_a_check_that_could_not_run_is_a_warning(self, tmp_path, monkeypatch, capsys):
+        root = self._root(tmp_path, monkeypatch, "issues: [26]")
+        (root / "agent-memory/advisors/sessions/bin.md").write_bytes(b"---\n\xff\n---\n")
+        assert session_init.main(["--advisor", "privacy-trust"]) == 0
+        assert "  records: warning — " in capsys.readouterr().out
+
+
 # ---------------------------------------------------------------------------
 # Forge as META-advisor (spec 099 Task 8 — AC9/AC10/AC11)
 # ---------------------------------------------------------------------------

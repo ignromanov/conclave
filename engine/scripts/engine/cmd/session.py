@@ -51,6 +51,12 @@ def _close(args) -> int:
         print(f"close-session: {e}", file=sys.stderr)
         return 1
     try:
+        from engine.cmd.memory import _report_lost_values
+
+        _report_lost_values("close-session")
+    except (OSError, ValueError) as exc:
+        print(f"close-session: records not checked ({exc})", file=sys.stderr)
+    try:
         from enginelib import paths
         from enginelib.board.registry import RoomRegistry, read_project_meta
 

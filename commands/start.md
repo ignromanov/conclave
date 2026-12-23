@@ -58,6 +58,7 @@ Act on the lines session-init prints:
 | `feedback:` | Triage is due: put it in the start summary and suggest `/conclave:triage` |
 | `memory: <file> is N B, P% over …` | An auto-loaded file passed its declared ceiling: put it in the summary. `engine knowledge rotation-worklist <file>` ranks its blocks and moves nothing; rotating is judgement work |
 | `memory: warning — …` | The size was **not measured**: report a warning, never a breach |
+| `records: N damaged — …` | Memory records whose fields do not read back: run `engine audit records`, fix the frontmatter by hand, and tell the operator. `records: warning` means the check did not run |
 | `WARNING: CONCLAVE_ENGINE_ROOT points at …` (stderr) | The hook and the tree have drifted apart: report it |
 
 ### 1a. First Launch Check

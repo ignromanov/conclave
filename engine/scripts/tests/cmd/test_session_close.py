@@ -446,3 +446,48 @@ def test_bare_numeric_ids_are_left_alone(seed_advisors, tmp_path):
     assert r.returncode == 0, r.stderr
     text = (sessions_dir() / f"{_DATE}-{_ADVISOR}-plain-ids.md").read_text(encoding="utf-8")
     assert "issues: [250,251]" in text, text.split("---\n", 2)[1]
+
+
+# --- the close reports damaged records (#249 item 1, #374) ---------------------------
+
+def _damaged_session(name: str = "2026-04-20-nexus-ceo-old.md") -> None:
+    sessions_dir().mkdir(parents=True, exist_ok=True)
+    (sessions_dir() / name).write_text(
+        "---\nadvisor: nexus-ceo\nissues: [#26]\n---\n\nbody\n", encoding="utf-8"
+    )
+
+
+def test_close_reports_a_hand_edited_record(seed_advisors, tmp_path):
+    """The check that shipped for this hung on `engine memory index`, which no protocol
+    runs. Every session runs the close. Reddens under: removing the report from `_close`.
+    """
+    seed_advisors(_ADVISOR, "spark-cmo")
+    _damaged_session()
+    r = _run_close(_write_body(tmp_path))
+    assert "2026-04-20-nexus-ceo-old.md" in r.stderr
+    assert "close-session: 1 record(s) lost a value" in r.stderr
+
+
+def test_a_damaged_record_does_not_block_the_close(seed_advisors, tmp_path):
+    """Someone else's old damage is not a reason to lose this session's record."""
+    seed_advisors(_ADVISOR, "spark-cmo")
+    _damaged_session()
+    assert _run_close(_write_body(tmp_path)).returncode == 0
+    assert (sessions_dir() / f"{_DATE}-{_ADVISOR}-vid-review.md").is_file()
+
+
+def test_a_record_that_cannot_be_read_does_not_fail_a_close_already_written(
+    seed_advisors, tmp_path
+):
+    """Reddens under: letting the decode error escape after the session is on disk."""
+    seed_advisors(_ADVISOR, "spark-cmo")
+    sessions_dir().mkdir(parents=True, exist_ok=True)
+    (sessions_dir() / "2026-04-20-nexus-ceo-bin.md").write_bytes(b"---\n\xff\xfe\n---\n")
+    r = _run_close(_write_body(tmp_path))
+    assert r.returncode == 0, r.stderr
+    assert "records not checked" in r.stderr
+
+
+def test_a_clean_corpus_closes_without_a_records_report(seed_advisors, tmp_path):
+    seed_advisors(_ADVISOR, "spark-cmo")
+    assert "lost a value" not in _run_close(_write_body(tmp_path)).stderr

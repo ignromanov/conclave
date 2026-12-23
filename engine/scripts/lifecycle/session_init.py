@@ -750,6 +750,24 @@ def _step_memory_size() -> list[str]:
     return lines
 
 
+def _step_damaged_records(root: Path) -> list[str]:
+    """#374: name the memory records whose frontmatter no longer reads back.
+
+    The close reports the same thing, but a record edited by hand after it is seen first
+    here. Instance-wide, so the callers print it once and not per advisor.
+    """
+    try:
+        from enginelib.audit import records
+
+        base = root / "agent-memory" / "advisors"
+        crit = records.run([base / d for d in ("sessions", "decisions", "mentions")]).crit
+    except Exception as exc:  # noqa: BLE001 — a record check must never cost a session start
+        return [f"  records: warning — check could not run ({exc})"]
+    if not crit:
+        return []
+    return [f"  records: {len(crit)} damaged — first: {crit[0]} (all: engine audit records)"]
+
+
 # ---------------------------------------------------------------------------
 # Per-advisor summary builder (shared by main and render_dashboard)
 # ---------------------------------------------------------------------------
@@ -861,6 +879,7 @@ def render_dashboard(data_root: Path) -> str:
             parts.append("")  # blank line between advisors
         except Exception as exc:
             parts.append(f"[session-init] advisor={advisor} ERROR: {exc}")
+    parts.extend(_step_damaged_records(data_root))
     return "\n".join(parts)
 
 
@@ -962,7 +981,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  degraded: checkpoint-record-not-created ({exc})", file=sys.stderr)
 
     step1_code, lines = _advisor_summary(advisor, root)
-    for line in lines:
+    for line in lines + _step_damaged_records(root):
         print(line)
     board_line = _sync_board_on_start(advisor, root, step1_code)
     if board_line:
