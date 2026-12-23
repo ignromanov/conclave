@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from enginelib.board.avatar import has_valid_raster_magic
 from enginelib.board.avatar_compose import (
@@ -162,16 +165,28 @@ def test_cli_avatar_render_single_grid_and_contact_sheet_png(tmp_path: Path) -> 
         input=halo, capture_output=True, text=True, env=env, check=True,
     )
 
+    def _render(out: Path, *extra: str) -> None:
+        result = run_engine(
+            "avatar", "render",
+            "--advisor", "kai-cto",
+            "--states", "working,sarcastic,eureka",
+            "--grid",
+            "--out", str(out),
+            *extra,
+            env={"CONCLAVE_AI_ROOT": str(data_root)},
+        )
+        assert result.returncode == 0, result.stderr
+
+    out_svg = tmp_path / "sheet.svg"
+    _render(out_svg, "--format", "svg")
+    sheet = out_svg.read_text(encoding="utf-8")
+    assert sheet.count("M84 122 Q120 144 156 122") == 3, "the cape is worn in every state"
+    assert sheet.count('x1="120" y1="16"') == 1, "the halo belongs to eureka only"
+
+    if not any(map(shutil.which, ("resvg", "rsvg-convert", "magick", "qlmanage"))):
+        pytest.skip("no SVG rasterizer on this machine: the PNG half did not run")
     out_png = tmp_path / "sheet.png"
-    r_render = run_engine(
-        "avatar", "render",
-        "--advisor", "kai-cto",
-        "--states", "working,sarcastic,eureka",
-        "--grid",
-        "--out", str(out_png),
-        env={"CONCLAVE_AI_ROOT": str(data_root)},
-    )
-    assert r_render.returncode == 0, r_render.stderr
+    _render(out_png)
     assert out_png.is_file()
     assert has_valid_raster_magic(out_png)
     assert out_png.stat().st_size > 2000
