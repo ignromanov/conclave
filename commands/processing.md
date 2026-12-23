@@ -21,7 +21,8 @@ description: >-
 
 If `question-shape.md` is not in context (compaction, direct invocation), read it from
 `${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/` first. Read `.conclave/agent-memory/hot.md` once: what
-other sessions are doing now. It is generated; never edit it directly.
+other sessions are doing now. It is generated; never edit it directly. Read the instance's product and
+constitution references too, unless they are already in context.
 
 ## 1. Mode and tier
 
@@ -125,6 +126,8 @@ The third-party chains are provenance, cited here and never `Skill()`-ed from en
 
 No matching skill → search with `find-skills`: installed → invoke; remote → recommend the install to
 the user; none → work best-effort and log the gap in `/conclave:done`.
+
+Resuming a handoff → load the skills its "Required Skills" section names as well.
 
 Invoke the chain through the Skill tool and follow its protocol.
 

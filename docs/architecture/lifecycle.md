@@ -314,7 +314,7 @@ lifecycle skills must not assume Quorum is present. Specifically:
   slot, if one was hired; the engine ships no meeting skill of its own (GH#82)"
 - `team.done` hot.md reconciliation: currently gated on "Quorum or current advisor is Quorum" — in
   Conclave, Forge is the gate.
-- `team.start` step 4.5 wiki routing: Quorum row removed; Forge facilitation mode has its own entry.
+- `team.processing` Step 4 wiki routing: Quorum row removed; Forge facilitation mode has its own entry.
 
 ### First-launch knowledge gap
 

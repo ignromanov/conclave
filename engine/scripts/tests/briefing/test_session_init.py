@@ -1264,7 +1264,9 @@ class TestRenderDashboard:
         monkeypatch.setattr(session_init, "_step_cadence_guard",
                             lambda: session_init.CadenceGuard([]))
         result = session_init.render_dashboard(root)
+        _write(root / "ops" / "handoffs" / "2026-09-14-y.md", "# Handoff\n\n**To**: privacy-trust\n")
         assert "  privacy-trust — no session yet" in result
+        assert "  privacy-trust — no session yet, unfinished: handoffs 1" in session_init.render_dashboard(root)
         assert "  vera-cto — unfinished: handoffs 1" in result
         assert "ERROR" not in result
 

@@ -219,7 +219,7 @@ def _step1_load_briefing(advisor: str, root: Path) -> tuple[int, list[str]]:
     #
     # An advisor with no matching issues gets an empty snapshot, which is the right
     # answer and costs one query. The board/tier machinery stays carved out — that is
-    # `/conclave:start` §2, and it is a different question.
+    # `/conclave:processing` §1, and it is a different question.
     # Same pin as git-fetch above (see the note there): resolve_repos() layers
     # roster → local git remote → refuse, and the middle layer must read the CONSUMER's
     # origin or a null-roster instance pulls a stranger's issue board into the briefing.
@@ -909,8 +909,6 @@ def _advisor_summary(advisor: str, root: Path) -> tuple[int, list[str]]:
 
 def _overview_line(advisor: str, root: Path) -> str:
     """One advisor, one line: hired and never used, or what is unfinished."""
-    if _detect_first_launch(advisor, root)[0]:
-        return f"  {advisor} — no session yet"
     live, stale = _step1b_resume_scan(advisor, root)
     found = [
         f"{what} {n}" for what, n in (
@@ -919,7 +917,10 @@ def _overview_line(advisor: str, root: Path) -> str:
             ("stale handoffs", len(stale)),
         ) if n
     ]
-    return f"  {advisor} — unfinished: {' · '.join(found)}" if found else f"  {advisor} — nothing unfinished"
+    says = ["no session yet"] if _detect_first_launch(advisor, root)[0] else []
+    if found:
+        says.append(f"unfinished: {' · '.join(found)}")
+    return f"  {advisor} — {', '.join(says) or 'nothing unfinished'}"
 
 
 def render_dashboard(data_root: Path) -> str:

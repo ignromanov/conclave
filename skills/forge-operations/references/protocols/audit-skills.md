@@ -74,7 +74,7 @@ Build a matrix, rendered in the ▍-framed format (per `contracts/output-formatt
 
 ### Stage 4 — APPROVE (AskUserQuestion gate)
 
-**MANDATORY** — never silent-remove. Apply Question-shape from `team.start` Step 1b:
+**MANDATORY** — never silent-remove. Apply `question-shape.md`:
 1. Prose context per cluster (what gets removed, why, blast radius)
 2. AskUserQuestion: labels ≤ 5 words, options for *batch-approve* / *per-item* / *skip-cluster*
 

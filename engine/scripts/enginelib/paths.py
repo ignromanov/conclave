@@ -371,6 +371,15 @@ def hot_archive_path() -> Path: return agent_memory_dir() / "hot-archive.md"
 def executor_memory_dir(eid: str) -> Path: return executors_memory_dir() / eid
 def handoffs_dir() -> Path: return repo_root() / "ops" / "handoffs"
 def gh_cache_dir() -> Path: return agent_memory_dir() / "gh-cache"
+
+
+#: Every open p0 of the instance. The underscore keeps it out of the advisor-id namespace.
+P0_SNAPSHOT = "_p0.md"
+
+
+def p0_snapshot_path() -> Path: return gh_cache_dir() / P0_SNAPSHOT
+
+
 def git_cache_dir() -> Path: return agent_memory_dir() / "git-cache"
 def run_log_dir() -> Path:
     # CONCLAVE_RUN_LOG_DIR overrides the DATA-root location so the test harness can

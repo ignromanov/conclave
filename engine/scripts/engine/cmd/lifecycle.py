@@ -127,6 +127,8 @@ def _gh_fetch(args) -> int:
             file=sys.stderr,
         )
         return 1
+    if gh_fetch.refresh_p0(args.no_cache) not in ("hit", "refreshed"):
+        print("gh-fetch: the p0 search failed — the last p0 snapshot is kept", file=sys.stderr)
     return 0 if status == "hit" else 2   # refreshed
 
 

@@ -27,6 +27,8 @@ itself instance-wide, which is the §2 defect wearing a wider hat. The roster co
 """
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -380,3 +382,28 @@ def test_every_reader_of_one_instance_gets_the_same_answer(instance):
         "one instance, more than one answer:\n"
         + "\n".join(f"--- {k} ---\n{v}" for k, v in answers.items())
     )
+
+
+# ---------------------------------------------------------------------------
+# One instance-wide snapshot (spec 125)
+# ---------------------------------------------------------------------------
+
+
+def _p0_snapshot(root: Path, items: list[dict], taken: datetime) -> None:
+    _cache(root, "_p0").write_text(
+        f'---\ncaptured_at: "{taken:%Y-%m-%dT%H:%M:%SZ}"\n---\n\n```json\n{json.dumps(items)}\n```\n',
+        encoding="utf-8")
+
+
+def test_the_instance_snapshot_beats_colleagues_caches_nobody_refreshes(instance):
+    """Reddens under: walking the roster only. A start refreshes one advisor's cache, so
+    a p0 filed today for somebody else would be missing under a heading that says Global."""
+    _p0_snapshot(instance, [_issue(303, "Filed today", ["p0"])], datetime.now(UTC))
+    assert p0.build(_ctx(instance, ALPHA)) == "- synthetic#303 | Filed today | p0"
+
+
+def test_an_empty_instance_snapshot_is_an_all_clear_only_while_fresh(instance):
+    _p0_snapshot(instance, [], datetime.now(UTC))
+    assert p0.build(_ctx(instance, ALPHA)) == p0.NO_BLOCKERS
+    _p0_snapshot(instance, [], datetime(2026, 1, 2, tzinfo=UTC))
+    assert "p0 snapshot of 2026-01-02" in p0.build(_ctx(instance, ALPHA))
