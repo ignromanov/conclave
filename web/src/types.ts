@@ -6,12 +6,13 @@ export interface Theme {
   surface: string; tint: string; frame: string; fastener: string; lettering: string; accent: string;
   motto: string; backdrop_svg: string; figure: Placement; speech: Placement;
 }
-export interface Comment { id: string; author: 'agent' | 'user'; by: string; body: string; created_at: string }
+export interface Comment { id: string; author: 'agent' | 'user'; by: string; body: string; created_at: string; edited_at?: string | null }
+export interface Reaction { emoji: string; author: 'agent' | 'user'; by: string; created_at: string }
 export interface Item {
   id: string; scope: 'permanent' | 'session'; author: 'agent' | 'user'; by: string;
   kind: 'sticky' | 'card' | 'checklist' | 'sketch_svg'; frame: 'paper' | 'sticker';
   title: string; body: string; checklist: { text: string; done: boolean }[] | null; color: string;
-  hidden_from_peers: boolean; comments: Comment[]; created_at: string; updated_at: string; expires_at: string | null;
+  hidden_from_peers: boolean; comments: Comment[]; /** Absent when the server process is older than this page. */ reactions?: Reaction[]; created_at: string; updated_at: string; expires_at: string | null;
 }
 export interface BoardData {
   theme: Theme; items: Item[]; positions: Record<string, Rect>; damaged: Problem | null;

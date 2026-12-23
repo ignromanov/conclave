@@ -10,6 +10,7 @@ import urllib.request
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
@@ -291,6 +292,25 @@ def test_shared_board_takes_operator_notes_and_comments(room) -> None:
     assert code == 200
     assert board["items"][0]["comments"][0]["body"] == "or nine"
     assert room.call("DELETE", f"{room.shared}/items/{note['id']}")[0] == 200
+
+
+def test_operator_reacts_corrects_a_comment_and_points_at_a_place(room) -> None:
+    code, note = room.call("POST", f"{room.board}/items", {"title": "Here", "x": 800, "y": 500})
+    assert code == 201
+    path = f"{room.board}/items/{note['id']}"
+    spot = room.call("GET", room.board)[1]["positions"][note["id"]]
+    assert (spot["x"], spot["y"]) == (800, 500)
+    assert room.call("POST", f"{room.board}/items", {"title": "x", "x": "a", "y": 1})[0] == 400
+
+    assert room.call("POST", f"{path}/reactions", {"emoji": "🎉"})[1]["reactions"][0]["by"] == "user"
+    assert room.call("POST", f"{path}/reactions", {"emoji": "nope"})[0] == 400
+    assert room.call("DELETE", f"{path}/reactions/{quote('🎉')}")[1]["reactions"] == []
+
+    mine = room.call("POST", f"{path}/comments", {"body": "Frday"})[1]
+    code, fixed = room.call("PATCH", f"{path}/comments/{mine['id']}", {"body": "Friday"})
+    assert (code, fixed["body"]) == (200, "Friday")
+    theirs = room.store.add_comment("kai-cto", note["id"], by="lumen-cro", body="Not yours")
+    assert room.call("PATCH", f"{path}/comments/{theirs.id}", {"body": "x"})[0] == 403
 
 
 def test_every_response_carries_csp_and_svg_is_sandboxed(room) -> None:

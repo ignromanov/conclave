@@ -140,7 +140,7 @@ def new_comments(data_root: Path, advisor: str) -> list[tuple[BoardItem, BoardCo
         (it, c)
         for it in items
         for c in it.comments
-        if c.by != advisor and (seen is None or parse_iso(c.created_at) > seen)
+        if c.by != advisor and (seen is None or parse_iso(c.edited_at or c.created_at) > seen)
     ]
 
 
@@ -158,10 +158,16 @@ def _note_mark(item: BoardItem) -> str:
     return f"{item.id}@{item.updated_at}"
 
 
+def _comment_mark(comment: BoardComment) -> str:
+    return f"{comment.id}@{comment.edited_at}" if comment.edited_at else comment.id
+
+
 def shown_marks(items: list[BoardItem]) -> list[str]:
     """What a reader of `items` has seen. Marks, not a time: note times are whole seconds, so a
-    note hung right after a read would count as read. An edited note is new again."""
-    return [_note_mark(it) for it in items] + [c.id for it in items for c in it.comments]
+    note hung right after a read would count as read. What was edited is new again."""
+    return [_note_mark(it) for it in items] + [
+        _comment_mark(c) for it in items for c in it.comments
+    ]
 
 
 def project_news(data_root: Path, advisor: str, items: list[BoardItem]) -> ProjectNews:
@@ -181,6 +187,6 @@ def project_news(data_root: Path, advisor: str, items: list[BoardItem]) -> Proje
             for it in items
             if it.author == "user"
             for c in it.comments
-            if c.by != advisor and c.id not in seen
+            if c.by != advisor and _comment_mark(c) not in seen
         ],
     )

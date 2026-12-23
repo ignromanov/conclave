@@ -14,7 +14,7 @@ PROJECT_FLOOR = 600.0
 PROJECT_SPEECH_TOP = 460.0
 MIN_SIDE = 40.0
 _MARGIN = 40
-_GAP = 16.0
+_GAP = 28.0  # room for the slip that says how many comments a card has
 _STEP = 20
 _VIEWBOX_RE = re.compile(r"viewBox\s*=\s*['\"]\s*\S+[\s,]+\S+[\s,]+([\d.]+)[\s,]+([\d.]+)")
 
@@ -27,6 +27,10 @@ def drawing_height(item: BoardItem, w: float) -> float:
         ratio = float(box.group(2)) / float(box.group(1))
     return round(w * ratio + (0 if item.frame == "sticker" else 60))
 
+
+#: A card hangs folded: its heading and the start of the text. The room opens the rest on a click.
+#: These follow `Folded` in web/src/Board.tsx.
+_TITLE_LINES, _TEXT_LINES, _LIST_TEXT_LINES, _LIST_ROWS, _HEADING = 2, 3, 2, 2, 70
 
 #: Average width of a letter on a card, by the lettering of the board, measured in the browser.
 _LETTER_W = {"serif": 9.6, "sans": 9.8, "mono": 12.0}
@@ -42,10 +46,17 @@ def natural_size(
     w = 290.0 if item.kind == "sticky" else 330.0
     letter = _LETTER_W.get(lettering, _LETTER_W["mono"])
     # The sheet of style.css: 18 of padding on each side, 25 more for the box of a checklist line.
-    lines = sum(math.ceil(len(t) * letter / (w - 36)) for t in item.body.splitlines() if t)
-    lines += sum(math.ceil(len(e.text) * letter / (w - 61)) for e in item.checklist or [])
-    title = 34 * math.ceil(len(item.title) * 11 / (w - 36))
-    return w, min(max_h, max(110.0, 60.0 + title + 27.0 * lines))
+    title, text = item.title, item.body
+    if not title:  # the start of the text becomes the heading
+        title, text = text[:_HEADING], text[_HEADING:]
+    lines = min(
+        _LIST_TEXT_LINES if item.checklist else _TEXT_LINES,
+        sum(math.ceil(len(t) * letter / (w - 36)) for t in text.splitlines() if t),
+    )
+    todo = [e for e in item.checklist or [] if not e.done][:_LIST_ROWS]
+    lines += sum(min(2, math.ceil(len(e.text) * letter / (w - 61))) for e in todo)
+    heading = 30 * min(_TITLE_LINES, math.ceil(len(title) * 11 / (w - 36)))
+    return w, min(max_h, max(90.0, 66.0 + heading + 27.0 * lines))
 
 
 def overlap_area(a: LayoutRect, b: LayoutRect, *, gap: float = 0.0) -> float:

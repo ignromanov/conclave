@@ -28,18 +28,22 @@ from enginelib.board.files import (
 from enginelib.board.layout import (
     MIN_SIDE,
     SCENE_H,
+    SCENE_W,
     auto_place,
     check_in_frame,
     drawing_height,
+    natural_size,
     overlap_area,
 )
 from enginelib.board.models import (
     DEFAULT_SESSION_TTL_HOURS,
+    REACTIONS,
     AvatarRef,
     BoardComment,
     BoardEvent,
     BoardFile,
     BoardItem,
+    BoardReaction,
     BoardTheme,
     ChecklistEntry,
     DurableBoard,
@@ -305,11 +309,24 @@ class BoardStore:
                 continue
         return events
 
+    def _taken(self, pair: _Boards, skip: str = "") -> list[LayoutRect]:
+        """Where things hang now. Cards placed before they folded are stored taller than they are."""
+        lettering = pair.board.theme.lettering
+        out = self._obstacles(pair.board)
+        for iid, rect in pair.places.items():
+            item = pair.find(iid)
+            if iid == skip or item is None:
+                continue
+            if item.kind != "sketch_svg":
+                h = min(rect.h, natural_size(item, lettering=lettering)[1])
+                rect = rect.model_copy(update={"h": h})
+            out.append(rect)
+        return out
+
     def _free_spot(self, pair: _Boards, item: BoardItem) -> LayoutRect:
-        taken = [r for iid, r in pair.places.items() if iid != item.id]
         return auto_place(
             [item],
-            self._obstacles(pair.board) + taken,
+            self._taken(pair, item.id),
             floor=self.auto_floor,
             lettering=pair.board.theme.lettering,
         )[item.id]
@@ -432,12 +449,15 @@ class BoardStore:
         *,
         by: str | None = None,
         replace_id: str | None = None,
+        at: tuple[float, float] | None = None,
         actor: str = "agent",
         now: datetime | None = None,
         max_permanent: int = MAX_PERMANENT_AGENT_ITEMS,
         max_session: int = MAX_SESSION_AGENT_ITEMS,
     ) -> tuple[BoardItem, list[str]]:
-        """Hang a new item, or with `replace_id` give an existing one new content and a new term."""
+        """Hang a new item, or with `replace_id` give an existing one new content and a new term.
+
+        `at` is where its top left corner goes, moved inside the board when it would stick out."""
         key = self._key(advisor)
         ts = now or utc_now()
         with self._lock(key):
@@ -470,12 +490,18 @@ class BoardStore:
                     "updated_at": format_iso(ts),
                     "expires_at": self._term(item, pair.board, ts),
                     "comments": [],
+                    "reactions": [],
                 },
             )
             _check_item(stored)
             if pair.find(stored.id):
                 raise ValueError(f"item already exists: {stored.id}")
-            pair.put(stored, self._free_spot(pair, stored))
+            rect = self._free_spot(pair, stored)
+            if at is not None:
+                rect.x = max(0.0, min(SCENE_W - rect.w, at[0]))
+                rect.y = max(0.0, min(self.floor - rect.h, at[1]))
+                check_in_frame(rect, floor=self.floor)
+            pair.put(stored, rect)
             if not pair.board_exists:
                 pair.dirty_board = True
             self._save(key, pair)
@@ -907,6 +933,94 @@ class BoardStore:
             )
             return comment
 
+    def edit_comment(
+        self,
+        advisor: str,
+        item_id: str,
+        comment_id: str,
+        *,
+        by: str,
+        body: str,
+        actor: str = "agent",
+        now: datetime | None = None,
+    ) -> BoardComment:
+        text = body.strip()
+        refuse_secrets(text)
+        key = self._key(advisor)
+        ts = now or utc_now()
+        with self._lock(key):
+            pair = self._load(key, ts)
+            item, comment = self._own_comment(pair, item_id, comment_id, by, actor)
+            before = item.model_dump(mode="json")
+            changed = validated(
+                BoardComment,
+                {**comment.model_dump(), "body": text, "edited_at": _precise_now(now)},
+            )
+            item.comments[item.comments.index(comment)] = changed
+            self._log(
+                key, "comment_edit", ts, actor,
+                item_id=item_id, before=before, snapshot=item.model_dump(mode="json"),
+            )
+            pair.put(item, None)
+            self._save(key, pair)
+            return changed
+
+    def react(
+        self,
+        advisor: str,
+        item_id: str,
+        emoji: str,
+        *,
+        by: str,
+        on: bool = True,
+        actor: str = "agent",
+        now: datetime | None = None,
+    ) -> BoardItem:
+        """Put a reaction under an item, or take one's own back. Doing it twice changes nothing."""
+        if on and emoji not in REACTIONS:
+            raise ValueError(f"no such reaction {emoji!r}: choose one of {' '.join(REACTIONS)}")
+        key = self._key(advisor)
+        ts = now or utc_now()
+        name = "user" if actor == "user" else validate_advisor_slug(by)
+        with self._lock(key):
+            pair = self._load(key, ts)
+            item = self._must_find(pair, item_id)
+            if item.hidden_from_peers and actor != "user" and name != item.by:
+                raise KeyError(f"item not found: {item_id}")
+            mine = [r for r in item.reactions if r.emoji == emoji and r.by == name]
+            if bool(mine) == on:
+                return item
+            if on:
+                item.reactions.append(
+                    BoardReaction(
+                        emoji=emoji,
+                        author="user" if actor == "user" else "agent",
+                        by=name,
+                        created_at=_precise_now(now),
+                    )
+                )
+            else:
+                item.reactions = [r for r in item.reactions if r not in mine]
+            pair.put(item, None)
+            self._save(key, pair)
+            self._log(
+                key, "react", ts, actor,
+                item_id=item_id, details={"emoji": emoji, "by": name, "on": on},
+            )
+            return item
+
+    def _own_comment(
+        self, pair: _Boards, item_id: str, comment_id: str, by: str, actor: str
+    ) -> tuple[BoardItem, BoardComment]:
+        name = "user" if actor == "user" else by
+        item = self._must_find(pair, item_id)
+        comment = next((c for c in item.comments if c.id == comment_id), None)
+        if comment is None or (item.hidden_from_peers and actor == "agent" and name != item.by):
+            raise KeyError(f"comment not found: {comment_id}")
+        if comment.by != name:
+            raise TerritoryError("only its author changes a comment")
+        return item, comment
+
     def remove_comment(
         self,
         advisor: str,
@@ -919,17 +1033,9 @@ class BoardStore:
     ) -> BoardComment:
         key = self._key(advisor)
         ts = now or utc_now()
-        name = "user" if actor == "user" else by
         with self._lock(key):
             pair = self._load(key, ts)
-            item = self._must_find(pair, item_id)
-            comment = next((c for c in item.comments if c.id == comment_id), None)
-            if comment is None or (
-                item.hidden_from_peers and actor == "agent" and name != item.by
-            ):
-                raise KeyError(f"comment not found: {comment_id}")
-            if comment.by != name:
-                raise TerritoryError("only its author removes a comment")
+            item, comment = self._own_comment(pair, item_id, comment_id, by, actor)
             self._log(
                 key, "comment_delete", ts, actor,
                 item_id=item_id, before=item.model_dump(mode="json"),
@@ -1139,10 +1245,9 @@ class BoardStore:
         positions = {it.id: pair.places[it.id] for it in items if it.id in pair.places}
         homeless = [it for it in items if it.id not in positions]
         if homeless:
-            taken = self._obstacles(pair.board) + list(pair.places.values())
             positions.update(
                 auto_place(
-                    homeless, taken, floor=self.auto_floor, lettering=pair.board.theme.lettering
+                    homeless, self._taken(pair), floor=self.auto_floor, lettering=pair.board.theme.lettering
                 )
             )
         archived = sum(

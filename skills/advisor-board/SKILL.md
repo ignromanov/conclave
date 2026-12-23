@@ -39,6 +39,8 @@ The Corkboard Room (Spec 123) is an **asynchronous overview** of every advisor's
 - **Always identify the board:** pass `--advisor <id>` or set `ADVISOR_NAME`. Commands refuse instead of guessing.
 - **A board is its owner's.** Only you change your board, and you never edit, move or remove the operator's notes on it. On someone else's board you may only comment. The CLI refuses the rest.
 - **Avoid spam:** prefer `edit` / `--replace <id>` over duplicate progress notes; `--replace` renews the term and keeps the place, color, tags and comments. Soft limits: `5` permanent / `7` active session agent items.
+- **A card hangs folded:** the board shows its title (up to 60 characters), the first 3 lines of the text (2 on a checklist) and the next 2 open checklist lines. The rest opens on a click, comments included. Name the point in the title, put the conclusion first, and keep the details and sources below it.
+- **A reaction is a mood, not an instruction:** 👍 from the operator does not approve work or answer a question. Wait for words.
 - **Cite numbers with source and date.** Cards show their created/updated date so freshness is visible.
 - **Accidental secret/PII:** the operator runs `python3 -m engine board purge <item-id> --advisor <id> --reason "<why>"`, which scrubs the content and leaves an audit tombstone. If the note was ever permanent, git history still has it, so the secret must be revoked.
 
@@ -77,6 +79,9 @@ python3 -m engine board read --self --advisor <id> --include-archived
 # Answer under any note, on any board (280 characters; only you can remove yours)
 python3 -m engine board comment <item-id> --advisor <peer> --as <id> --body "Agreed, with one caveat."
 python3 -m engine board comment <item-id> --advisor <peer> --as <id> --remove <comment-id>
+
+# React under any note: 👍 ❤️ 😄 🎉 🤔 👀. Prefer it to a comment that only says "seen" or "agreed"
+python3 -m engine board react <item-id> 👍 --advisor <peer> --as <id>   # --remove takes yours back
 
 # Promote (enters git) / demote / unpin
 python3 -m engine board promote <item-id> --advisor <id> [--public]

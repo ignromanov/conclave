@@ -57,12 +57,16 @@ export function since(t: T, s: StationState, now: number): string {
   return [time, s.session_count > 1 && t('sessions', { n: s.session_count })].filter(Boolean).join(', ');
 }
 
-/** The advisor's words; when there are none, its motto; when nobody is there, a plain fact. */
-export function said(t: T, s: StationState, motto: string): string {
-  if (s.speech) return s.speech;
-  if (s.effective_state === 'offline') return t('session.' + (s.ended ?? 'none'));
-  return motto;
+/** What hangs on the board of a note: a heading and the text under it. One without a title is headed by its own first words. */
+export function fold(it: Item): { title: string; text: string } {
+  const body = it.body.trim();
+  if (it.title || it.kind === 'sketch_svg') return { title: it.title, text: body };
+  const line = body.split('\n')[0], first = line.length <= HEADING ? line : line.match(/^.{8,69}?[.!?](?=\s)/)?.[0];
+  if (first !== undefined) return { title: first, text: body.slice(first.length).trim() };
+  const cut = line.slice(0, HEADING).replace(/\s+\S*$/, '');
+  return { title: cut + '…', text: '…' + body.slice(cut.length).trim() };
 }
+const HEADING = 70;
 /** A role is often a whole job description; a caption needs only what comes before the explanation. */
 export const shortRole = (role: string) => role.split(/\s[—–]\s|[:;]\s|\.\s/)[0];
 export const isQuiet = (s: StationState) => s.effective_state !== 'offline' && (!s.is_active || s.is_quiet);
@@ -72,5 +76,10 @@ export function dates(t: T, it: Item, now: number): string {
   const left = it.expires_at ? t('left', { time: span(t, Math.max(1, minutes(now, Date.parse(it.expires_at)))) }) : t('permanent');
   const born = day(t, it.created_at, now), changed = day(t, it.updated_at, now);
   return [t('created', { date: born }), changed !== born && t('updated', { date: changed }), left].filter(Boolean).join(', ');
+}
+/** The one date a folded card has room for, and the term when it is nearly over. */
+export function stamp(t: T, it: Item, now: number): string {
+  const left = it.expires_at ? minutes(now, Date.parse(it.expires_at)) : Infinity;
+  return day(t, it.updated_at, now) + (left < 2880 ? ', ' + t('left', { time: span(t, Math.max(1, left)) }) : '');
 }
 export const boardDate = (t: T, b: BoardData, now: number) => (b.last_board_update_at ? t('board.updated', { date: day(t, b.last_board_update_at, now) }) : '');
