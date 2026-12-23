@@ -146,13 +146,12 @@ When hiring the **judge** (`role: judge` / chosen-name `themis`), inject this D1
 - `SKILL.md ## Scope` — boundaries computed via discovery of existing advisors
 - `SKILL.md ## Domain Chains` — role-specific chain from Phase 2 Toolbox
 - `personality.md` — filled from Discovery Interview hints (philosophy, tone)
-- `memory/avatar.yaml` — seeded by `engine advisor create` with a teammate-distinct SVG-1 (`modular_svg`) recipe (optional `--avatar-recipe <file.yaml>` or `--avatar-custom <dir>`); `memory/personality.md` gets only a 1-line `## Avatar` pointer. Refine `memory/avatar.yaml` here if desired (`engine avatar init`).
+- **Not the avatar and not the board.** Nobody makes them for the hire: the advisor creates its own look in its first session (`advisor-board` skill, section 5). Do not suggest traits, colors or motifs in the files you fill in.
 
 ## Hire-time memory scaffolding
 
 Create in `.claude/skills/conclave-<id>/memory/`:
-- `personality.md` — from `templates/personality-template.md` (customize via aspects; holds only the 1-line `## Avatar` pointer)
-- `avatar.yaml` — seeded by `engine advisor create` (single source of truth for SVG-1 / custom avatar)
+- `personality.md` — from `templates/personality-template.md` (customize via aspects)
 - `references/` — empty directory; references added later via `forge evolve aspects/references.md`
 
 Do NOT create `BRIEFING.md`, `topics/*` or any dynamic-state files. Those are shared, managed by scripts under `.ai/agent-memory/advisors/`.

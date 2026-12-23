@@ -9,15 +9,15 @@ import pytest
 
 from enginelib.board import BoardDamagedError, BoardItem, BoardStore, format_iso
 from enginelib.board import store as store_module
+from enginelib.board.models import AvatarRef, BoardTheme
 from enginelib.board.personality_avatar import (
-    collect_team_recipes,
-    ensure_personality_avatar,
     find_avatar_yaml_path,
     resolve_advisor_avatar_readonly,
     write_avatar_file,
 )
 from enginelib.board.registry import RoomRegistry, ensure_project_meta, project_meta_path
 from enginelib.board.validators import validate_sketch_svg, validate_svg_fragment
+from tests.board.sample_look import recipe
 from tests.cmd.helpers import run_engine
 
 T0 = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
@@ -244,6 +244,7 @@ def test_refreshed_card_that_burns_unseen_is_counted(tmp_path: Path) -> None:
     "recipe: {hair: [unclosed",
     "format: modular_svg\nrecipe:\n  hair: mohawk-xxl\n",
     "format: hologram\n",
+    "format: modular_svg\n",
     "format: modular_svg\ncustom_layers:\n  - layer: tail\n",
     "- just\n- a list\n",
 ])
@@ -255,12 +256,10 @@ def test_bad_avatar_yaml_is_kept_reported_and_harms_no_teammate(
     path.write_text(broken, encoding="utf-8")
 
     ref, _ = resolve_advisor_avatar_readonly("lumen-cro", root)
-    assert ref.error and "avatar.yaml" in ref.error and ref.recipe
-    assert collect_team_recipes(root) == []
-    healthy, created = ensure_personality_avatar("kai-cto", root)
-    assert created and healthy.error is None
-    with pytest.raises(BoardDamagedError):
-        ensure_personality_avatar("lumen-cro", root)
+    assert ref.error and "avatar.yaml" in ref.error and ref.recipe is None
+    healthy = AvatarRef(recipe=recipe())
+    write_avatar_file("kai-cto", root, healthy)
+    assert resolve_advisor_avatar_readonly("kai-cto", root)[0].error is None
     with pytest.raises(BoardDamagedError):
         write_avatar_file("lumen-cro", root, healthy)
     assert path.read_text(encoding="utf-8") == broken
@@ -270,7 +269,9 @@ def test_avatar_init_override_keeps_the_rest_of_the_look(tmp_path: Path) -> None
     root = _project(tmp_path, "kai-cto")
     env = {"CONCLAVE_AI_ROOT": str(root)}
     base = ("avatar", "init", "--advisor", "kai-cto")
-    assert run_engine(*base, "--hair", "bald", "--accent", "#123456", env=env).returncode == 0
+    whole = [f"--{k.replace('_', '-')}={v}" for k, v in recipe(hair="bald", accent="#123456").items()]
+    r = run_engine(*base, *whole, env=env)
+    assert r.returncode == 0, r.stderr
     layer = tmp_path / "cape.svg"
     layer.write_text('<path d="M0 0h9" fill="{{accent}}"/>', encoding="utf-8")
     r = run_engine("avatar", "layer-add", "--advisor", "kai-cto", "--layer", "torso",
@@ -285,16 +286,26 @@ def test_avatar_init_override_keeps_the_rest_of_the_look(tmp_path: Path) -> None
     assert [spec.file for spec in ref.custom_layers] == ["avatar-layers/cape.svg"]
 
 
-def test_advisor_create_refuses_an_unusable_avatar_file(tmp_path: Path) -> None:
+def test_advisor_create_makes_no_avatar(tmp_path: Path) -> None:
     root = tmp_path / "data"
     root.mkdir()
-    recipe = tmp_path / "r.yaml"
-    for text in ("recipe: {hair: [", "recipe:\n  hair: mohawk-xxl\n"):
-        recipe.write_text(text, encoding="utf-8")
-        r = run_engine("advisor", "create", "--id", "iris-cto", "--role", "CTO", "--color", "cyan",
-                       "--avatar-recipe", str(recipe), env={"CONCLAVE_AI_ROOT": str(root)})
-        assert r.returncode == 1, r.stdout
-    assert not list(root.rglob("iris-cto*"))
+    r = run_engine("advisor", "create", "--id", "iris-cto", "--role", "CTO", "--color", "cyan",
+                   env={"CONCLAVE_AI_ROOT": str(root)})
+    assert r.returncode == 0, r.stderr
+    assert list(root.rglob("personality.md"))
+    assert not list(root.rglob("avatar*"))
+
+
+def test_reset_look_is_bare_and_keeps_the_notes(tmp_path: Path) -> None:
+    store = BoardStore(_project(tmp_path, "kai-cto"))
+    note = _pin(store)
+    store.set_theme("kai-cto", surface="cork", motto="Old", now=T0)
+    store.set_theme("kai-cto", reset=True, now=T0)
+    view = store.load_merged("kai-cto", now=T0)
+    assert view.theme == BoardTheme()
+    assert [it.id for it in view.items] == [note.id]
+    logged = store.read_archive("kai-cto")
+    assert any((ev.before or {}).get("theme", {}).get("motto") == "Old" for ev in logged)
 
 
 @pytest.mark.parametrize("bad", [

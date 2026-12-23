@@ -19,7 +19,9 @@ from enginelib.board.avatar_compose import (
     apply_custom_layers,
     validate_custom_layer_svg,
 )
-from enginelib.board.models import CustomLayerSpec
+from enginelib.board.models import AvatarRef, CustomLayerSpec
+from enginelib.board.personality_avatar import write_avatar_file
+from tests.board.sample_look import recipe
 from tests.cmd.helpers import run_engine
 
 
@@ -34,7 +36,21 @@ def _setup_project(tmp_path: Path, advisor: str = "kai-cto") -> Path:
         f"| **Name** | Kai |\n| **Role** | CTO |\n| **Color** | blue |\n",
         encoding="utf-8",
     )
+    write_avatar_file(advisor, data_root, AvatarRef(recipe=recipe()))
     return data_root
+
+
+def test_kit_draws_an_empty_outline_for_nobody_and_refuses_a_recipe_with_gaps() -> None:
+    drawings = {render_base_svg1(None, state, "t").split(">", 1)[1] for state in ("working", "error")}
+    assert len(drawings) == 1, "the outline is the same in every state"
+    with pytest.raises(RuntimeError, match="missing or unknown .*hair"):
+        render_base_svg1({"prop": "key"}, "working", "t")
+
+
+def test_a_layer_on_an_empty_chest_is_drawn() -> None:
+    base = render_base_svg1(recipe(accessory="none", lapel_pin="none"), "working", "t")
+    layers = [(CustomLayerSpec(layer="chest"), '<path id="badge" d="M0 0h9"/>')]
+    assert 'id="badge"' in apply_custom_layers(base, layers, state="working")
 
 
 def test_apply_custom_layers_overlay_under_replace_and_state_filter() -> None:
@@ -239,7 +255,7 @@ def _contrast(one: tuple[int, ...], two: tuple[int, ...]) -> float:
 def test_offline_figure_keeps_a_dark_face_apart_from_the_paper(tmp_path: Path) -> None:
     if not any(map(shutil.which, ("resvg", "rsvg-convert"))):
         pytest.skip("no resvg or rsvg-convert on this machine: nothing was rendered")
-    svg = render_base_svg1({"hair": "bald", "skin": "#8a5638"}, "offline", "t")
+    svg = render_base_svg1(recipe(hair="bald", skin="#8a5638", ink="#22231f"), "offline", "t")
     png, _backend = rasterize_svg_to_png(svg, tmp_path / "offline.png", scale=1)
     forehead = _pixel(png.read_bytes(), 116, 68)
     paper = (255, 253, 249)
@@ -250,8 +266,11 @@ def test_offline_figure_keeps_a_dark_face_apart_from_the_paper(tmp_path: Path) -
 def test_bottoms_are_no_wider_than_the_shirt_at_the_waist(tmp_path: Path, bottoms: str) -> None:
     if not any(map(shutil.which, ("resvg", "rsvg-convert"))):
         pytest.skip("no resvg or rsvg-convert on this machine: nothing was rendered")
-    recipe = {"body_build": "slim", "outfit": "turtleneck", "bottoms": bottoms, "pants": "#ff00ff"}
-    svg = render_base_svg1(recipe, "eureka", "t")  # the left arm is up, so nothing hides the waist
+    slim = recipe(
+        body_build="slim", outfit="turtleneck", bottoms=bottoms, pants="#ff00ff", ink="#22231f",
+        accent="#b5472f", secondary="#d09a3a",
+    )
+    svg = render_base_svg1(slim, "eureka", "t")  # the left arm is up, so nothing hides the waist
     png, _backend = rasterize_svg_to_png(svg, tmp_path / "waist.png", scale=1)
     beside_the_shirt = _pixel(png.read_bytes(), 98, 206)
     # Paper under the tinted print shadow is 174 or more; cloth and its outline are 34 or less.

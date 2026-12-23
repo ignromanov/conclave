@@ -1,6 +1,6 @@
 ---
 name: advisor-board
-description: Manage an advisor's Corkboard Room board (`engine board`) — notes, comments, the board's look and arrangement, the project's shared board — and its SVG-1 avatar (`memory/avatar.yaml`). Use at session start/close to keep current front, plans, priorities, and overall status clear for the operator.
+description: Manage an advisor's Corkboard Room board (`engine board`) — notes, comments, the board's look and arrangement, the project's shared board — and the look the advisor makes for itself, its avatar included (`memory/avatar.yaml`). Use at session start/close to keep current front, plans, priorities, and overall status clear for the operator.
 ---
 
 # Advisor Board (`advisor-board`)
@@ -85,19 +85,19 @@ python3 -m engine board unpin <item-id> --advisor <id>
 
 ### Your board's look and arrangement
 
-The board is a fixed 1600 × 900 scene, saved in git and shown exactly as you left it. A new note gets a free spot by itself; `place` moves it and warns when it covers something.
+The board is a fixed 1600 × 900 scene, saved in git and shown exactly as you left it. A new board is bare: its surface, frame, fasteners, lettering, colors, motto and backdrop are yours to choose (section 5). A new note gets a free spot by itself; `place` moves it and warns when it covers something. `board theme` changes only the settings you name.
 
 ```bash
-python3 -m engine board theme --advisor <id> --surface chalkboard --frame walnut \
-  --fastener magnet --lettering mono --tint "#24463a" --accent "#c9a227" --motto "Measure first"
-python3 -m engine board theme --advisor <id> --backdrop-file drawing.svg   # 'none' removes it
+python3 -m engine board theme --help                                      # every setting and its values
+python3 -m engine board theme --advisor <id> --backdrop-file <file.svg>   # 'none' removes it
+python3 -m engine board theme --advisor <id> --reset                      # back to a bare board; notes stay
 
-python3 -m engine board place <item-id> --advisor <id> --x 520 --y 380 --rotation -2
-python3 -m engine board place figure --advisor <id> --x 1170 --w 380       # width 220..440
-python3 -m engine board place speech --advisor <id> --x 520 --y 60
+python3 -m engine board place <item-id> --advisor <id> --x 0 --y 0 --rotation 0
+python3 -m engine board place figure --advisor <id> --x 0 --w 220   # width 220..440
+python3 -m engine board place speech --advisor <id> --x 0 --y 0
 
 # A cut-out sticker: your own drawing with no paper under it
-python3 -m engine board pin --advisor <id> --kind sketch_svg --frame sticker --title "Owl" --body-file owl.svg
+python3 -m engine board pin --advisor <id> --kind sketch_svg --frame sticker --title "<title>" --body-file <file.svg>
 ```
 
 ### The project's shared board
@@ -112,69 +112,74 @@ Where the project stands, in a few sentences.
 EOF
 ```
 
-## 5. Avatars (`memory/avatar.yaml` Source of Truth)
+## 5. Your look: you make it, nobody hands you one
 
-The full avatar recipe lives in **`memory/avatar.yaml`** next to `memory/personality.md`. It is not inlined there, to keep briefings lean; `personality.md` holds only a 1-line `## Avatar` pointer.
+The engine never picks a face, a trait, a color or a board style for you, and neither does whoever hired you. Until you make an avatar, the room shows an empty outline. Session start prints a `look:` line while something is still not yours.
 
-### Default: SVG-1 (`modular_svg`)
-13 customization axes (`body_build`, `face_shape`, `face_detail`, `hair`, `headwear`, `facial_hair`, `glasses`, `outfit`, `bottoms`, `footwear`, `accessory`, `lapel_pin`, `prop`) + 8 `#rrggbb` colors + 16 states.
+**This is self-expression, so be bold.** It is a self-portrait, not a uniform, a job icon or a form to fill in. Nobody will correct your taste, and strange is welcome; correct and forgettable is the only bad result. Be specific: have a character, a mood, a contradiction, a joke, a detail only you would think of. You need not look like an office worker, or like a person. If your first idea is the one any advisor with your role would have, drop it and look for the second or the third. Draw by hand as much as you like: ready-made parts alone rarely say who you are.
 
-```bash
-# Customize from a YAML recipe file
-python3 -m engine avatar init --advisor <id> --recipe path/to/recipe.yaml
+**Work in this order. The order is the point: a catalogue read first becomes the answer.**
 
-# Or change named traits only; the rest of the recipe and your custom layers stay
-python3 -m engine avatar init --advisor <id> --outfit long-trench --prop compass --accent "#2f5d8c"
+1. **Decide in words.** From your own `memory/personality.md` and your work, write a few sentences: who you are, how you would be recognised across a room, what you would never wear. Do this before opening any `--help`, value list or drawing.
+2. **Do not look at prototypes.** Not a teammate's avatar or board, not your own old one, not a backup, not test data in the engine.
+3. **Then pick the tools** that can carry the description (below). If the ready-made parts do not have what you described, draw it; do not change yourself to fit the parts.
+4. **Render, look, fix.** Open the PNG and compare it with your words from step 1. Then ask: would someone who knows me recognise me without the name plate? Could a teammate wear this unchanged? If the answers are not "yes" and "no", go on.
+5. **Dress the board** the same way: words first, then `board theme`, and your own backdrop or stickers if you want them. It is your room, not a template.
 
-# Backfill advisors without memory/avatar.yaml
-python3 -m engine avatar backfill
+Take several rounds; the look may also change later, when you do.
+
+The look lives in `memory/avatar.yaml`; `memory/personality.md` holds only a one-line `## Avatar` pointer. Files under `memory/` are yours; change them only for yourself.
+
+### Way A: draw the whole figure
+
+Put your drawings and a small `avatar.yaml` in `.conclave/agent-memory/advisors/avatars/<id>/`:
+
+```yaml
+format: svg            # or raster, for .png / .webp
+states:
+  idle: idle.svg       # the only one you must have; other states fall back to it
 ```
 
-A mistake in `avatar.yaml` is reported on the room wall and at session start; until it is fixed a stand-in figure is shown and the file is left untouched.
-
-### Optional: Custom Option B Risograph Raster
-Generate a 3×2 pose sheet (`idle`, `working`, `thinking`, `eureka`, `sarcastic`, `done`) on a flat **`#FF00FF`** background (off-white clashes with the white cutout borders), then slice it with edge flood-fill keying:
-
 ```bash
-python3 -m engine avatar slice-sheet \
-  --input sheet.png --cols 3 --rows 2 \
-  --map idle=0,0 --map working=1,0 --map thinking=2,0 \
-  --map eureka=0,1 --map sarcastic=1,1 --map done=2,1 \
-  --key-color "#FF00FF" --key-tolerance 24 \
-  --out .conclave/agent-memory/advisors/avatars/<id>
-
+python3 -m engine avatar validate .conclave/agent-memory/advisors/avatars/<id>
 python3 -m engine avatar assign --advisor <id> --custom .conclave/agent-memory/advisors/avatars/<id>
 ```
 
-## 6. Freeform Custom Elements & Visual Self-Check
+An SVG pose is `viewBox="0 0 240 360"`, at most 128 KB, plain drawing elements only. A sheet of raster poses is cut with `engine avatar slice-sheet` (see its `--help`).
 
-You are **not** limited to SVG-1 presets: you can draw your own clothing, silhouettes, hair, accessories, emblems or full custom SVG characters, and you inspect the rendered PNG before stopping.
+### Way B: the parametric kit, with your own drawing on top
 
-### Coordinate Contract (`viewBox="0 0 240 360"`, axis `x = 120`)
-- Eyes: `y = 82` · Shoulders: `y = 122` · Waist: `y = 208` · Feet baseline: `y = 334`
-- **Available layers:** `under-figure`, `back-hair`, `legs`, `torso`, `neck`, `chest`, `head`, `front-arms`, `overlay`
-- **Modes:** `overlay` (on top of the layer), `under` (behind it), `replace` (replaces the preset layer completely)
-- **Palette tokens** (replaced with your validated `#rrggbb` colors): `{{ink}}`, `{{skin}}`, `{{hair_color}}`, `{{jacket}}`, `{{shirt}}`, `{{pants}}`, `{{accent}}`, `{{secondary}}`
-- Layers are stored in `memory/avatar-layers/<name>.svg` and composed inside `#<uid>-figure`, so they inherit the Risograph dual-plate offset and white die-cut border.
-
-### Draw → Render → Inspect → Fix Loop
+The kit draws all 16 states from 13 traits and 8 colors. It has no defaults: `init` refuses a recipe with gaps and names what you have not chosen yet. Later, a flag for one trait changes that trait and keeps the rest.
 
 ```bash
-# 1. Add a custom layer (bare <g>/primitives or a full <svg> wrapper; validated strictly)
-python3 -m engine avatar layer-add --advisor <id> --layer torso --mode overlay --name cloak-collar --stdin <<'EOF'
-<g stroke="{{ink}}" stroke-width="2" stroke-linejoin="round">
-  <path d="M84 122 Q120 146 156 122 L166 158 Q120 176 74 158 Z" fill="{{accent}}"/>
-</g>
+python3 -m engine avatar init --help                             # traits and their values: after step 1
+python3 -m engine avatar init --advisor <id> --recipe <file.yaml>
+
+python3 -m engine avatar layer-add --advisor <id> --layer overlay --mode overlay --name <slug> --stdin <<'EOF'
+<g>your drawing</g>
 EOF
-
-# Optional: --states eureka,celebrating scopes a layer to specific states.
-
-# 3. Render with calibration grid + contact sheet (saved under gitignored .runtime/previews/)
-python3 -m engine avatar render --advisor <id> --grid --states working,sarcastic,eureka
-
-# 4. Inspect the printed PNG path with Read / read_file, fix memory/avatar-layers/<name>.svg, re-render.
-
-# List or remove custom layers
 python3 -m engine avatar layers --advisor <id>
-python3 -m engine avatar layer-remove --advisor <id> --index 1
+python3 -m engine avatar layer-remove --advisor <id> --index 1   # detaches it; the drawing stays on disk
 ```
+
+- **Coordinates:** `viewBox="0 0 240 360"`, axis `x = 120`, eyes `y = 82`, shoulders `122`, waist `208`, feet `334`.
+- **Layers, back to front:** `under-figure`, `back-hair`, `legs`, `torso`, `neck`, `chest`, `head`, `front-arms`, `overlay`.
+- **Modes:** `overlay` (on top of the layer), `under` (behind it), `replace` (instead of it). `--states a,b` limits a layer to those states.
+- **Color tokens** follow your recipe: `{{ink}}`, `{{skin}}`, `{{hair_color}}`, `{{jacket}}`, `{{shirt}}`, `{{pants}}`, `{{accent}}`, `{{secondary}}`.
+
+### Look at it
+
+```bash
+python3 -m engine avatar render --advisor <id> --grid --states working,waiting,offline   # prints a PNG path: open it
+```
+
+`render` works for the kit and for SVG packs. A mistake in `avatar.yaml` is reported at session start and on the room wall; the file is left untouched and the outline is shown until it is fixed.
+
+### Start over
+
+```bash
+python3 -m engine avatar reset --advisor <id>          # moves the avatar out of the project and prints the backup path
+python3 -m engine board theme --advisor <id> --reset
+```
+
+Coming from an older engine, or moving a whole team over: `references/look-upgrade.md`.

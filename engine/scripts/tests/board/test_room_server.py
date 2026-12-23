@@ -367,7 +367,7 @@ def test_one_bad_station_leaves_the_rest_of_the_room(room) -> None:
     assert "lumen-cro.json" in by_id["lumen-cro"]["damaged"]["detail"]
     assert by_id["lumen-cro"]["avatar_error"]["code"] == "avatar_damaged"
     assert "hair" in by_id["lumen-cro"]["avatar_error"]["detail"]
-    assert by_id["lumen-cro"]["avatar"]["recipe"]  # a fallback figure still stands there
+    assert by_id["lumen-cro"]["avatar"]["recipe"] is None  # the room shows an outline
     assert by_id["kai-cto"]["items"][0]["title"] == "Fine"
     assert (by_id["kai-cto"]["damaged"], by_id["kai-cto"]["avatar_error"]) == (None, None)
     code, answer = room.call("POST", f"/api/projects/{room.pid}/boards/lumen-cro/items", {"body": "x"})

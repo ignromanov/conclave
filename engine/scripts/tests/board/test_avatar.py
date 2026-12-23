@@ -9,7 +9,8 @@ import pytest
 from enginelib.board.avatar import FALLBACK_CHAINS, resolve_pose, validate_pack
 from enginelib.board.slicer import slice_sheet
 from enginelib.board.state import CANONICAL_STATES
-from enginelib.board.svg1_recipe import ModularSvgRecipe, seed_modular_svg_recipe
+from enginelib.board.svg1_recipe import ModularSvgRecipe
+from tests.board.sample_look import recipe
 
 
 def test_error_fallback_chain_passes_through_stuck_and_thinking() -> None:
@@ -20,26 +21,10 @@ def test_error_fallback_chain_passes_through_stuck_and_thinking() -> None:
 
 def test_strict_svg1_recipe_rejects_unknown_trait_and_bad_hex() -> None:
     with pytest.raises(ValueError):
-        ModularSvgRecipe(hair="spiky-anime")  # type: ignore[arg-type]
+        ModularSvgRecipe(**recipe(hair="spiky-anime"))
     with pytest.raises(ValueError):
-        ModularSvgRecipe(accent="not-a-hex")
-    valid = ModularSvgRecipe(hair="wavy-mid", outfit="chore-jacket", prop="lamp")
-    assert valid.hair_color.startswith("#")
-
-
-def test_seed_modular_svg_recipe_deterministic_with_overrides() -> None:
-    r1 = seed_modular_svg_recipe("lumen-cro", role="Growth & Monetization", color="emerald")
-    r2 = seed_modular_svg_recipe("lumen-cro", role="Growth & Monetization", color="emerald")
-    assert r1 == r2
-
-    r_other = seed_modular_svg_recipe(
-        "iris-cro", role="Growth & Monetization", color="emerald", existing=[r1.model_dump()]
-    )
-    assert r_other.prop != r1.prop or r_other.outfit != r1.outfit
-
-    r_ov = seed_modular_svg_recipe("lumen-cro", overrides={"prop": "lamp", "hair": "wavy-mid"})
-    assert r_ov.prop == "lamp"
-    assert r_ov.hair == "wavy-mid"
+        ModularSvgRecipe(**recipe(accent="not-a-hex"))
+    assert ModularSvgRecipe(**recipe(hair_color="#ABCDEF")).hair_color == "#abcdef"
 
 
 def test_validate_pack_rejects_sprite_sheet_traversal_oversize_and_bad_svg(tmp_path: Path) -> None:

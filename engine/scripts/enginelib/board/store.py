@@ -321,7 +321,7 @@ class BoardStore:
         self,
         advisor: str,
         *,
-        surface: SurfaceKind = "cork",
+        surface: SurfaceKind | None = None,
         accent: str | None = None,
         motto: str = "",
         default_ttl_hours: int = DEFAULT_SESSION_TTL_HOURS,
@@ -337,7 +337,11 @@ class BoardStore:
             board = self._new_board(
                 key,
                 project_id=project_id,
-                theme={"surface": surface, "accent": accent or "#2f5d8c", "motto": motto},
+                theme={
+                    k: v
+                    for k, v in (("surface", surface), ("accent", accent), ("motto", motto))
+                    if v
+                },
                 default_session_ttl_hours=default_ttl_hours,
             )
             atomic_write_json(self.durable_path(key), board.model_dump(mode="json"))
@@ -357,6 +361,7 @@ class BoardStore:
         advisor: str,
         *,
         default_ttl_hours: int | None = None,
+        reset: bool = False,
         by: str | None = None,
         actor: str = "agent",
         now: datetime | None = None,
@@ -372,7 +377,8 @@ class BoardStore:
             self._check_board_right(key, by, actor)
             pair = self._load(key, ts)
             board = pair.board
-            theme = validated(BoardTheme, {**board.theme.model_dump(), **patch})
+            base = BoardTheme() if reset else board.theme
+            theme = validated(BoardTheme, {**base.model_dump(), **patch})
             refuse_secrets(theme.motto, theme.backdrop_svg)
             if patch.get("backdrop_svg"):
                 errors = validate_sketch_svg(theme.backdrop_svg)

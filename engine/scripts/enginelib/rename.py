@@ -434,6 +434,9 @@ def _classify(path: Path, data_root: Path, claude_dirs: list[Path]) -> str:
         # derivable, so REGEN would destroy work, and it names the advisor in its
         # frontmatter, so HISTORY is the class that carries it across a rename.
         ("agent-memory", "advisors", "checkpoints"),
+        # avatars/<id>/ holds what an advisor drew by hand: not derivable, and
+        # memory/avatar.yaml names the folder by id.
+        ("agent-memory", "advisors", "avatars"),
     ):
         return HISTORY
     # The per-advisor duty directory (conclave#99). Reached only when the record-class

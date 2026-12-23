@@ -29,7 +29,7 @@ def test_old_board_file_loads_with_defaults(tmp_path: Path) -> None:
 
     view = store.load_merged("kai-cto", now=T0)
     assert view.damaged is None
-    assert (view.theme.frame, view.theme.fastener, view.theme.lettering) == ("walnut", "pin", "serif")
+    assert (view.theme.frame, view.theme.fastener, view.theme.lettering) == ("none", "none", "sans")
     assert (view.theme.figure.x, view.theme.figure.y, view.theme.speech.w) == (40, 262, 640)
     assert [it.by for it in view.items] == ["kai-cto", "user"]
     assert set(view.positions) == {"itm_old", "itm_user"}

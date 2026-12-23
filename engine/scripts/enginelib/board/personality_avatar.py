@@ -3,10 +3,15 @@
 `memory/personality.md` is loaded into every advisor session, so the full SVG-1 YAML
 recipe lives next to it in `memory/avatar.yaml` (single source of truth), while
 `personality.md` carries only a compact 1-line `## Avatar` pointer.
+
+An advisor makes its own avatar. Nothing here invents one: with no file there is no avatar, and
+the room shows an empty outline.
 """
 from __future__ import annotations
 
 import re
+import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +21,7 @@ from enginelib import paths
 from enginelib.board.avatar_compose import validate_custom_layer_svg
 from enginelib.board.files import BoardDamagedError, atomic_write_text, explain
 from enginelib.board.models import AvatarRef, CustomLayerSpec
-from enginelib.board.svg1_recipe import ModularSvgRecipe, seed_modular_svg_recipe
+from enginelib.board.svg1_recipe import ModularSvgRecipe, missing_traits
 from enginelib.lock import lock_path_for, with_lock
 
 _CARD_ROW_RE = re.compile(r"^\|\s*\*\*(?P<field>[^*]+)\*\*\s*\|(?P<value>[^|]*)\|\s*$")
@@ -72,10 +77,8 @@ def _pointer_line(avatar: AvatarRef) -> str:
             "Edit via `engine avatar assign`."
         )
     recipe = avatar.recipe or {}
-    outfit = recipe.get("outfit", "chore-jacket")
-    prop = recipe.get("prop", "notebook")
     return (
-        f"`memory/avatar.yaml` — SVG-1 (`{outfit}`, `{prop}`{custom_note}). "
+        f"`memory/avatar.yaml` — SVG-1 (`{recipe['outfit']}`, `{recipe['prop']}`{custom_note}). "
         "Edit via `engine avatar init` / `layer-add`."
     )
 
@@ -100,8 +103,7 @@ def _update_personality_pointer(personality_path: Path, avatar: AvatarRef) -> No
 def read_avatar_file(path: Path) -> AvatarRef | None:
     """`None` when absent; `BoardDamagedError` when an advisor's file cannot be understood.
 
-    It is hand-edited, so mistakes are expected — and answering one with `None` made the next
-    session start cast a new face over the drawn one.
+    It is hand-edited, so mistakes are expected, and a mistake must not read as "no avatar".
     """
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -121,10 +123,10 @@ def read_avatar_file(path: Path) -> AvatarRef | None:
                 CustomLayerSpec.model_validate(entry) for entry in raw.get("custom_layers") or []
             ],
             persisted=True,
+            schema_version=raw.get("schema_version", 1),
         )
         if ref.format == "modular_svg":
-            if recipe is not None:
-                ref.recipe = ModularSvgRecipe.model_validate(recipe).model_dump()
+            ref.recipe = checked_recipe(recipe)
         else:
             ref.path = str(raw.get("path") or "") or None
     except (TypeError, ValueError) as exc:
@@ -132,23 +134,29 @@ def read_avatar_file(path: Path) -> AvatarRef | None:
     return ref
 
 
+def checked_recipe(recipe: Any) -> dict[str, Any]:
+    """The recipe, validated. Names every missing trait at once and fills in none of them."""
+    if not isinstance(recipe, dict):
+        raise ValueError("recipe is missing")
+    missing = missing_traits(recipe)
+    if missing:
+        raise ValueError(f"not chosen yet: {', '.join(missing)}")
+    return ModularSvgRecipe.model_validate(recipe).model_dump()
+
+
 def write_avatar_file(advisor_id: str, data_root: Path, avatar: AvatarRef) -> Path:
     """Atomically write `memory/avatar.yaml` and refresh the 1-line pointer in `personality.md`."""
     avatar_path = find_avatar_yaml_path(advisor_id, data_root)
     read_avatar_file(avatar_path)  # refuses to write over a file it cannot read
     payload: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": avatar.schema_version,
         "id": avatar.id or f"{advisor_id}-modular",
         "format": avatar.format,
     }
     if avatar.display_name:
         payload["display_name"] = avatar.display_name
     if avatar.format == "modular_svg":
-        recipe_dict = (
-            ModularSvgRecipe.model_validate(avatar.recipe).model_dump()
-            if avatar.recipe is not None
-            else seed_modular_svg_recipe(advisor_id).model_dump()
-        )
+        recipe_dict = checked_recipe(avatar.recipe)
         payload["recipe"] = recipe_dict
         avatar = avatar.model_copy(update={"recipe": recipe_dict, "persisted": True})
     elif avatar.path:
@@ -168,68 +176,10 @@ def write_avatar_file(advisor_id: str, data_root: Path, avatar: AvatarRef) -> Pa
     return avatar_path
 
 
-def collect_team_recipes(data_root: Path, *, exclude: str | None = None) -> list[dict[str, Any]]:
-    """Collect existing `modular_svg` recipes across teammates in this project."""
-    base = _skills_base(data_root)
-    if not base.is_dir():
-        return []
-    recipes: list[dict[str, Any]] = []
-    for bare_id, _skill_md in paths.iter_advisor_skills(base):
-        if exclude and bare_id == exclude:
-            continue
-        av_path = find_avatar_yaml_path(bare_id, data_root)
-        try:
-            ref = read_avatar_file(av_path)
-        except BoardDamagedError:
-            continue  # one advisor's typo is not a teammate's problem
-        if ref and ref.format == "modular_svg" and ref.recipe:
-            recipes.append(ref.recipe)
-    return recipes
-
-
-def ensure_personality_avatar(
-    advisor_id: str,
-    data_root: Path,
-    *,
-    role: str = "",
-    color: str = "",
-    avatar: AvatarRef | None = None,
-) -> tuple[AvatarRef, bool]:
-    """Return existing `memory/avatar.yaml` or create a teammate-distinct SVG-1 file + pointer."""
-    av_path = find_avatar_yaml_path(advisor_id, data_root)
-    if avatar is None:
-        existing = read_avatar_file(av_path)
-        if existing is not None:
-            return existing, False
-
-    if avatar is None:
-        p_path = find_personality_path(advisor_id, data_root)
-        card: dict[str, str] = {}
-        if p_path.is_file():
-            card = read_identity_card(p_path.read_text(encoding="utf-8"))
-        eff_role = role or card.get("Role", "")
-        eff_color = color or card.get("Color", "")
-        name = card.get("Name") or advisor_id
-        teammates = collect_team_recipes(data_root, exclude=advisor_id)
-        recipe = seed_modular_svg_recipe(
-            advisor_id, role=eff_role, color=eff_color, existing=teammates
-        )
-        avatar = AvatarRef(
-            format="modular_svg",
-            id=f"{advisor_id}-modular",
-            display_name=f"{name} (SVG-1)",
-            recipe=recipe.model_dump(),
-            persisted=True,
-        )
-
-    write_avatar_file(advisor_id, data_root, avatar)
-    return avatar.model_copy(update={"persisted": True}), True
-
-
 def resolve_advisor_avatar_readonly(
     advisor_id: str, data_root: Path
 ) -> tuple[AvatarRef, dict[str, str]]:
-    """Read `memory/avatar.yaml` + identity card metadata without writing any git-tracked file."""
+    """Read `memory/avatar.yaml` + identity card metadata. Writes nothing and invents nothing."""
     p_path = find_personality_path(advisor_id, data_root)
     card: dict[str, str] = {}
     if p_path.is_file():
@@ -247,21 +197,7 @@ def resolve_advisor_avatar_readonly(
     except BoardDamagedError as exc:
         error = str(exc)
 
-    recipe = seed_modular_svg_recipe(
-        advisor_id,
-        role=card.get("Role", ""),
-        color=card.get("Color", ""),
-        existing=collect_team_recipes(data_root, exclude=advisor_id),
-    )
-    fallback = AvatarRef(
-        format="modular_svg",
-        id=f"{advisor_id}-modular",
-        display_name=f"{card.get('Name') or advisor_id} (SVG-1)",
-        recipe=recipe.model_dump(),
-        persisted=False,
-        error=error,
-    )
-    return fallback, card
+    return AvatarRef(persisted=False, error=error), card
 
 
 def resolve_custom_layers(
@@ -302,27 +238,29 @@ def resolve_custom_layers(
     return resolved
 
 
-def backfill_missing_avatars(
-    data_root: Path, *, only_advisor: str | None = None
-) -> list[str]:
-    """Create `memory/avatar.yaml` + 1-line pointer for advisors missing one."""
-    base = _skills_base(data_root)
-    if not base.is_dir():
-        return []
-    created: list[str] = []
-    if only_advisor:
-        p_path = find_personality_path(only_advisor, data_root)
-        if p_path.is_file():
-            _, was_created = ensure_personality_avatar(only_advisor, data_root)
-            if was_created:
-                created.append(only_advisor)
-        return created
+def retire_avatar(
+    advisor_id: str, data_root: Path, backup_root: Path, *, now: datetime
+) -> Path | None:
+    """Move the avatar out of the project and drop its pointer. Returns the backup, if any.
 
-    for bare_id, _skill_md in paths.iter_advisor_skills(base):
-        p_path = find_personality_path(bare_id, data_root)
-        if not p_path.is_file():
-            continue
-        _, was_created = ensure_personality_avatar(bare_id, data_root)
-        if was_created:
-            created.append(bare_id)
-    return created
+    The backup lives outside the project on purpose: an old face lying in `memory/` is a
+    prototype for the next one. The file is moved unread, so a damaged one can be retired too.
+    """
+    avatar_path = find_avatar_yaml_path(advisor_id, data_root)
+    pack = Path(data_root) / "agent-memory" / "advisors" / "avatars" / advisor_id
+    found = [p for p in (avatar_path, avatar_path.parent / "avatar-layers", pack) if p.exists()]
+    if not found:
+        return None
+    backup = Path(backup_root) / f"{advisor_id}-{now:%Y%m%dT%H%M%SZ}"
+    backup.mkdir(parents=True)
+    for source in found:
+        name = "pack" if source == pack else source.name
+        shutil.move(str(source), str(backup / name))
+    personality_path = find_personality_path(advisor_id, data_root)
+    if personality_path.is_file():
+        with with_lock(lock_path_for(personality_path)):
+            text = personality_path.read_text(encoding="utf-8")
+            updated = _AVATAR_SECTION_RE.sub("", text, count=1).rstrip("\n") + "\n"
+            if updated != text:
+                atomic_write_text(personality_path, updated)
+    return backup

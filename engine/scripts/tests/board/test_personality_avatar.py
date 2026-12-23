@@ -1,18 +1,22 @@
 """Tests for Task 3: `memory/avatar.yaml` + 1-line pointer in `memory/personality.md`."""
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
-from enginelib.board.models import AvatarRef
+import pytest
+
+from enginelib.board.look import unmade_parts
+from enginelib.board.models import AvatarRef, BoardTheme
 from enginelib.board.personality_avatar import (
-    backfill_missing_avatars,
-    ensure_personality_avatar,
     find_avatar_yaml_path,
     read_avatar_file,
     resolve_advisor_avatar_readonly,
+    retire_avatar,
     write_avatar_file,
 )
-from enginelib.board.svg1_recipe import seed_modular_svg_recipe
+from enginelib.board.svg1_recipe import TRAITS
+from tests.board.sample_look import recipe as full_recipe
 
 
 def _write_persona(data_root: Path, advisor: str, *, prefix: str = "conclave-", role: str = "CTO", color: str = "blue") -> Path:
@@ -36,12 +40,11 @@ def _write_persona(data_root: Path, advisor: str, *, prefix: str = "conclave-", 
 def test_write_avatar_file_writes_yaml_and_one_line_pointer_preserving_prose(tmp_path: Path) -> None:
     p_path = _write_persona(tmp_path, "kai-cto", role="CTO", color="blue")
     original = p_path.read_text(encoding="utf-8")
-    recipe = seed_modular_svg_recipe("kai-cto", role="CTO", color="blue", overrides={"prop": "blueprint"})
 
     av_path = write_avatar_file(
         "kai-cto",
         tmp_path,
-        AvatarRef(format="modular_svg", id="kai-cto-modular", recipe=recipe.model_dump()),
+        AvatarRef(format="modular_svg", id="kai-cto-modular", recipe=full_recipe(prop="blueprint")),
     )
     assert av_path.name == "avatar.yaml"
     assert av_path.is_file()
@@ -59,10 +62,8 @@ def test_write_avatar_file_writes_yaml_and_one_line_pointer_preserving_prose(tmp
 
 def test_write_avatar_file_updates_pointer_in_place(tmp_path: Path) -> None:
     p_path = _write_persona(tmp_path, "lumen-cro", role="Growth", color="emerald")
-    r1 = seed_modular_svg_recipe("lumen-cro", overrides={"prop": "lens"})
-    write_avatar_file("lumen-cro", tmp_path, AvatarRef(format="modular_svg", recipe=r1.model_dump()))
-    r2 = seed_modular_svg_recipe("lumen-cro", overrides={"prop": "lamp"})
-    write_avatar_file("lumen-cro", tmp_path, AvatarRef(format="modular_svg", recipe=r2.model_dump()))
+    write_avatar_file("lumen-cro", tmp_path, AvatarRef(format="modular_svg", recipe=full_recipe(prop="lens")))
+    write_avatar_file("lumen-cro", tmp_path, AvatarRef(format="modular_svg", recipe=full_recipe(prop="lamp")))
 
     text = p_path.read_text(encoding="utf-8")
     assert text.count("## Avatar") == 1
@@ -74,31 +75,60 @@ def test_personality_avatar_resolves_legacy_team_dot_layout(tmp_path: Path) -> N
     _write_persona(tmp_path, "legacy-adv", prefix="team.", role="Privacy", color="red")
     av_path = find_avatar_yaml_path("legacy-adv", tmp_path)
     assert "team.legacy-adv" in str(av_path)
-    ref, created = ensure_personality_avatar("legacy-adv", tmp_path)
-    assert created is True
+    write_avatar_file("legacy-adv", tmp_path, AvatarRef(recipe=full_recipe()))
     assert av_path.is_file()
-    assert ref.recipe is not None
 
 
-def test_backfill_creates_distinct_avatars_for_existing_advisors(tmp_path: Path) -> None:
-    _write_persona(tmp_path, "adv-one", role="Growth", color="emerald")
-    _write_persona(tmp_path, "adv-two", role="Growth", color="emerald")
-
-    created = backfill_missing_avatars(tmp_path)
-    assert sorted(created) == ["adv-one", "adv-two"]
-    r1 = read_avatar_file(find_avatar_yaml_path("adv-one", tmp_path))
-    r2 = read_avatar_file(find_avatar_yaml_path("adv-two", tmp_path))
-    assert r1 is not None and r2 is not None and r1.recipe and r2.recipe
-    assert (r1.recipe["prop"], r1.recipe["outfit"], r1.recipe["hair"]) != (
-        r2.recipe["prop"], r2.recipe["outfit"], r2.recipe["hair"]
-    )
-    # Second run is a no-op
-    assert backfill_missing_avatars(tmp_path) == []
-
-
-def test_resolve_advisor_avatar_readonly_never_writes(tmp_path: Path) -> None:
+def test_without_a_file_there_is_no_avatar_and_nothing_is_written(tmp_path: Path) -> None:
     _write_persona(tmp_path, "ghost-adv", role="CTO", color="blue")
     ref, card = resolve_advisor_avatar_readonly("ghost-adv", tmp_path)
-    assert ref.persisted is False
+    assert (ref.persisted, ref.recipe, ref.error) == (False, None, None)
     assert card["Role"] == "CTO"
     assert not find_avatar_yaml_path("ghost-adv", tmp_path).exists()
+
+
+def test_every_missing_trait_is_named_and_none_is_filled_in(tmp_path: Path) -> None:
+    _write_persona(tmp_path, "kai-cto")
+    with pytest.raises(ValueError, match="not chosen yet") as caught:
+        write_avatar_file("kai-cto", tmp_path, AvatarRef(recipe={"hair": "buzz"}))
+    named = str(caught.value).split(": ")[1].split(", ")
+    assert sorted([*named, "hair"]) == sorted(TRAITS)
+    assert not find_avatar_yaml_path("kai-cto", tmp_path).exists()
+
+
+def test_retired_avatar_leaves_the_project_whole_even_when_damaged(tmp_path: Path) -> None:
+    root = tmp_path / "data"
+    persona = _write_persona(root, "kai-cto")
+    before = persona.read_text(encoding="utf-8")
+    path = write_avatar_file("kai-cto", root, AvatarRef(recipe=full_recipe()))
+    layers = path.parent / "avatar-layers"
+    layers.mkdir()
+    (layers / "cape.svg").write_text("<g/>", encoding="utf-8")
+    pack = root / "agent-memory" / "advisors" / "avatars" / "kai-cto"
+    pack.mkdir(parents=True)
+    path.write_text("recipe: {hair: [", encoding="utf-8")
+
+    now = datetime(2026, 1, 2, tzinfo=UTC)
+    backup = retire_avatar("kai-cto", root, tmp_path / "backups", now=now)
+    assert backup is not None
+    assert sorted(p.name for p in backup.iterdir()) == ["avatar-layers", "avatar.yaml", "pack"]
+    assert (backup / "avatar.yaml").read_text(encoding="utf-8") == "recipe: {hair: ["
+    assert not (path.exists() or layers.exists() or pack.exists())
+    assert persona.read_text(encoding="utf-8") == before
+    assert retire_avatar("kai-cto", root, tmp_path / "backups", now=now) is None
+
+
+def test_unmade_parts_tell_an_own_look_from_a_given_one(tmp_path: Path) -> None:
+    _write_persona(tmp_path, "kai-cto")
+    own = BoardTheme(surface="kraft", motto="Mine")
+    assert unmade_parts("kai-cto", tmp_path, BoardTheme()) == ["no avatar", "bare board"]
+    path = write_avatar_file("kai-cto", tmp_path, AvatarRef(recipe=full_recipe()))
+    assert unmade_parts("kai-cto", tmp_path, own) == []
+
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("schema_version: 2", "schema_version: 1"), encoding="utf-8")
+    given = BoardTheme(
+        surface="cork", frame="walnut", fastener="pin", lettering="serif", accent="#2f5d8c"
+    )
+    assert all("older engine" in part for part in unmade_parts("kai-cto", tmp_path, given))
+    assert len(unmade_parts("kai-cto", tmp_path, given)) == 2

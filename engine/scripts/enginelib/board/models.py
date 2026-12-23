@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-SURFACE_CHOICES: tuple[str, ...] = ("cork", "kraft", "chalkboard", "whiteboard")
+SURFACE_CHOICES: tuple[str, ...] = ("plain", "cork", "kraft", "chalkboard", "whiteboard")
 FRAME_CHOICES: tuple[str, ...] = ("walnut", "oak", "steel", "black", "none")
 FASTENER_CHOICES: tuple[str, ...] = ("pin", "tape", "magnet", "none")
 LETTERING_CHOICES: tuple[str, ...] = ("serif", "sans", "mono")
@@ -23,7 +23,7 @@ HEX_COLOR = r"^#[0-9a-fA-F]{6}$"
 #: board cannot strip it.
 _KEEP_UNKNOWN = ConfigDict(extra="allow")
 
-SurfaceKind = Literal["cork", "kraft", "chalkboard", "whiteboard"]
+SurfaceKind = Literal["plain", "cork", "kraft", "chalkboard", "whiteboard"]
 ItemKind = Literal["sticky", "card", "checklist", "sketch_svg"]
 ItemScope = Literal["permanent", "session"]
 ItemAuthor = Literal["agent", "user"]
@@ -79,14 +79,16 @@ class Placement(BaseModel):
 
 
 class BoardTheme(BaseModel):
+    """The look of a board. The defaults are a bare board: the engine decorates nothing."""
+
     model_config = _KEEP_UNKNOWN
 
-    surface: SurfaceKind = "cork"
+    surface: SurfaceKind = "plain"
     tint: str = Field(default="", pattern=r"^(#[0-9a-fA-F]{6})?$")
-    frame: Literal["walnut", "oak", "steel", "black", "none"] = "walnut"
-    fastener: Literal["pin", "tape", "magnet", "none"] = "pin"
-    lettering: Literal["serif", "sans", "mono"] = "serif"
-    accent: str = Field(default="#2f5d8c", pattern=HEX_COLOR)
+    frame: Literal["walnut", "oak", "steel", "black", "none"] = "none"
+    fastener: Literal["pin", "tape", "magnet", "none"] = "none"
+    lettering: Literal["serif", "sans", "mono"] = "sans"
+    accent: str = Field(default="#6c655c", pattern=HEX_COLOR)
     motto: str = ""
     backdrop_svg: str = ""
     figure: Placement = Field(default_factory=lambda: Placement(x=40, y=262, w=400))
@@ -249,7 +251,7 @@ class BoardEvent(BaseModel):
 
 
 class AvatarRef(BaseModel):
-    """Resolved avatar descriptor read from `memory/avatar.yaml` (or in-memory fallback)."""
+    """What `memory/avatar.yaml` says. Without the file: `persisted=False` and no recipe."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -260,6 +262,8 @@ class AvatarRef(BaseModel):
     path: str | None = None
     custom_layers: list[CustomLayerSpec] = Field(default_factory=list)
     persisted: bool = True
+    #: 1 was written by engines that filled traits in by themselves; 2 is all the advisor's choice.
+    schema_version: int = 2
     error: str | None = None
 
 

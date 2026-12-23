@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from enginelib.board import BoardItem, BoardStore, format_iso
-from enginelib.board.personality_avatar import find_avatar_yaml_path, find_personality_path
+from enginelib.board.personality_avatar import find_avatar_yaml_path
 from enginelib.board.registry import RoomRegistry, ensure_project_meta
 from init import conclave_init
 from lifecycle import session_init
@@ -32,22 +32,6 @@ def _setup_data_root(tmp_path: Path, advisor: str = "kai-cto") -> Path:
 
 def test_conclave_init_gitignore_excludes_board_runtime() -> None:
     assert "agent-memory/advisors/boards/.runtime/" in conclave_init._GITIGNORE_BODY
-
-
-def test_advisor_create_writes_avatar_yaml_and_keeps_card_gate_green(tmp_path: Path) -> None:
-    data_root = tmp_path / "data"
-    data_root.mkdir()
-    r = run_engine(
-        "advisor", "create",
-        "--id", "iris-cto", "--role", "Platform Architect", "--color", "cyan", "--emoji", "🧭",
-        env={"CONCLAVE_AI_ROOT": str(data_root)},
-    )
-    assert r.returncode == 0, r.stderr
-    av_path = find_avatar_yaml_path("iris-cto", data_root)
-    assert av_path.is_file()
-    p_text = find_personality_path("iris-cto", data_root).read_text(encoding="utf-8")
-    assert "## Avatar" in p_text
-    assert "memory/avatar.yaml" in p_text
 
 
 def test_session_init_exit_2_marks_working_not_error(
@@ -99,8 +83,8 @@ def test_advisor_summary_never_registers_session(
     assert not find_avatar_yaml_path("kai-cto", root).exists()
 
 
-def test_session_init_backfills_missing_avatar_and_prints_counts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_session_init_makes_no_avatar_says_so_and_prints_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _setup_data_root(tmp_path)
     room_home = tmp_path / "room"
@@ -144,7 +128,8 @@ def test_session_init_backfills_missing_avatar_and_prints_counts(
     assert line is not None
     assert "1 user stickies" in line
     assert "1 expired unread" in line
-    assert find_avatar_yaml_path("kai-cto", root).is_file()
+    assert not find_avatar_yaml_path("kai-cto", root).exists()
+    assert "look: no avatar · bare board" in capsys.readouterr().out
 
 
 def test_session_init_never_fails_if_room_home_unwritable(

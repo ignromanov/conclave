@@ -46,13 +46,13 @@ def _node_binary() -> str:
 
 
 def render_base_svg1(
-    recipe: dict[str, Any],
+    recipe: dict[str, Any] | None,
     state: str,
     uid: str,
     *,
     kit_path: Path | None = None,
 ) -> str:
-    """Invoke `renderModularSvg(recipe, state, uid)` from `svg1-kit.js` via Node."""
+    """Invoke `renderModularSvg(recipe, state, uid)` via Node. No recipe draws an empty outline."""
     kit = (kit_path or find_svg1_kit_path()).resolve()
     kit_uri = "file://" + quote(str(kit))
     script = (
@@ -100,9 +100,9 @@ def render_advisor_svg(
             raise ValueError(
                 f"advisor {advisor_id!r} uses non-SVG format {manifest.format!r}; cannot render SVG"
             )
-        recipe = manifest.recipe or {}
+        recipe = manifest.recipe
     else:
-        recipe = avatar.recipe or {}
+        recipe = avatar.recipe
 
     base_svg = render_base_svg1(recipe, state, uid, kit_path=kit_path)
     resolved_layers = resolve_custom_layers(advisor_id, data_root, avatar)

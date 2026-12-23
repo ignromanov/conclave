@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,16 +21,16 @@ from enginelib.board.models import (
     CustomLayerSpec,
 )
 from enginelib.board.personality_avatar import (
-    backfill_missing_avatars,
     find_avatar_yaml_path,
     find_personality_path,
     read_avatar_file,
     read_identity_card,
-    resolve_advisor_avatar_readonly,
+    retire_avatar,
     write_avatar_file,
 )
+from enginelib.board.registry import room_home
 from enginelib.board.slicer import slice_sheet
-from enginelib.board.svg1_recipe import ModularSvgRecipe, seed_modular_svg_recipe
+from enginelib.board.svg1_recipe import TRAITS, missing_traits
 from enginelib.board.validators import validate_advisor_slug
 
 _SAFE_LAYER_SLUG_RE = re.compile(r"[^a-z0-9-]+")
@@ -56,35 +57,26 @@ def _init(args: Any) -> int:
             raise ValueError("--format custom requires --custom <dir>")
         return _assign_custom(advisor, root, Path(args.custom))
 
-    # An override changes what it names; the rest of the advisor's look stays.
+    chosen: dict[str, Any] = _load_recipe_file(Path(args.recipe)) if args.recipe else {}
+    for name in (*TRAITS, "tag_code"):
+        value = getattr(args, name)
+        if value:
+            chosen[name] = value
+    if not chosen:
+        raise ValueError("say what you look like: --recipe <file.yaml> or a flag per trait")
+
+    # Naming some traits changes those; the rest of an existing look stays as it was.
     existing = read_avatar_file(find_avatar_yaml_path(advisor, root))
-    overrides: dict[str, Any] = dict(existing.recipe or {}) if existing else {}
-    if args.recipe:
-        overrides.update(_load_recipe_file(Path(args.recipe)))
-    for field in ("prop", "hair", "outfit", "accent", "secondary", "tag_code"):
-        val = getattr(args, field, "") or ""
-        if val:
-            overrides[field] = val
-
+    all_mine = not missing_traits(chosen)
     p_path = find_personality_path(advisor, root)
-    card: dict[str, str] = {}
-    if p_path.is_file():
-        card = read_identity_card(p_path.read_text(encoding="utf-8"))
-
-    recipe = seed_modular_svg_recipe(
-        advisor,
-        role=card.get("Role", ""),
-        color=card.get("Color", ""),
-        overrides=overrides,
-    )
-    ModularSvgRecipe.model_validate(recipe.model_dump())
+    card = read_identity_card(p_path.read_text(encoding="utf-8")) if p_path.is_file() else {}
     ref = AvatarRef(
         format="modular_svg",
         id=f"{advisor}-modular",
         display_name=f"{card.get('Name') or advisor} (SVG-1)",
-        recipe=recipe.model_dump(),
+        recipe={**((existing.recipe or {}) if existing else {}), **chosen},
         custom_layers=existing.custom_layers if existing else [],
-        persisted=True,
+        schema_version=existing.schema_version if existing and not all_mine else 2,
     )
     out = write_avatar_file(advisor, root, ref)
     print(str(out))
@@ -114,12 +106,24 @@ def _assign(args: Any) -> int:
     return _assign_custom(advisor, root, Path(args.custom))
 
 
-def _backfill(args: Any) -> int:
-    args._runlog_verb = "avatar-backfill"
+def _reset(args: Any) -> int:
+    advisor = validate_advisor_slug(args.advisor or os.environ.get("ADVISOR_NAME") or "")
+    args._runlog_verb = "avatar-reset"
+    args._runlog_advisor = advisor
     root = paths.repo_root()
-    only = validate_advisor_slug(args.advisor) if args.advisor else None
-    created = backfill_missing_avatars(root, only_advisor=only)
-    print(json.dumps({"created": created}, indent=2))
+    backup = retire_avatar(
+        advisor,
+        root,
+        room_home().parent / "avatar-backups" / root.resolve().parent.name,
+        now=datetime.now(UTC),
+    )
+    if backup is None:
+        print(f"{advisor} has no avatar")
+        return 0
+    preview = BoardStore(root).runtime_dir / "previews"
+    for old in (*preview.glob(f"{advisor}.png"), *preview.glob(f"{advisor}.svg")):
+        old.unlink()
+    print(f"backup: {backup}")
     return 0
 
 
@@ -176,8 +180,10 @@ def _layer_add(args: Any) -> int:
     slug = _slugify_layer_name(raw_name)
     rel = f"avatar-layers/{slug}.svg"
 
-    avatar, card = resolve_advisor_avatar_readonly(advisor, root)
     av_path = find_avatar_yaml_path(advisor, root)
+    avatar = read_avatar_file(av_path)
+    if avatar is None:
+        raise ValueError(f"{advisor} has no avatar to draw on yet: start with `avatar init`")
     layer_path = av_path.parent / rel
     layer_path.parent.mkdir(parents=True, exist_ok=True)
     layer_path.write_text(svg_text, encoding="utf-8")
@@ -192,18 +198,7 @@ def _layer_add(args: Any) -> int:
     updated_layers = [spec for spec in avatar.custom_layers if spec.file != rel]
     updated_layers.append(new_spec)
 
-    if not avatar.persisted:
-        ref = AvatarRef(
-            format="modular_svg",
-            id=f"{advisor}-modular",
-            display_name=f"{card.get('Name') or advisor} (SVG-1)",
-            recipe=avatar.recipe,
-            custom_layers=updated_layers,
-            persisted=True,
-        )
-    else:
-        ref = avatar.model_copy(update={"custom_layers": updated_layers})
-
+    ref = avatar.model_copy(update={"custom_layers": updated_layers})
     write_avatar_file(advisor, root, ref)
     print(str(layer_path))
     return 0
@@ -253,7 +248,10 @@ def _layer_remove(args: Any) -> int:
         raise ValueError("pass --file <relpath> or --index <1-based>")
 
     write_avatar_file(advisor, root, avatar.model_copy(update={"custom_layers": layers}))
-    print(f"removed: {removed.file or removed.layer}")
+    if removed.file:
+        print(f"detached: {removed.file} (the drawing stays at {av_path.parent / removed.file})")
+    else:
+        print(f"removed: inline {removed.layer} layer")
     return 0
 
 
@@ -268,6 +266,8 @@ def _render(args: Any) -> int:
     args._runlog_verb = "avatar-render"
     args._runlog_advisor = advisor
     root = paths.repo_root()
+    if read_avatar_file(find_avatar_yaml_path(advisor, root)) is None:
+        raise ValueError(f"{advisor} has no avatar yet: nothing to render")
 
     if args.states:
         state_list = [s.strip() for s in args.states.split(",") if s.strip()]
@@ -314,11 +314,11 @@ def register(sub: Any) -> None:
     pi.add_argument("--format", choices=("modular_svg", "custom"), default="modular_svg")
     pi.add_argument("--recipe", default="", help="YAML recipe file to load.")
     pi.add_argument("--custom", default="", help="Custom avatar pack dir (for --format custom).")
-    pi.add_argument("--prop", default="")
-    pi.add_argument("--hair", default="")
-    pi.add_argument("--outfit", default="")
-    pi.add_argument("--accent", default="")
-    pi.add_argument("--secondary", default="")
+    for name, values in TRAITS.items():
+        pi.add_argument(
+            f"--{name.replace('_', '-')}", dest=name, default="",
+            choices=values or None, metavar=None if values else "#rrggbb",
+        )
     pi.add_argument("--tag-code", dest="tag_code", default="")
     pi.set_defaults(func=_init)
 
@@ -327,11 +327,11 @@ def register(sub: Any) -> None:
     pa.add_argument("--custom", required=True)
     pa.set_defaults(func=_assign)
 
-    pb = vsub.add_parser(
-        "backfill", help="Create memory/avatar.yaml + pointer for existing advisors missing one."
+    rs = vsub.add_parser(
+        "reset", help="Take the avatar off and start from nothing. A backup is kept and printed."
     )
-    pb.add_argument("--advisor", default="")
-    pb.set_defaults(func=_backfill)
+    rs.add_argument("--advisor", default="")
+    rs.set_defaults(func=_reset)
 
     ps = vsub.add_parser("slice-sheet", help="Slice a pose sheet into transparent WebP poses.")
     ps.add_argument("--input", required=True)
