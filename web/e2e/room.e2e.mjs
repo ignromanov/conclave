@@ -66,7 +66,7 @@ try {
   assert.match(await page.locator('.live').textContent(), /Alpha is on schedule/);
   assert.match(await page.locator('.burned').textContent(), /expired unread: 1/);
   const plan = page.locator('.live .item', { hasText: 'Plan' });
-  assert.match(await plan.textContent(), /\d{1,2} [A-Z][a-z]{2}, \d+ d left/);
+  assert.match(await plan.textContent(), /\d{1,2} [A-Z][a-z]{2}/);
   step('a board opens with dates and the number of burned notes');
 
   await page.getByRole('button', { name: /^Archive/ }).click();
@@ -80,23 +80,53 @@ try {
   step('looking around leaves git clean');
 
   await plan.getByRole('button').click();
-  await page.locator('dialog textarea').fill('Which day?');
-  await page.locator('dialog').getByRole('button', { name: 'Reply', exact: true }).click();
-  await page.locator('dialog .thread', { hasText: 'Which day?' }).waitFor();
-  await page.locator('dialog').getByRole('button', { name: 'Close' }).click();
-  assert.match(python('-m', 'engine', 'board', 'read', '--self', '--advisor', 'kai-cto'), /Which day\?/);
-  step('a comment reaches the advisor through the command line');
+  assert.match(await page.locator('dialog .dim').first().textContent(), /\d+ d left/);
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), 'DIALOG');
+  await page.locator('dialog .reply textarea').fill('Which dey?');
+  await page.keyboard.press('Enter');
+  await page.locator('dialog .thread', { hasText: 'Which dey?' }).waitFor();
+  await page.locator('.thread').getByRole('button', { name: 'Edit' }).click();
+  await page.locator('.thread textarea').fill('Which day?');
+  await page.locator('.thread').getByRole('button', { name: 'Save' }).click();
+  await page.locator('.thread', { hasText: 'edited' }).waitFor();
+  await page.locator('.reactions button').first().click();
+  await page.locator('.reactions [aria-pressed=true]').waitFor();
+  await page.mouse.click(5, 895);
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.match(await plan.locator('.marks').textContent(), /👍/);
+  assert.equal(await plan.locator('.slip').textContent(), '1 comment');
+  assert.doesNotMatch(await plan.textContent(), /Which day/);
+  const heard = python('-m', 'engine', 'board', 'read', '--self', '--advisor', 'kai-cto');
+  assert.match(heard, /Which day\?/);
+  assert.match(heard, /👍 the operator/);
+  step('a comment and a reaction fold into the card and reach the advisor through the command line');
+  python('-m', 'engine', 'board', 'comment', await plan.getAttribute('data-item'), '--advisor', 'kai-cto', '--body', 'On Friday');
+  await plan.locator('.slip.new').waitFor({ timeout: 5000 });
+  await plan.getByRole('button').click();
+  await page.locator('dialog .thread', { hasText: 'On Friday' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.equal(await plan.locator('.slip.new').count(), 0);
+  step('an answer is marked as new until it is read');
 
-  await page.getByRole('button', { name: 'New note' }).click();
-  await page.locator('dialog textarea').fill('Look <b>here</b>');
-  await page.getByRole('button', { name: 'Pin to board' }).click();
+  const scene = await page.locator('.live .scene').boundingBox(), at = (x, y) => [scene.x + x * scene.width / 1600, scene.y + y * scene.width / 1600];
+  await page.mouse.dblclick(...at(1000, 640));
+  await page.locator('dialog .fields input').fill('Look <b>here</b>');
+  await page.mouse.click(5, 5);
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  await page.mouse.dblclick(...at(1000, 640));
+  assert.equal(await page.locator('dialog .fields input').inputValue(), 'Look <b>here</b>');
+  await page.locator('dialog textarea').fill('A longer story');
+  await page.keyboard.press('Control+Enter');
   const mine = page.locator('.live [data-move]');
   await mine.waitFor();
   assert.match(await mine.textContent(), /Look <b>here<\/b>/);
   const saved = async () => (await (await page.request.get(url + '/api/projects/' + alpha.pid + '/boards/kai-cto')).json());
   const id = await mine.getAttribute('data-item');
   const settles = async (what, check) => { for (let i = 0; i < 40; i++) { if (check(await saved())) return; await page.waitForTimeout(100); } assert.fail(what); };
-  const from = (await saved()).positions[id], box = await mine.boundingBox();
+  const from = (await saved()).positions[id];
+  assert.ok(Math.abs(from.x - 1000) < 3 && Math.abs(from.y - 640) < 3, 'the note is not where the double click was');
+  const box = await mine.boundingBox();
   await page.mouse.move(box.x + 60, box.y + 20);
   await page.mouse.down();
   await page.mouse.move(box.x + 160, box.y + 90, { steps: 6 });
@@ -108,12 +138,12 @@ try {
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   await settles('the arrow keys were not saved', (b) => b.positions[id].x === put - 20);
-  step('my own note is pinned, dragged and moved by keys');
+  step('a double click hangs my note there, its draft survives closing; it is dragged and moved by keys');
 
-  const before = (await saved()).positions, planId = await plan.getAttribute('data-item'), at = await plan.boundingBox();
-  await page.mouse.move(at.x + 60, at.y + 20);
+  const before = (await saved()).positions, planId = await plan.getAttribute('data-item'), hung = await plan.boundingBox();
+  await page.mouse.move(hung.x + 60, hung.y + 20);
   await page.mouse.down();
-  await page.mouse.move(at.x + 260, at.y + 120, { steps: 6 });
+  await page.mouse.move(hung.x + 140, hung.y + 70, { steps: 6 });
   await page.mouse.up();
   await page.waitForTimeout(400);
   assert.deepEqual((await saved()).positions[planId], before[planId]);
@@ -122,10 +152,11 @@ try {
   step('a note of the advisor stays where it hangs');
 
   await mine.getByRole('button').click();
-  await page.getByRole('button', { name: 'Edit note' }).click();
-  await page.locator('dialog textarea').first().fill('Changed');
-  await page.getByRole('button', { name: 'Save' }).click();
-  await page.locator('dialog .text', { hasText: 'Changed' }).waitFor();
+  await page.locator('dialog .fields textarea').fill('Changed');
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  await settles('the edit was not saved', (b) => b.items.find((it) => it.id === id).body === 'Changed');
+  await mine.getByRole('button').click();
   await page.getByRole('button', { name: 'Remove note' }).click();
   await page.getByRole('button', { name: 'Keep note' }).click();
   assert.equal(await mine.count(), 1);
@@ -133,7 +164,7 @@ try {
   await page.locator('.sure').getByRole('button', { name: 'Remove note' }).click();
   await mine.waitFor({ state: 'detached' });
   await page.locator('dialog').waitFor({ state: 'detached' });
-  step('my note is edited; removing it asks first');
+  step('my note is edited in place and saved by closing; removing it asks first');
 
   python('-m', 'engine', 'board', 'state', 'waiting', '--advisor', 'kai-cto', '--speech', 'Ship on Friday?');
   await page.locator('.live .say', { hasText: 'Ship on Friday?' }).waitFor({ timeout: 5000 });
@@ -199,10 +230,10 @@ try {
   await start(port);
   await page.locator('.lost').waitFor({ state: 'detached', timeout: 20000 });
   await page.getByRole('button', { name: 'New note' }).click();
-  await page.locator('dialog textarea').fill('After the restart');
+  await page.locator('dialog .fields textarea').fill('After the restart');
   await page.getByRole('button', { name: 'Pin to board' }).click();
   await page.locator('dialog .problem', { hasText: 'Reload the page' }).waitFor();
-  assert.equal(await page.locator('dialog textarea').inputValue(), 'After the restart');
+  assert.equal(await page.locator('dialog .fields textarea').inputValue(), 'After the restart');
   step('a restarted server is explained, and the typed text is kept');
 } finally {
   await browser?.close();

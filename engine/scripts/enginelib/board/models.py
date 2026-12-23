@@ -17,6 +17,10 @@ DEFAULT_SESSION_TTL_HOURS = 168  # 7 days
 MAX_SPEECH_CHARS = 140
 MAX_COMMENT_CHARS = 280
 MAX_SUMMARY_CHARS = 1200
+#: A card hangs folded, so its heading has to carry the point. Longer ones get a warning.
+MAX_HEADING = 60
+#: What can be put under a note. Checked on writing only: a board from a newer engine still opens.
+REACTIONS: tuple[str, ...] = ("👍", "❤️", "😄", "🎉", "🤔", "👀")
 HEX_COLOR = r"^#[0-9a-fA-F]{6}$"
 
 #: Persisted records keep fields they do not know, so an older engine rewriting a newer
@@ -121,6 +125,16 @@ class BoardComment(BaseModel):
     by: str
     body: str = Field(min_length=1, max_length=MAX_COMMENT_CHARS)
     created_at: str
+    edited_at: str | None = None
+
+
+class BoardReaction(BaseModel):
+    model_config = _KEEP_UNKNOWN
+
+    emoji: str
+    author: ItemAuthor
+    by: str
+    created_at: str
 
 
 class BoardItem(BaseModel):
@@ -142,6 +156,7 @@ class BoardItem(BaseModel):
     tags: list[str] = Field(default_factory=list)
     hidden_from_peers: bool = False
     comments: list[BoardComment] = Field(default_factory=list)
+    reactions: list[BoardReaction] = Field(default_factory=list)
     created_at: str
     updated_at: str
     expires_at: str | None = None

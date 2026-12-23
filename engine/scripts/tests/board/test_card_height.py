@@ -1,4 +1,4 @@
-"""The estimated height of a text card must follow the lettering of the board it hangs on."""
+"""A card hangs folded: its estimated height follows the heading and the start of the text."""
 from __future__ import annotations
 
 import pytest
@@ -15,30 +15,31 @@ def _item(**part) -> BoardItem:
     )
 
 
-# Heights the browser gave to cards of the same size on live boards (2026-12-23).
-@pytest.mark.parametrize(
-    ("lettering", "title", "length", "rendered"),
-    [("mono", 20, 117, 289), ("mono", 20, 100, 228), ("mono", 15, 145, 281), ("sans", 20, 91, 182)],
-)
-def test_estimate_is_close_to_the_browser(lettering, title, length, rendered):
-    _, h = natural_size(_item(title="t" * title, body="x" * length), lettering=lettering)
-    assert abs(h - rendered) <= 60
+def test_a_long_card_takes_no_more_room_than_its_fold():
+    assert natural_size(_item(title="Plan", body="x" * 2000)) == natural_size(
+        _item(title="Plan", body="x" * 200)
+    )
+    assert natural_size(_item(title="Plan", body="x" * 2000), lettering="mono")[1] <= 200
+
+
+def test_only_the_next_open_lines_of_a_checklist_count():
+    rows = [{"text": "done", "done": True}] * 6 + [{"text": "open", "done": False}] * 6
+    two = [{"text": "open", "done": False}] * 2
+    assert natural_size(_item(kind="checklist", checklist=rows)) == natural_size(
+        _item(kind="checklist", checklist=two)
+    )
 
 
 def test_wide_lettering_makes_a_taller_card():
-    item = _item(body="x" * 200)
+    item = _item(title="Plan", body="x" * 60)
     assert natural_size(item, lettering="mono")[1] > natural_size(item, lettering="serif")[1]
 
 
-def test_a_long_card_keeps_the_next_one_off_its_text():
-    long, short = _item(body="x" * 420), _item(id="itm_2", body="short")
-    placed = auto_place([long, short], [], lettering="mono")
+@pytest.mark.parametrize("floor", [460.0, 900.0])
+def test_cards_do_not_cover_each_other(floor):
+    placed = auto_place(
+        [_item(body="x" * 420), _item(id="itm_2", body="short")], [], lettering="mono", floor=floor
+    )
     a, b = placed["itm_1"], placed["itm_2"]
-    assert a.h > 420
     assert b.x >= a.x + a.w or b.y >= a.y + a.h
-
-
-def test_a_card_never_outgrows_the_project_board():
-    placed = auto_place([_item(body="x" * 2000)], [], floor=460.0)
-    rect = placed["itm_1"]
-    assert rect.y + rect.h <= 460
+    assert a.y + a.h <= floor

@@ -5,6 +5,7 @@ import { Personal, Shared } from './Board';
 import { Dialogs, ProblemText } from './Dialogs';
 import { findOwner, isWhole, stationKey, stationsOf, wholeBoard, WorldProvider } from './room';
 import type { Dialog, Owner, World } from './room';
+import { measure, tidy } from './tidy';
 import type { Problem, Room } from './types';
 import { Troubles, Wall } from './Wall';
 import { knownLang, LANGUAGES, needsYou, translator } from './words';
@@ -123,6 +124,11 @@ export function App() {
   if (!room) return <main className="wrap"><p className="calm">{lost ? t('problem.offline') : t('room.loading')}</p></main>;
 
   const world: World = { t, now, room, only: place.only, present: place.present, open: setDialog, go, reload, complain: (e) => setProblem(asProblem(e)) };
+  const arrange = () => {
+    const { own, fixed } = measure(document.querySelector<HTMLElement>('.live .scene')!), patches = tidy(own, fixed, owner!.shared ? 600 : 900);
+    document.getElementById('view-menu')?.hidePopover();
+    if (patches.length) call('PATCH', owner!.path + '/layout', { patches }).then(reload, world.complain);
+  };
   const pickLang = (id: string) => { setLang(id); try { localStorage.setItem('room-lang', id); } catch { /* storage is off: this visit only */ } };
   const whole = room.stations.filter(isWhole), station = whole.find((s) => stationKey(s) === open), team = owner && room.teams.find((p) => p.project_id === owner.pid);
   const asking = whole.filter((s) => needsYou(s.state)).length;
@@ -149,6 +155,7 @@ export function App() {
         </>}
         <button className="btn ghost" type="button" {...{ popovertarget: 'view-menu' }}>{t('label.view')}</button>
         <div id="view-menu" className="menu" {...{ popover: 'auto' }}>
+          {owner && matchMedia('(min-width:1201px)').matches && owner.data.items.some((it) => it.author === 'user') && <button className="btn ghost" type="button" onClick={arrange}>{t('notes.tidy')}</button>}
           <label className="only"><input type="checkbox" checked={place.only} onChange={(e) => change({ only: e.target.checked })} />{t('only')}</label>
           <label className="only"><input type="checkbox" checked={place.present} onChange={(e) => change({ present: e.target.checked })} />{t('present')}</label>
           <label className="only">{t('label.language')}<select className="lang" value={lang} onChange={(e) => pickLang(e.target.value)}>{LANGUAGES.map((l) => <option key={l.id} value={l.id} lang={l.id}>{l.name}</option>)}</select></label>

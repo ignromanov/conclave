@@ -617,7 +617,10 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
                     "updated_at": ts,
                 },
             )
-            stored, _warnings = r.store.pin_item(r.key, item, actor="user")
+            at = None
+            if body.get("x") is not None and body.get("y") is not None:
+                at = (float(body["x"]), float(body["y"]))
+            stored, _warnings = r.store.pin_item(r.key, item, at=at, actor="user")
             self._send_json(201, stored.model_dump(mode="json"))
         elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "comments":
             text = self._read_json().get("body")
@@ -625,6 +628,10 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
                 raise _HttpError(400, "body must be a string")
             comment = r.store.add_comment(r.key, r.rest[1], by="user", body=text, actor="user")
             self._send_json(201, comment.model_dump(mode="json"))
+        elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "reactions":
+            emoji = str(self._read_json().get("emoji") or "")
+            reacted = r.store.react(r.key, r.rest[1], emoji, by="user", actor="user")
+            self._send_json(201, reacted.model_dump(mode="json"))
         else:
             raise _HttpError(404, "not found")
 
@@ -649,6 +656,14 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
                 raise _HttpError(400, f"cannot change: {', '.join(sorted(unknown))}")
             updated = r.store.edit_item(r.key, r.rest[1], body, actor="user")
             self._send_json(200, updated.model_dump(mode="json"))
+        elif len(r.rest) == 4 and (r.rest[0], r.rest[2]) == ("items", "comments"):
+            text = body.get("body")
+            if not isinstance(text, str):
+                raise _HttpError(400, "body must be a string")
+            changed = r.store.edit_comment(
+                r.key, r.rest[1], r.rest[3], by="user", body=text, actor="user"
+            )
+            self._send_json(200, changed.model_dump(mode="json"))
         else:
             raise _HttpError(404, "not found")
 
@@ -660,6 +675,9 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
         elif len(r.rest) == 4 and (r.rest[0], r.rest[2]) == ("items", "comments"):
             gone = r.store.remove_comment(r.key, r.rest[1], r.rest[3], by="user", actor="user")
             self._send_json(200, {"deleted": gone.id})
+        elif len(r.rest) == 4 and (r.rest[0], r.rest[2]) == ("items", "reactions"):
+            left = r.store.react(r.key, r.rest[1], r.rest[3], by="user", on=False, actor="user")
+            self._send_json(200, left.model_dump(mode="json"))
         else:
             raise _HttpError(404, "not found")
 

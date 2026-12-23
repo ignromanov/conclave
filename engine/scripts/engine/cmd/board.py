@@ -24,7 +24,14 @@ from enginelib.board import (
     parse_duration,
     utc_now,
 )
-from enginelib.board.models import FASTENER_CHOICES, FRAME_CHOICES, ITEM_FRAMES, LETTERING_CHOICES
+from enginelib.board.models import (
+    FASTENER_CHOICES,
+    FRAME_CHOICES,
+    ITEM_FRAMES,
+    LETTERING_CHOICES,
+    MAX_HEADING,
+    REACTIONS,
+)
 from enginelib.board.personality_avatar import resolve_advisor_avatar_readonly
 from enginelib.board.project_store import ProjectBoardStore, new_comments, shown_marks
 from enginelib.board.registry import RoomRegistry, read_project_meta
@@ -184,6 +191,8 @@ def _render_item(it: Any) -> list[str]:
         lines += [f"  {row}" for row in shown]
         if len(rows) > len(shown):
             lines.append(f"  … {len(rows) - len(shown)} more lines (--json shows all)")
+    if it.reactions:
+        lines.append("  " + ", ".join(f"{r.emoji} {_hung_by(r.by)}" for r in it.reactions))
     for c in it.comments:
         lines.append(f"  > {_hung_by(c.by)}, {c.created_at[:10]} (`{c.id}`): {c.body}")
     return lines
@@ -287,6 +296,11 @@ def _pin(args: Any) -> int:
     stored, warnings = t.store.pin_item(
         t.key, item, by=t.caller, replace_id=args.replace or None, now=now
     )
+    if stored.frame == "paper" and not 0 < len(stored.title) <= MAX_HEADING:
+        warnings.append(
+            f"a card hangs folded: give it a --title of up to {MAX_HEADING} characters "
+            "and put the point in the first line of the text"
+        )
     _warn(warnings)
     print(stored.id)
     return 0
@@ -358,6 +372,13 @@ def _comment(args: Any) -> int:
         return 0
     comment = t.store.add_comment(t.key, args.item_id, by=t.caller, body=_read_body_arg(args))
     print(comment.id)
+    return 0
+
+
+def _react(args: Any) -> int:
+    t = _target(args, "react")
+    item = t.store.react(t.key, args.item_id, args.emoji, by=t.caller, on=not args.remove)
+    print(f"{item.id}: {' '.join(r.emoji for r in item.reactions) or 'no reactions'}")
     return 0
 
 
@@ -623,6 +644,13 @@ def register(sub: Any) -> None:
     _body_args(cm)
     cm.add_argument("--remove", default="", metavar="COMMENT_ID", help="Remove your own comment.")
     cm.set_defaults(func=_comment)
+
+    rc = vsub.add_parser("react", help="Put a reaction under an item, on any board.")
+    rc.add_argument("item_id")
+    rc.add_argument("emoji", choices=REACTIONS)
+    _board_args(rc)
+    rc.add_argument("--remove", action="store_true", help="Take your own reaction back.")
+    rc.set_defaults(func=_react)
 
     sm = vsub.add_parser("summary", help="Rewrite the project board's summary.")
     sm.add_argument("--as", dest="as_id", default="", help="Your own id (default: ADVISOR_NAME).")

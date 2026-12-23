@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LOCALES } from '../src/locales.js';
 import type { Item, StationState } from '../src/types';
-import { nextStep, dates, isQuiet, knownLang, said, since, translator, shortRole } from '../src/words';
+import { nextStep, dates, fold, isQuiet, knownLang, since, stamp, translator, shortRole } from '../src/words';
 
 const en = translator('en'), ru = translator('ru');
 const NOW = Date.parse('2026-12-22T18:00:00Z');
@@ -23,16 +23,9 @@ describe('what a station says about itself', () => {
     expect(isQuiet(silent)).toBe(true);
   });
   it('tells a closed session from a lost one and from one that never was', () => {
-    expect(said(en, state({ effective_state: 'offline', is_active: false, ended: 'closed' }), 'Motto')).toBe('Session closed. The board stays.');
     const lost = state({ effective_state: 'offline', is_active: false, ended: 'lost', last_heartbeat_at: before(300) });
-    expect(said(en, lost, 'Motto')).toBe('The session went silent. The board stays.');
     expect(since(en, lost, NOW)).toBe('no signal for 5 h');
-    expect(said(en, state({ effective_state: 'offline', is_active: false, last_heartbeat_at: null }), 'Motto')).toBe('The room has not seen a session yet.');
     expect(since(en, state({ effective_state: 'offline', is_active: false, last_heartbeat_at: null }), NOW)).toBe('');
-  });
-  it('does not call a working advisor closed for keeping quiet', () => {
-    expect(said(en, state({}), '')).toBe('');
-    expect(said(en, state({}), 'Motto')).toBe('Motto');
   });
 });
 
@@ -42,6 +35,22 @@ it('dates every note: created, changed, time left', () => {
   expect(dates(en, { ...item, updated_at: item.created_at, expires_at: null }, NOW)).toBe('20 Dec, permanent');
   expect(dates(ru, item, NOW)).toBe('20 дек, изменено 22 дек, ещё 3 д');
   expect(dates(en, { ...item, created_at: '2025-12-20T15:00:00Z' }, NOW)).toBe('20 Dec 2025, updated 22 Dec, 3 d left');
+});
+
+it('folds a note to a heading and the rest', () => {
+  const of = (title: string, body: string) => fold({ title, body, kind: 'sticky' } as Item);
+  expect(of('Plan', 'Ship it')).toEqual({ title: 'Plan', text: 'Ship it' });
+  expect(of('', 'Look here')).toEqual({ title: 'Look here', text: '' });
+  expect(of('', 'Lists.\n\nA real case')).toEqual({ title: 'Lists.', text: 'A real case' });
+  expect(of('', 'Make the start light. ' + 'word '.repeat(30))).toMatchObject({ title: 'Make the start light.' });
+  const long = 'word '.repeat(40).trim(), cut = of('', long);
+  expect(cut.title.length).toBeLessThanOrEqual(71);
+  expect(cut.title.slice(0, -1) + ' ' + cut.text.slice(1)).toBe(long);
+});
+it('names the term of a folded note only when it is close', () => {
+  const item = { updated_at: '2026-12-22T15:00:00Z', expires_at: '2026-12-23T08:00:00Z' } as Item;
+  expect(stamp(en, item, NOW)).toBe('22 Dec, 14 h left');
+  expect(stamp(en, { ...item, expires_at: '2027-01-05T15:00:00Z' }, NOW)).toBe('22 Dec');
 });
 
 describe('languages', () => {

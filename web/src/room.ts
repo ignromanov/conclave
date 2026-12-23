@@ -1,9 +1,11 @@
 import { createContext, useContext } from 'react';
 import { isQuiet } from './words';
-import type { BoardData, BrokenStation, ProjectBoard, Room, Station, Team } from './types';
+import type { BoardData, BrokenStation, Item, ProjectBoard, Room, Station, Team } from './types';
 import type { T } from './words';
 
-export type Dialog = { kind: 'item'; key: string; id: string } | { kind: 'new'; key: string } | { kind: 'archive'; key: string };
+export type Dialog = { kind: 'item'; key: string; id: string } | { kind: 'archive' | 'summary'; key: string }
+  /** `at` is a place on the 1600 x 900 scene; without it the board finds a free one. */
+  | { kind: 'new'; key: string; at?: { x: number; y: number }; from?: { x: number; y: number } };
 
 /** A board somebody can write on: an advisor's, or the shared one of a project. */
 export interface Owner { key: string; path: string; pid: string; shared: boolean; data: BoardData }
@@ -42,3 +44,16 @@ export function inkOf({ room }: World, pid: string, by: string): string {
   return by === 'user' ? '#3b7fa0' : stationsOf(room, pid).find((s) => s.advisor === by)?.theme.accent ?? '#6c655c';
 }
 export const quietClass = (s: Station) => (isQuiet(s.state) ? ' quiet' : '');
+
+/** Which answers were already read in this browser: note id to the id of its last comment. */
+const SEEN = 'room-seen';
+function seen(): Record<string, string> {
+  try { return JSON.parse(localStorage.getItem(SEEN) ?? '{}'); } catch { return {}; }
+}
+export function hasNews(item: Item): boolean {
+  const last = item.comments.at(-1);
+  return !!last && last.by !== 'user' && seen()[item.id] !== last.id;
+}
+export function markRead(item: Item) {
+  if (hasNews(item)) try { localStorage.setItem(SEEN, JSON.stringify({ ...seen(), [item.id]: item.comments.at(-1)!.id })); } catch { /* storage is off: it stays new */ }
+}

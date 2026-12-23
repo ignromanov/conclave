@@ -1,15 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { renderModularSvg } from '@kit';
 import { call } from './api';
-import { inkOf, nameOf, quietClass, sharedOwner, shownItems, stationKey, stationOwner, stationsOf, useWorld, wholeBoard } from './room';
+import { hasNews, inkOf, nameOf, quietClass, sharedOwner, shownItems, stationKey, stationOwner, stationsOf, useWorld, wholeBoard } from './room';
 import type { Owner } from './room';
 import { safeLayer, safeSvg } from './sanitize';
 import type { Item, Station, Team, Theme } from './types';
-import { dates, past, said, shortRole, since } from './words';
+import { fold, past, shortRole, since, stamp } from './words';
 
 const SCENE = { w: 1600, h: 900, floor: 600 };
-const MAX_LINES = 9;
 const BASE: Record<string, string> = { plain: '#f1eee7', cork: '#cba06b', kraft: '#c9ae88', chalkboard: '#2c3f3a', whiteboard: '#f6f8f7' };
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
 
@@ -58,23 +57,45 @@ export function Since({ station }: { station: Station }) {
   return <span className="since">{since(t, station.state, now)}</span>;
 }
 
-/** What a note says. The board shows the start of a long one, the dialog all of it. */
-export function Content({ item, whole }: { item: Item; whole?: boolean }) {
-  const { t } = useWorld();
+/** All a note says. */
+export function Content({ item }: { item: Item }) {
   if (item.kind === 'sketch_svg') return <Drawing svg={item.body} />;
-  const rows = item.checklist ?? [], shown = whole ? rows : rows.slice(0, MAX_LINES);
+  return <>{item.body && <p className="words">{item.body}</p>}<Rows rows={item.checklist ?? []} /></>;
+}
+function Rows({ rows }: { rows: { text: string; done: boolean }[] }) {
+  return rows.length ? <ul>{rows.map((row, i) => <li key={i} className={row.done ? 'ok' : ''}><i aria-hidden="true" /><span>{row.text}</span></li>)}</ul> : null;
+}
+/** A note as it hangs: the heading, the start of the text, what is still to do. `natural_size` in layout.py counts on these limits. */
+function Folded({ item }: { item: Item }) {
+  const { title, text } = fold(item), rows = item.checklist ?? [];
   return <>
-    {item.body && <p className={whole ? 'words' : 'words cut'}>{item.body}</p>}
-    {shown.length > 0 && <ul>{shown.map((row, i) => <li key={i} className={row.done ? 'ok' : ''}><i aria-hidden="true" /><span>{row.text}</span></li>)}</ul>}
-    {rows.length > shown.length && <p className="rest">{t('list.more', { n: rows.length - shown.length })}</p>}
+    {title && <h2>{title}</h2>}
+    {item.kind === 'sketch_svg' ? <Drawing svg={item.body} /> : text && <p className={rows.length ? 'words two' : 'words'}>{text}</p>}
+    <Rows rows={rows.filter((row) => !row.done).slice(0, 2)} />
   </>;
 }
+/** Comments stay folded: a slip in the color of whoever spoke last looks out from under the card and says how many there are. */
+function Slip({ owner, item }: { owner: Owner; item: Item }) {
+  const world = useWorld(), { t } = world, last = item.comments.at(-1), n = item.comments.length;
+  if (!last) return null;
+  return <div className={hasNews(item) ? 'slip new' : 'slip'} style={{ '--by': inkOf(world, owner.pid, last.by) } as CSSProperties}>{t('comments', { n })}{hasNews(item) && <span className="unseen">, {t('comments.new')}</span>}</div>;
+}
+/** How far a checklist is and what people put under the note, in one line. */
+function Marks({ item }: { item: Item }) {
+  const { t } = useWorld(), count = new Map<string, number>(), rows = item.checklist ?? [];
+  for (const r of item.reactions ?? []) count.set(r.emoji, (count.get(r.emoji) ?? 0) + 1);
+  if (!count.size && !rows.length) return null;
+  return <span className="marks">
+    {rows.length > 0 && <span>{t('list.done', { n: rows.filter((row) => row.done).length, total: rows.length })}</span>}
+    {[...count].map(([emoji, k]) => <span key={emoji}>{emoji}{k > 1 && k}</span>)}  </span>;
+}
 
+interface Move { x: number; y: number; h: number; z: number }
 export function Note({ owner, item, live }: { owner: Owner; item: Item; live: boolean }) {
   const world = useWorld(), { t, now } = world;
   const saved = owner.data.positions[item.id] ?? { x: 40, y: 40, w: 290, h: 180, rotation: 0, z: 1 };
   const own = live && item.author === 'user';
-  const [moved, setMoved] = useState<{ x: number; y: number; z: number } | null>(null);
+  const [moved, setMoved] = useState<Move | null>(null);
   const [held, setHeld] = useState(false);
   const drag = useRef<{ x: number; y: number; left: number; top: number; unit: number; far: boolean } | null>(null);
   const skipClick = useRef(false), timer = useRef(0), place = { ...saved, ...moved };
@@ -83,15 +104,15 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
   useEffect(() => () => pending.current?.(), []);
 
   const put = (el: HTMLElement, unit: number, x: number, y: number) => {
-    const tall = Math.max(saved.h, el.offsetHeight / unit), floor = owner.shared ? SCENE.floor : SCENE.h;
+    const tall = Math.ceil(el.offsetHeight / unit), floor = owner.shared ? SCENE.floor : SCENE.h;
     const next = {
-      x: Math.round(Math.max(0, Math.min(SCENE.w - saved.w, x))), y: Math.round(Math.max(0, Math.min(floor - tall, y))),
+      x: Math.round(Math.max(0, Math.min(SCENE.w - saved.w, x))), y: Math.round(Math.max(0, Math.min(floor - tall, y))), h: tall,
       z: Math.max(place.z, 1 + Math.max(0, ...Object.entries(owner.data.positions).filter(([id]) => id !== item.id).map(([, p]) => p.z))),
     };
     setMoved(next);
     return next;
   };
-  const save = (next: { x: number; y: number; z: number }) => {
+  const save = (next: Move) => {
     call('PATCH', owner.path + '/layout', { patches: [{ id: item.id, ...next }] }).then(world.reload, (e) => { setMoved(null); world.complain(e); });
   };
   const unitOf = (el: HTMLElement) => el.closest('.scene')!.getBoundingClientRect().width / SCENE.w;
@@ -133,31 +154,35 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
     else if (live) world.open({ kind: 'item', key: owner.key, id: item.id });
   };
 
-  const last = item.comments.at(-1), more = item.comments.length - 1;
   const who = item.author === 'user' || owner.shared ? nameOf(world, owner.pid, item.by) : '';
-  const hung = item.hidden_from_peers ? t('hidden') + ', ' + dates(t, item, now) : dates(t, item, now);
-  const sticker = item.frame === 'sticker', Title = 'h2';
+  const sticker = item.frame === 'sticker', open = t('note.open', { name: fold(item).title || t('note') });
   return <div className={'at item' + (sticker ? ' sticker' : '') + (held ? ' drag' : '')} style={spot(place)} data-item={item.id} data-move={own ? '' : undefined}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={lost} onKeyDown={keys} onClick={click}>
-    {sticker ? <><Content item={item} /><button type="button">{t('note.open', { name: item.title || t('note') })}</button></>
+    {sticker ? <><Drawing svg={item.body} /><Marks item={item} /></>
       : <div className={'sheet' + (item.kind === 'sticky' ? ' ' + item.color : '')}>
-        {item.title && <Title>{item.title}</Title>}
-        <Content item={item} />
-        <div className="foot"><span>{who && <><b>{who}</b>, </>}{hung}</span><button type="button">{more > 0 ? t('replies.more', { n: more }) : t('reply')}</button></div>
+        <Folded item={item} />
+        <div className="foot"><span>{item.hidden_from_peers && <span role="img" aria-label={t('hidden')}>🔒 </span>}{who && <><b>{who}</b>, </>}{stamp(t, item, now)}</span><Marks item={item} /></div>
       </div>}
-    {last && <div className="slip" style={{ '--by': inkOf(world, owner.pid, last.by) } as CSSProperties}><b>{nameOf(world, owner.pid, last.by)}:</b> {last.body}</div>}
+    <Slip owner={owner} item={item} />
+    <button className="open" type="button" aria-label={open} />
   </div>;
 }
 
 function Stage({ owner, live, children }: { owner: Owner; live: boolean; children: ReactNode }) {
-  const { t } = useWorld(), theme = owner.data.theme, dark = isDark(theme);
+  const { t, open } = useWorld(), theme = owner.data.theme, dark = isDark(theme);
   const classes = ['stage', theme.surface, theme.frame === 'none' ? 'none' : theme.frame, theme.fastener === 'none' ? 'fnone' : theme.fastener, theme.lettering,
     dark && 'ondark', !dark && ['cork', 'kraft'].includes(theme.surface) && 'strip', live && 'live flow'].filter(Boolean).join(' ');
   // A miniature is a picture: its caption and its one button say everything.
   const still = live ? {} : { inert: '', 'aria-hidden': true };
+  // A double click on bare board starts a note right there.
+  const write = (e: MouseEvent<HTMLElement>) => {
+    if (!live || owner.data.damaged || isColumn() || (e.target as Element).closest('.at')) return;
+    const box = e.currentTarget.getBoundingClientRect(), unit = box.width / SCENE.w;
+    open({ kind: 'new', key: owner.key, at: { x: Math.round((e.clientX - box.left) / unit), y: Math.round((e.clientY - box.top) / unit) }, from: { x: e.clientX, y: e.clientY } });
+  };
   return <div className={classes} data-owner={owner.key} style={{ '--accent': theme.accent, ...(theme.tint && { '--tint': theme.tint }) } as CSSProperties} {...still}>
     {theme.backdrop_svg && <div className="backdrop" aria-hidden="true"><Drawing svg={theme.backdrop_svg} /></div>}
-    <div className="scene">
+    <div className="scene" onDoubleClick={write}>
       {children}
       {owner.data.damaged && <div className="broken" role="alert"><p>{t('problem.board_damaged')}</p><code>{owner.data.damaged.detail}</code></div>}
     </div>
@@ -169,24 +194,32 @@ function Empty({ owner, text, place }: { owner: Owner; text: string; place: { x:
   return <div className="at empty" style={spot(place)}><p>{text}</p><button className="btn" type="button" onClick={() => open({ kind: 'new', key: owner.key })}>{t('note.new')}</button></div>;
 }
 
+/** On a wide screen every note has its own place; in a column the sheets come first, then the stickers. */
+function Notes({ owner, items, live }: { owner: Owner; items: Item[]; live: boolean }) {
+  const list = (kind: string, some: Item[]) => some.length > 0 && <div className={kind}>{some.map((it) => <Note key={it.id} owner={owner} item={it} live={live} />)}</div>;
+  return <>{list('sheets', items.filter((it) => it.frame !== 'sticker'))}{list('stickers', items.filter((it) => it.frame === 'sticker'))}</>;
+}
+
 export function Personal({ station: s, live }: { station: Station; live: boolean }) {
   const { t, present } = useWorld(), owner = stationOwner(s), items = shownItems(s, present);
-  const { figure, speech } = s.theme, words = present ? '' : said(t, s.state, s.theme.motto), Name = live ? 'h1' : 'div';
+  const { figure, speech } = s.theme, words = present ? '' : s.state.speech || s.theme.motto, Name = live ? 'h1' : 'div';
   // The wider side of the board, so the invitation never lies under the figure.
   const right = SCENE.w - figure.x - figure.w, side = right >= figure.x ? { x: figure.x + figure.w + 90, w: right - 150 } : { x: 60, w: figure.x - 120 };
   return <Stage owner={owner} live={live}>
+    <div className="hero">
     <div className="at sign" style={spot({ x: figure.x + 24, y: Math.max(20, figure.y - 196), w: 400 })}>
       <Name className="who">{s.name}</Name><Role station={s} /><Tag station={s} /><Since station={s} />
     </div>
     {words && <div className="at talk" style={spot(speech)}><p className="say">{words}</p></div>}
     <div className={'at fig' + quietClass(s)} style={spot(figure)}><Figure station={s} /></div>
-    {items.map((it) => <Note key={it.id} owner={owner} item={it} live={live} />)}
+    </div>
+    <Notes owner={owner} items={items} live={live} />
     {live && !items.length && !s.damaged && <Empty owner={owner} text={t('board.empty', { name: s.name })} place={{ x: side.x, y: 430, w: Math.min(720, side.w) }} />}
   </Stage>;
 }
 
 export function Shared({ team, live }: { team: Team; live: boolean }) {
-  const world = useWorld(), { t, now, room, only, present } = world, board = wholeBoard(team);
+  const world = useWorld(), { t, now, room, only, present, open } = world, board = wholeBoard(team);
   if (!board) return null;
   const mates = stationsOf(room, team.project_id, only), owner = sharedOwner(board), { summary } = board, items = shownItems(board, present);
   const Name = live ? 'h1' : 'div';
@@ -196,16 +229,17 @@ export function Shared({ team, live }: { team: Team; live: boolean }) {
       <Name className="name">{team.name}</Name>
       <p className="sum">{summary.body || t('project.nosummary')}</p>
       {summary.body && <div className="foot"><span><b>{nameOf(world, team.project_id, summary.by)}</b>{summary.updated_at && ', ' + past(t, summary.updated_at, now)}</span></div>}
+      {live && summary.body && <button className="open" type="button" aria-label={t('summary.open')} onClick={() => open({ kind: 'summary', key: owner.key })} />}
     </div>
     {live && !items.length && !board.damaged && <Empty owner={owner} text={t('board.empty.team')} place={{ x: 540, y: 200, w: 720 }} />}
-    {items.map((it) => <Note key={it.id} owner={owner} item={it} live={live} />)}
-    {mates.map((s, i) => <div key={s.advisor} className={'at mate' + quietClass(s)}
+    <Notes owner={owner} items={items} live={live} />
+    <div className="mates">{mates.map((s, i) => <div key={s.advisor} className={'at mate' + quietClass(s)}
       style={{ '--c': room.state_colors[s.state.effective_state], ...spot({ x: Math.round(left + i * w), y: 612, w: Math.round(w) }) } as CSSProperties}>
       {s.state.speech && !present && <div className="slipsay">{s.state.speech}</div>}
       <div className="fig"><Figure station={s} /></div>
-      <div className="card"><div className="who">{s.name}</div><Role station={s} /><Tag station={s} /><br /><Since station={s} /></div>
+      <div className="card" title={s.role}><div className="who">{s.name}</div><Tag station={s} /><Since station={s} /></div>
       {live && <Opener station={s} />}
-    </div>)}
+    </div>)}</div>
   </Stage>;
 }
 

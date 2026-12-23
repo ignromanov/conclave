@@ -3,7 +3,7 @@ import { Opener, Personal, Role, Shared, Since, Tag } from './Board';
 import { ProblemText } from './Dialogs';
 import { shownItems, stationKey, stationsOf, useWorld, wholeBoard } from './room';
 import type { BoardData, Station, Team } from './types';
-import { boardDate, needsYou, nextStep, said } from './words';
+import { boardDate, needsYou, nextStep } from './words';
 
 /** One project is one row: the shared board, then everybody who works there. */
 export function Wall({ team }: { team: Team }) {
@@ -26,8 +26,7 @@ export function Wall({ team }: { team: Team }) {
 }
 function Person({ station: s }: { station: Station }) {
   const { t, present } = useWorld(), next = nextStep(shownItems(s, present));
-  // Of somebody who left, the caption already says so; only a motto adds anything.
-  const words = present ? '' : s.state.effective_state === 'offline' ? s.theme.motto : said(t, s.state, s.theme.motto);
+  const words = present ? '' : s.state.speech || s.theme.motto;
   return <article className="mini"><Personal station={s} live={false} /><div className="cap">
     <div className="row"><h3 className="who">{s.name}</h3><Tag station={s} /></div>
     <Role station={s} as="p" />

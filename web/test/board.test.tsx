@@ -7,7 +7,7 @@ import type { Item, Station } from '../src/types';
 import { translator } from '../src/words';
 
 const stamp = '2026-12-22T10:00:00Z';
-const note = (part: Partial<Item>): Item => ({ id: 'a', scope: 'session', author: 'agent', by: 'kai-cto', kind: 'sticky', frame: 'paper', title: '', body: 'text', checklist: null, color: 'butter', hidden_from_peers: false, comments: [], created_at: stamp, updated_at: stamp, expires_at: null, ...part });
+const note = (part: Partial<Item>): Item => ({ id: 'a', scope: 'session', author: 'agent', by: 'kai-cto', kind: 'sticky', frame: 'paper', title: '', body: 'text', checklist: null, color: 'butter', hidden_from_peers: false, comments: [], reactions: [], created_at: stamp, updated_at: stamp, expires_at: null, ...part });
 const spot = { x: 500, y: 300, w: 290, h: 180, rotation: 0, z: 1 };
 const station = (part: Partial<Station>): Station => ({
   project_id: 'p', advisor: 'kai-cto', name: 'Kai', role: 'CTO', positions: { a: spot, b: spot }, items: [], damaged: null, counts: { expired_unread: 0 }, last_board_update_at: null, error: null,
@@ -24,10 +24,19 @@ describe('an advisor board', () => {
     expect(html).toMatch(/data-item="b" data-move=""/);
     expect(html).not.toMatch(/data-item="a" data-move/);
   });
-  it('shows the text of a checklist as well as its lines', () => {
-    const html = show(station({ items: [note({ kind: 'checklist', body: 'On schedule', checklist: [{ text: 'Plan', done: true }] })] }));
-    expect(html).toContain('On schedule');
-    expect(html).toContain('Plan');
+  it('folds a checklist to its text, the next open lines and the count', () => {
+    const rows = [['Past', true], ['First', false], ['Second', false], ['Third', false]] as const;
+    const html = show(station({ items: [note({ kind: 'checklist', title: 'Now', body: 'On schedule', checklist: rows.map(([text, done]) => ({ text, done })) })] }));
+    for (const text of ['On schedule', 'First', 'Second', '1 of 4 done']) expect(html).toContain(text);
+    for (const text of ['Past', 'Third']) expect(html).not.toContain(text);
+  });
+  it('keeps comments folded: the board has their number, not their text', () => {
+    const said = { id: 'c', author: 'agent' as const, by: 'kai-cto', body: 'A long answer', created_at: stamp };
+    const html = show(station({ items: [note({ comments: [said], reactions: [{ emoji: '👍', author: 'user', by: 'user', created_at: stamp }] })] }));
+    expect(html).not.toContain('A long answer');
+    expect(html).toMatch(/slip new.*1 comment.*there is a new one/);
+    expect(html).toContain('👍');
+    expect(show(station({ items: [note({ comments: [{ ...said, author: 'user', by: 'user' }] })] }))).not.toContain('slip new');
   });
   it('hides speech and private notes in presentation mode', () => {
     const s = station({ items: [note({ body: 'secret', hidden_from_peers: true }), note({ id: 'b', body: 'public' })] });
