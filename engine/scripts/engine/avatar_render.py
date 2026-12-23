@@ -6,6 +6,7 @@ inspect what they drew.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -15,16 +16,20 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from enginelib.board.avatar import load_manifest, resolve_pose
+import yaml
+
+from enginelib.board.avatar import MAX_SVG_POSE_BYTES, load_manifest, resolve_pose
 from enginelib.board.avatar_compose import (
     add_calibration_grid,
     apply_custom_layers,
     build_contact_sheet_svg,
 )
+from enginelib.board.motion import motion_errors
 from enginelib.board.personality_avatar import (
     resolve_advisor_avatar_readonly,
     resolve_custom_layers,
 )
+from enginelib.board.validators import validate_sketch_svg
 
 SHIPPED_KIT = Path(__file__).resolve().parents[2] / "assets" / "svg1-kit" / "svg1-kit.js"
 
@@ -36,6 +41,16 @@ def find_svg1_kit_path() -> Path:
     if not kit.is_file():
         raise FileNotFoundError(f"svg1-kit.js not found at {kit}")
     return kit
+
+
+def load_recipe_file(recipe_path: Path) -> dict[str, Any]:
+    raw = yaml.safe_load(recipe_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"recipe file must contain a YAML mapping: {recipe_path}")
+    inner = raw.get("recipe")
+    if isinstance(inner, dict):
+        return inner
+    return raw
 
 
 def _node_binary() -> str:
@@ -132,6 +147,41 @@ def render_advisor_contact_sheet_svg(
         )
         cells.append((st, cell_svg))
     return build_contact_sheet_svg(cells, cols=cols)
+
+
+_IMAGE_TYPES = {
+    ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+}
+
+
+def render_options_sheet_svg(options: list[Path], *, state: str = "idle") -> str:
+    """Drafts side by side, numbered from 1: drawings, or kit recipes (`.yaml`) in `state`.
+
+    Each draft is embedded as an image, so ids that repeat between drafts stay apart.
+    """
+    cells: list[tuple[str, str]] = []
+    for number, path in enumerate(options, start=1):
+        suffix = path.suffix.lower()
+        if suffix in (".yaml", ".yml"):
+            data = render_base_svg1(load_recipe_file(path), state, f"opt_{number}").encode()
+            kind = _IMAGE_TYPES[".svg"]
+        elif suffix in _IMAGE_TYPES:
+            data, kind = path.read_bytes(), _IMAGE_TYPES[suffix]
+            if suffix == ".svg":
+                text = data.decode("utf-8")
+                errors = validate_sketch_svg(text, max_bytes=MAX_SVG_POSE_BYTES) or motion_errors(text)
+                if errors:
+                    raise ValueError(f"{path}: " + "; ".join(errors))
+        else:
+            raise ValueError(f"{path}: an option is a drawing (.svg, .png, .webp, .jpg) or a .yaml recipe")
+        href = f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"
+        cells.append((
+            str(number),
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 360">'
+            f'<image width="240" height="360" href="{href}"/></svg>',
+        ))
+    return build_contact_sheet_svg(cells, cols=len(cells))
 
 
 def rasterize_svg_to_png(
