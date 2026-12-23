@@ -298,10 +298,26 @@ def _advisor_labels(args: argparse.Namespace) -> int:
             "or pass --repo. This audit measured nothing.", file=sys.stderr)
         return 2
 
+    owner = (roster_get("github.owner") or "").strip()
+    ai_repo = (roster_get("github.ai_repo") or "").strip()
+    ai_repo_slug = ai_repo if "/" in ai_repo else (f"{owner}/{ai_repo}" if owner and ai_repo else "")
+
     findings = Findings()
     for repo in repos:
         try:
             labels = gh.list_labels(repo)
+            if (
+                not args.repo
+                and advisor_labels.is_unused_ai_repo(
+                    repo, repos, ai_repo_slug, labels, False
+                )
+                and not gh.has_any_issues(repo)
+            ):
+                print(
+                    f"=== audit advisor-labels — {repo}: skipped "
+                    "(DATA repo with 0 issues and 0 advisor labels) ==="
+                )
+                continue
             counts, capped = gh.open_issue_label_counts(repo)
         except (RuntimeError, OSError) as exc:
             # Degrade to WARN, never to a clean exit. An unauthenticated gh and a board
@@ -348,6 +364,54 @@ def _frontmatter(args: argparse.Namespace) -> int:
     return _emit(fm_audit.run(repo_root()))
 
 
+def _stale_refs(args: argparse.Namespace) -> int:
+    """Flag open mentions and live handoffs referencing closed issues or merged PRs."""
+    from enginelib import gh
+    from enginelib.audit import stale_refs
+    from enginelib.lifecycle.gh_fetch import resolve_repos
+    from enginelib.paths import handoffs_dir, mentions_dir
+    from enginelib.roster import roster_get
+
+    repos = [args.repo] if args.repo else resolve_repos(roster_get("github.owner"))
+    if not repos:
+        print(
+            "SKIP: no repo scope — declare github.ai_repo/github.main_repo in roster.yaml "
+            "or pass --repo. This audit measured nothing.",
+            file=sys.stderr,
+        )
+        return 2
+
+    findings = Findings()
+    closed: set[int] = set()
+    measured = False
+    for repo in repos:
+        try:
+            closed |= gh.closed_issue_and_pr_numbers(repo)
+            measured = True
+        except (RuntimeError, OSError) as exc:
+            findings.warn.append(
+                f"{repo}: gh unavailable, stale refs NOT measured — {str(exc).strip() or exc!r}"
+            )
+    if not measured:
+        return _emit(findings)
+
+    m_dir = mentions_dir()
+    mentions = [
+        (p, p.read_text(encoding="utf-8", errors="replace"))
+        for p in (sorted(m_dir.glob("*/open/*.md")) if m_dir.is_dir() else [])
+    ]
+    h_dir = handoffs_dir()
+    handoffs = [
+        (p, p.read_text(encoding="utf-8", errors="replace"))
+        for p in (sorted(h_dir.glob("*.md")) if h_dir.is_dir() else [])
+        if not p.name.startswith("_") and p.name != "INDEX.md"
+    ]
+    rpt = stale_refs.run(mentions, handoffs, closed)
+    findings.crit += rpt.crit
+    findings.warn += rpt.warn
+    return _emit(findings)
+
+
 # Maps CLI audit name → adapter callable `(args: Namespace) -> int`.
 # Findings audits: call `_emit(module.run(...))`. Non-Findings: own their format + exit code.
 _AUDITS: dict[str, Callable[[argparse.Namespace], int]] = {
@@ -369,6 +433,7 @@ _AUDITS: dict[str, Callable[[argparse.Namespace], int]] = {
     "output-discipline": _output_discipline,
     "records": _records,
     "frontmatter": _frontmatter,
+    "stale-refs": _stale_refs,
 }
 
 

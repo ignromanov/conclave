@@ -92,3 +92,25 @@ def test_create_label_scopes_the_call_to_the_repo(monkeypatch):
 def test_hire_protocol_invokes_the_verb():
     """A verb no protocol invokes is not a path (the #165 lesson): the hire must call it."""
     assert "engine advisor label" in HIRE.read_text(encoding="utf-8")
+
+
+def test_unused_data_repo_with_zero_issues_is_skipped_on_hire(monkeypatch, capsys):
+    """GH#399: engine advisor label does not create unused labels on a 0-issue DATA repo."""
+    from engine.cmd import advisor as advisor_cmd
+    from enginelib import gh
+
+    created: list[tuple[str, str]] = []
+    monkeypatch.setattr("enginelib.lifecycle.gh_fetch.resolve_repos", lambda _o: ["o/code", "o/data"])
+    monkeypatch.setattr(
+        "enginelib.roster.roster_get",
+        lambda k: {"github.owner": "o", "github.ai_repo": "data"}.get(k, ""),
+    )
+    monkeypatch.setattr(gh, "list_labels", lambda _r: [])
+    monkeypatch.setattr(gh, "has_any_issues", lambda _r: False)
+    monkeypatch.setattr(gh, "create_label", lambda r, name: created.append((r, name)))
+
+    code = advisor_cmd._label(types.SimpleNamespace(id="kosmos-cxo", repo=None))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert created == [("o/code", "advisor:kosmos-cxo")]
+    assert "skipped\to/data" in out

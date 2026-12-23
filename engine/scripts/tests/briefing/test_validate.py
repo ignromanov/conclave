@@ -204,6 +204,27 @@ class TestLineCap:
         cap = [f for f in findings if "line" in f.message.lower() and "cap" in f.message.lower()]
         assert cap == []
 
+    def test_mention_12_lines_no_warn(self, tmp_path: Path):
+        p = make_md(tmp_path, "mention.md", """\
+            ---
+            type: mention
+            id: m-1
+            from: alpha-cto
+            to: beta-coo
+            priority: p1
+            status: resolved
+            created: 2026-05-20T10:00:00Z
+            resolved: 2026-05-21T10:00:00Z
+            resolved_by: beta-coo
+            resolved_note: done
+            schema_version: 1
+            ---
+            Body.
+            """)
+        findings = validate_file(p)
+        cap = [f for f in findings if "line" in f.message.lower() or "cap" in f.message.lower()]
+        assert cap == [], f"Unexpected cap findings for 12-line mention: {cap}"
+
 
 # ---------------------------------------------------------------------------
 # Finding dataclass

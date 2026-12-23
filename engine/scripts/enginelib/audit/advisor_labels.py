@@ -48,6 +48,24 @@ def advisor_labels(labels: Iterable[str]) -> set[str]:
     return {name for name in labels if name.startswith(LABEL_PREFIX)}
 
 
+def is_unused_ai_repo(
+    repo: str,
+    repos: Iterable[str],
+    ai_repo_slug: str,
+    labels: Iterable[str],
+    has_issues: bool,
+) -> bool:
+    """Return True when *repo* is a paired DATA repo holding 0 issues and 0 advisor labels (#399)."""
+    repo_list = list(repos)
+    return (
+        len(repo_list) > 1
+        and bool(ai_repo_slug)
+        and repo == ai_repo_slug
+        and not advisor_labels(labels)
+        and not has_issues
+    )
+
+
 def run(
     roster: Iterable[str],
     labels: Iterable[str],

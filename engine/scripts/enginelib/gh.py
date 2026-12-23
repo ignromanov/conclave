@@ -176,6 +176,27 @@ def open_issue_label_counts(repo: str) -> tuple[dict[str, int], bool]:
     return counts, len(issues) >= SEARCH_LIMIT
 
 
+def has_any_issues(repo: str) -> bool:
+    """Return True if *repo* has ever had at least one GitHub issue (open or closed)."""
+    raw = _run_gh([
+        "issue", "list", "-R", repo, "--state", "all", "--limit", "1", "--json", "number",
+    ])
+    return bool(json.loads(raw))
+
+
+def closed_issue_and_pr_numbers(repo: str) -> set[int]:
+    """Return the union of closed issue numbers and merged PR numbers on *repo*."""
+    issues_raw = _run_gh([
+        "issue", "list", "-R", repo, "--state", "closed", "--limit", "500", "--json", "number",
+    ])
+    prs_raw = _run_gh([
+        "pr", "list", "-R", repo, "--state", "merged", "--limit", "500", "--json", "number",
+    ])
+    nums = {int(row["number"]) for row in json.loads(issues_raw) if "number" in row}
+    nums |= {int(row["number"]) for row in json.loads(prs_raw) if "number" in row}
+    return nums
+
+
 def create_issue(title: str, body: str, labels: list[str]) -> None:
     """Create a GitHub issue via the gh CLI (routes through _run_gh seam)."""
     _run_gh([

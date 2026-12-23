@@ -228,7 +228,7 @@ def build(root: Path) -> Path:
         """,
     )
 
-    # --- handoffs: instance-wide by construction; must appear for BOTH advisors ---
+    # --- handoffs: each advisor's briefing shows its own + discloses the other's count (#272) ---
     # Two of them, in opposite mtime order to their filenames, so a sort that silently
     # became filename-order (or reversed) shows up as a diff rather than as nothing.
     for name, sender, recipient, mtime in (

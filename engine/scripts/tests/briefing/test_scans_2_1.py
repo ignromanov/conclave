@@ -357,6 +357,25 @@ class TestInterrupted:
         assert "INDEX.md" not in result
         assert "_(no interrupted work" in result
 
+    def test_excludes_handoff_addressed_to_another_advisor_and_discloses_count(self, tmp_path: Path) -> None:
+        """GH#272: briefing shows only this advisor's handoffs; collect() stays instance-wide."""
+        for adv in ("helm-ceo", "forge-chro"):
+            ad = tmp_path / ".claude" / "agents" / f"{adv}.md"
+            ad.parent.mkdir(parents=True, exist_ok=True)
+            ad.write_text(f"---\nname: {adv}\n---\n", encoding="utf-8")
+        handoffs = tmp_path / "ops" / "handoffs"
+        handoffs.mkdir(parents=True, exist_ok=True)
+        (handoffs / "2026-08-31-forge-chro-state-report.md").write_text(
+            "---\ntype: handoff\nstatus: open\nfrom: forge-chro\n---\n\n"
+            "> **From**: forge-chro | **To**: forge-chro\n\nWork.\n",
+            encoding="utf-8",
+        )
+        ctx = make_ctx(tmp_path, advisor="helm-ceo")
+        result = interrupted.build(ctx)
+        assert "2026-08-31-forge-chro-state-report.md" not in result
+        assert "+1 open handoff(s) for other advisors" in result
+        assert len(interrupted.collect(ctx)) == 1
+
     @_NEEDS_INSTANCE
     def test_real_data_produces_string(self, live_ctx) -> None:
         """Integration smoke: build() returns a non-empty string from the live instance."""

@@ -259,6 +259,39 @@ def test_emission_gate_passes_when_emission_present(tmp_path):
     assert r.returncode == 0, r.stderr
 
 
+def test_emission_gate_defaults_today_to_utc(tmp_path, monkeypatch):
+    """Without TODAY in env, emission-gate resolves UTC date to match feedback_emit.py."""
+    from datetime import UTC, datetime
+
+    utc_today = datetime.now(UTC).date().isoformat()
+    bare_root = tmp_path / "ai"
+    emission_dir = bare_root / "ops" / "feedback" / utc_today
+    emission_dir.mkdir(parents=True)
+    (emission_dir / "atlas-utc-sess.md").write_text(
+        "---\n"
+        "feedback_id: fb-utc-fixture\n"
+        "agent: atlas\n"
+        "agent_type: advisor\n"
+        "session_ref: utc-sess\n"
+        f"created: '{utc_today}T00:05:00Z'\n"
+        f"updated_at: '{utc_today}T00:05:00Z'\n"
+        "skill_version: sha256:000000000000\n"
+        "summary: test\n"
+        "items: []\n"
+        "below_threshold_count: 0\n"
+        "_draft: false\n"
+        "---\n"
+    )
+    env = {
+        "CONCLAVE_AI_ROOT": str(bare_root),
+        "ADVISOR_NAME": "atlas",
+        "SESSION_ID": "utc-sess",
+    }
+    monkeypatch.delenv("TODAY", raising=False)
+    r = run_engine("session", "emission-gate", env=env)
+    assert r.returncode == 0, r.stderr
+
+
 # 12. #55 — closing a session with a handoff that references nothing must fail BEFORE the
 #     session document is written, or the tree keeps a closed session whose handoff never
 #     landed, indistinguishable from a session that needed none.
