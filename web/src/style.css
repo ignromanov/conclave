@@ -86,8 +86,6 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 .sign .since{font-size:calc(19*var(--u));margin-left:calc(8*var(--u));white-space:nowrap}
 .fig img{display:block;width:100%;aspect-ratio:2/3;object-fit:contain;object-position:bottom}
 .fig svg{display:block;width:100%;height:auto;overflow:visible}
-/* A lighter mute than the kit's own: on dark skin that one washes the face out. */
-.fig svg[data-state=offline] g[id$="-figure"]{filter:saturate(.2) opacity(.88)}
 /* State marks are dark inks: on a dark board they get the same paper edge as every sticker. */
 .ondark .fig [data-layer=state-fx]{filter:drop-shadow(1.6px 0 #fffdf8) drop-shadow(-1.6px 0 #fffdf8) drop-shadow(0 1.6px #fffdf8) drop-shadow(0 -1.6px #fffdf8)}
 .ondark .sign .tag{box-shadow:0 0 0 calc(2.5*var(--u)) #fffdf8}
