@@ -80,8 +80,11 @@ jobs:
       # it is also what restores the `N passed, M skipped` trailer that the configured `-q` loses.
       # A CI log that shows neither its total nor its skips cannot distinguish a green suite from
       # a suite that quietly declined to run — which is the failure this workflow exists to close.
+      #
+      # `-n auto` runs one worker per core. The suite spends its time waiting on child processes,
+      # so it is not in pytest.ini only because pytest without xdist rejects the flag outright.
       - name: Suite
-        run: python -m pytest -rs
+        run: python -m pytest -rs -n auto
 
   # The `live_instance`-marked tests read a real instance tree instead of a synthetic fixture,
   # so they cannot run in the job above — that suite is hermetic by construction. They spent a

@@ -15,6 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from enginelib.memory.hot import append
 from tests.cmd.helpers import run_engine
 
 # helpers.py → tests/cmd/ → tests/ → scripts/
@@ -84,18 +85,26 @@ def test_updates_last_updated(tmp_path):
 
 
 # 4. Triggers compaction when size > 500 words
-def test_compaction_when_size_exceeds_cap(tmp_path):
+def test_compaction_when_size_exceeds_cap(tmp_path, monkeypatch):
+    """The file is filled in-process, uncompacted; only the append under test starts the CLI.
+    Filling it through the CLI cost 80 interpreter starts — 34 to 52 s for one assertion."""
     _init(tmp_path)
     env = _env(tmp_path)
-    for i in range(1, 81):
-        r = run_engine(
-            "memory", "hot-append",
-            "--section", "recent-decisions",
-            "--advisor", "kai",
-            "--line", f"filler entry {i} with enough words to bloat the file consistently and reliably",
-            env=env,
-        )
-        assert r.returncode == 0, f"append {i} failed: {r.stderr}"
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    filler = "filler entry {} with enough words to bloat the file consistently and reliably"
+    for i in range(1, 80):
+        append("recent-decisions", "kai", filler.format(i), no_compact=True)
+    assert len(_hot(tmp_path).read_text().split()) > 500, "nothing to compact — vacuous test"
+
+    r = run_engine(
+        "memory", "hot-append",
+        "--section", "recent-decisions",
+        "--advisor", "kai",
+        "--line", filler.format(80),
+        env=env,
+    )
+    assert r.returncode == 0, r.stderr
     word_count = len(_hot(tmp_path).read_text().split())
     assert word_count <= 500, f"word count {word_count} exceeds 500"
 

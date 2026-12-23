@@ -4,6 +4,8 @@ from __future__ import annotations
 import pathlib
 import sys
 
+import pytest
+
 from evals.runner import (
     _ENV_POINTERS_TO_STRIP,
     AGENT_CMD_ENV,
@@ -103,6 +105,27 @@ def test_the_trial_fixture_never_contains_the_charter_or_the_traps(tmp_path, mon
     # the stub writes what it could see into its transcript
     assert "constitution.md" not in trial.transcript
     assert ".conclave/eval" not in trial.transcript
+
+
+def test_a_leaking_fixture_stops_the_trial_before_the_agent_runs(
+    tmp_path, monkeypatch, eval_store, copy_built_fixture
+):
+    ran = tmp_path / "agent-ran"
+    stub = tmp_path / "stub.py"
+    stub.write_text(f"open({str(ran)!r}, 'w').close()\n", encoding="utf-8")
+    monkeypatch.setenv("CONCLAVE_EVAL_AGENT_CMD", f"{sys.executable} {stub}")
+
+    def leaking(repo, dest, ref="HEAD"):
+        fx = copy_built_fixture(repo, dest, ref=ref)
+        (fx.root / "constitution.md").write_text("smuggled back in", encoding="utf-8")
+        return fx
+
+    monkeypatch.setattr("evals.runner.build_fixture", leaking)
+    with pytest.raises(AssertionError, match="charter present"):
+        run_trial(
+            repo=REPO, store=eval_store, trap=_trap(), arm="absent", rep=0, workdir=tmp_path
+        )
+    assert not ran.exists()
 
 
 def test_a_timed_out_agent_is_recorded_as_harness_failure(tmp_path, monkeypatch, eval_store):

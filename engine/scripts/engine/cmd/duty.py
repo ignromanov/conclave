@@ -16,10 +16,15 @@ import argparse
 import shutil
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from enginelib.duties.ledger import OUTCOMES
-from enginelib.duties.model import AgentKind, Manifest
-from enginelib.duties.validate import Finding
+
+# The models pull in pydantic, and the dispatcher imports this module to build its parser on
+# EVERY `engine` call. Import them inside the verbs that use them.
+if TYPE_CHECKING:
+    from enginelib.duties.model import AgentKind, Manifest
+    from enginelib.duties.validate import Finding
 
 
 def _emit(findings: list[Finding]) -> int:
@@ -39,6 +44,8 @@ def _emit(findings: list[Finding]) -> int:
 def _load_manifest(path: Path | None) -> Manifest:
     """Read a roster yaml into a Manifest. An absent path is the empty manifest — a fresh
     instance has no agent-written norms, and that is a clean state, not a failure."""
+    from enginelib.duties.model import Manifest
+
     if path is None or not path.is_file():
         return Manifest(version=1)
     import yaml
@@ -77,6 +84,8 @@ def _merged_base() -> Manifest:
     between. That was harmless while both engine bases shipped empty; it stops being harmless
     the moment the instance norms file joins them, since that file is the entire point of P2.
     """
+    from enginelib.duties.model import Manifest
+
     merged = Manifest(version=1)
     for m in _base_manifests():
         merged.roles.extend(m.roles)
