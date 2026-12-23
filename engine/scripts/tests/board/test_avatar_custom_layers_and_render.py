@@ -196,7 +196,10 @@ def test_cli_avatar_render_single_grid_and_contact_sheet_png(tmp_path: Path) -> 
 
 
 def _pixel(png: bytes, x: int, y: int) -> tuple[int, ...]:
-    """One pixel of an 8-bit, non-interlaced RGB(A) PNG, which is what resvg and rsvg-convert write."""
+    """One pixel, laid on white, of the 8-bit RGB(A) PNG that resvg and rsvg-convert write.
+
+    rsvg-convert leaves the paper edge around the figure transparent; resvg paints it.
+    """
     pos, data, width, channels = 8, b"", 0, 0
     while pos < len(png):
         size, kind = struct.unpack(">I4s", png[pos : pos + 8])
@@ -220,7 +223,8 @@ def _pixel(png: bytes, x: int, y: int) -> tuple[int, ...]:
             paeth = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
             line[i] = (line[i] + (0, a, b, (a + b) // 2, paeth)[mode]) & 255
         prev = line
-    return tuple(prev[x * channels : x * channels + 3])
+    alpha = prev[x * channels + 3] if channels == 4 else 255
+    return tuple(255 - (255 - v) * alpha // 255 for v in prev[x * channels : x * channels + 3])
 
 
 def _contrast(one: tuple[int, ...], two: tuple[int, ...]) -> float:
@@ -250,4 +254,5 @@ def test_bottoms_are_no_wider_than_the_shirt_at_the_waist(tmp_path: Path, bottom
     svg = render_base_svg1(recipe, "eureka", "t")  # the left arm is up, so nothing hides the waist
     png, _backend = rasterize_svg_to_png(svg, tmp_path / "waist.png", scale=1)
     beside_the_shirt = _pixel(png.read_bytes(), 98, 206)
-    assert min(beside_the_shirt) > 200, f"cloth sticks out past the shirt: {beside_the_shirt}"
+    # Paper under the tinted print shadow is 174 or more; cloth and its outline are 34 or less.
+    assert min(beside_the_shirt) > 120, f"cloth sticks out past the shirt: {beside_the_shirt}"
