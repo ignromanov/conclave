@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LOCALES } from '../src/locales.js';
-import type { Item, StationState } from '../src/types';
-import { nextStep, dates, fold, isQuiet, knownLang, since, stamp, translator, shortRole } from '../src/words';
+import type { Comment, Item, StationState } from '../src/types';
+import { answered, needsYou, nextStep, dates, fold, isQuiet, knownLang, since, stateWord, stamp, translator, shortRole } from '../src/words';
 
 const en = translator('en'), ru = translator('ru');
 const NOW = Date.parse('2026-12-22T18:00:00Z');
@@ -26,6 +26,33 @@ describe('what a station says about itself', () => {
     const lost = state({ effective_state: 'offline', is_active: false, ended: 'lost', last_heartbeat_at: before(300) });
     expect(since(en, lost, NOW)).toBe('no signal for 5 h');
     expect(since(en, state({ effective_state: 'offline', is_active: false, last_heartbeat_at: null }), NOW)).toBe('');
+  });
+});
+
+describe('who needs the operator', () => {
+  const said = (author: 'agent' | 'user', min: number) => ({ author, created_at: before(min) }) as Comment;
+  const board = (comments: Comment[], part: Partial<StationState> = {}, author: 'agent' | 'user' = 'agent', min = 90) => ({
+    state: state({ effective_state: 'waiting', state_updated_at: before(60), ...part }), items: [{ author, created_at: before(min), comments } as Item],
+  });
+  it('is nobody who was answered on the board', () => {
+    expect(needsYou(board([]))).toBe(true);
+    expect(needsYou(board([said('user', 10)]))).toBe(false);
+    expect(needsYou(board([], {}, 'user', 10))).toBe(false);
+    expect(stateWord(ru, board([said('user', 10)]))).toBe('ТЫ ОТВЕТИЛ');
+  });
+  it('is still somebody whose question is newer than the answer, or whom only a colleague answered', () => {
+    expect(needsYou(board([said('user', 70)]))).toBe(true);
+    expect(needsYou(board([said('agent', 10)]))).toBe(true);
+    expect(stateWord(ru, board([said('user', 70)]))).toBe('ЖДУ ТЕБЯ');
+  });
+  it('does not take a comment for a repair', () => expect(needsYou(board([said('user', 10)], { effective_state: 'error' }))).toBe(true));
+  it('leaves a working advisor alone', () => {
+    const s = board([said('user', 10)], { effective_state: 'working' });
+    expect([needsYou(s), answered(s)]).toEqual([false, false]);
+  });
+  it('says the answer was not picked up, and still says the session has ended', () => {
+    expect(since(en, state({ effective_state: 'waiting' }), NOW, true)).toBe('not picked up yet');
+    expect(since(en, state({ effective_state: 'waiting', is_active: false, ended: 'closed' }), NOW, true)).toBe('not picked up yet, session closed');
   });
 });
 

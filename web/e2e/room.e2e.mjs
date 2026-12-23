@@ -187,6 +187,19 @@ try {
   await page.keyboard.press('Escape');
   await kai(alpha).waitFor();
   step('whoever waits for the operator is named on the wall, one click away');
+
+  await kai(alpha).click();
+  await plan.getByRole('button').click();
+  await page.locator('dialog .thread textarea, dialog textarea').last().fill('Yes, Friday');
+  await page.keyboard.press('Enter');
+  await page.locator('.live .sign .tag', { hasText: 'ANSWERED' }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await kai(alpha).waitFor();
+  assert.equal(await page.locator('.ask').count(), 0);
+  assert.doesNotMatch(await page.title(), /^\(/);
+  step('an answer on the board takes the advisor off the waiting list');
   await kai(beta).click();
   await page.locator('.live', { hasText: 'Beta is on schedule' }).waitFor();
   const tab = (name) => page.locator('.boards').getByRole('button', { name, exact: true });

@@ -1,5 +1,5 @@
 import { DEFAULT_LANG, LOCALES } from './locales.js';
-import type { BoardData, Item, StationState } from './types';
+import type { BoardData, Item, Station, StationState } from './types';
 
 type Text = string | Record<string, string>;
 const TABLES = LOCALES as Record<string, Record<string, Text>>;
@@ -17,8 +17,15 @@ export function translator(lang: string): T {
   return Object.assign(t, { lang });
 }
 
-const NEEDS_YOU = ['error', 'waiting', 'objecting', 'stuck'];
-export const needsYou = (s: StationState) => NEEDS_YOU.includes(s.effective_state);
+const ASKING = ['waiting', 'objecting', 'stuck'];
+/** The operator wrote on this board after the question was asked. An answer given in the chat is not visible here. */
+export const answered = ({ state, items }: Pick<Station, 'state' | 'items'>) => {
+  const asked = Date.parse(state.state_updated_at ?? '');
+  return ASKING.includes(state.effective_state) && items.flatMap((it) => [it, ...it.comments]).some((x) => x.author === 'user' && Date.parse(x.created_at) > asked);
+};
+/** An error is not a question: writing on the board does not settle it. */
+export const needsYou = (s: Pick<Station, 'state' | 'items'>) => s.state.effective_state === 'error' || (ASKING.includes(s.state.effective_state) && !answered(s));
+export const stateWord = (t: T, s: Pick<Station, 'state' | 'items'>) => t(answered(s) ? 'answered' : 'state.' + s.state.effective_state);
 
 /** What the advisor does next: the first open line of the checklist it touched last. */
 export function nextStep(items: Item[]): string {
@@ -48,11 +55,11 @@ export function day(t: T, iso: string, now: number): string {
 }
 
 /** How long the state has held, and whether anyone is still behind it. */
-export function since(t: T, s: StationState, now: number): string {
+export function since(t: T, s: StationState, now: number, answer = false): string {
   if (s.effective_state === 'offline') return s.last_heartbeat_at ? t(s.ended === 'lost' ? 'since.quiet' : 'since.offline', { time: span(t, ago(s.last_heartbeat_at, now)) }) : '';
   if (s.is_active && s.is_quiet && s.last_heartbeat_at) return t('since.quiet', { time: span(t, ago(s.last_heartbeat_at, now)) });
   const held = s.state_updated_at ? span(t, ago(s.state_updated_at, now)) : '';
-  const time = s.effective_state === 'waiting' && held ? t('since.waiting', { time: held }) : held;
+  const time = answer ? t('since.answered') : s.effective_state === 'waiting' && held ? t('since.waiting', { time: held }) : held;
   if (!s.is_active) return time ? t(s.ended === 'lost' ? 'since.lost' : 'since.closed', { time }) : '';
   return [time, s.session_count > 1 && t('sessions', { n: s.session_count })].filter(Boolean).join(', ');
 }
