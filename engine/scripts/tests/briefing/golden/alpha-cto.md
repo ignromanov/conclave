@@ -25,6 +25,8 @@ Alpha owns the core.
 
 ## My open queue
 
+1 open: 1 p1
+
 - synthetic#101 | Alpha core refactor | agent-infra p1 advisor:alpha-cto
 
 ## Global p0 blockers
@@ -79,10 +81,6 @@ _(+1 open handoff(s) for other advisors)_
 - broken (1) — verify: target is gone — repoint or drop it
   › .claude/plans/harness-plan.md
 
-## Closeability hints
-
-- synthetic#101 "Alpha core refactor" — `.claude/agents/alpha-cto.md` ok (4 lines)
-
 ## Code-repo awareness
 
 _(no code repo — the DATA root is not inside a git repository)_
@@ -109,4 +107,4 @@ LIMIT 5
 ```
 <!-- LIVE:END -->
 
-> **Live context**: see `<INSTANCE>/agent-memory/hot.md` (loaded by team.start)
+> **Live context**: see `<INSTANCE>/agent-memory/hot.md` (loaded by team.processing)

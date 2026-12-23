@@ -1248,8 +1248,29 @@ class TestRenderDashboard:
         result = session_init.render_dashboard(root)
         assert "privacy-trust" in result
 
-    def test_resolved_findings_and_critical_feedback_appear(self, tmp_path, monkeypatch):
-        """_load_resolved_findings and _check_critical_feedback_pending surface in dashboard."""
+    def test_the_overview_starts_no_fetch_and_no_build(self, tmp_path, monkeypatch):
+        """Reddens under: calling _advisor_summary per advisor again (#141, #321)."""
+        root = _make_root(tmp_path)
+        for advisor in ("privacy-trust", "vera-cto"):
+            _write(root / ".claude" / "agents" / f"{advisor}.md", "# advisor\n")
+        _write(root / "agent-memory" / "advisors" / "sessions" / "2026-09-14-x.md",
+               "---\nadvisor: vera-cto\n---\n")
+        _write(root / "ops" / "handoffs" / "2026-09-14-vera-cto-x.md", "# Handoff\n\n**To**: vera-cto\n")
+
+        def _no_fetch(advisor, root):
+            raise AssertionError(f"fetched for {advisor}")
+
+        monkeypatch.setattr(session_init, "_step1_load_briefing", _no_fetch)
+        monkeypatch.setattr(session_init, "_step_cadence_guard",
+                            lambda: session_init.CadenceGuard([]))
+        result = session_init.render_dashboard(root)
+        _write(root / "ops" / "handoffs" / "2026-09-14-y.md", "# Handoff\n\n**To**: privacy-trust\n")
+        assert "  privacy-trust — no session yet" in result
+        assert "  privacy-trust — no session yet, unfinished: handoffs 1" in session_init.render_dashboard(root)
+        assert "  vera-cto — unfinished: handoffs 1" in result
+        assert "ERROR" not in result
+
+    def test_critical_feedback_appears_once_for_the_roster(self, tmp_path, monkeypatch):
         root = _make_root(tmp_path)
         _write(root / ".claude" / "agents" / "privacy-trust.md", "# advisor\n")
         monkeypatch.setattr(session_init, "_step1_load_briefing", lambda a, r: (0, []))
@@ -1258,14 +1279,10 @@ class TestRenderDashboard:
         monkeypatch.setattr(session_init, "_scan_overlays", lambda a, r: [])
         monkeypatch.setattr(session_init, "_step_cadence_guard",
                         lambda: session_init.CadenceGuard([]))
-        monkeypatch.setattr(
-            session_init, "_load_resolved_findings",
-            lambda a, r, top_n=3: ["[RESOLVED 2026-01-01] team.privacy-trust: example fix"],
-        )
+        _write(root / ".claude" / "agents" / "vera-cto.md", "# advisor\n")
         monkeypatch.setattr(session_init, "_check_critical_feedback_pending", lambda r: 2)
         result = session_init.render_dashboard(root)
-        assert "reflexion-resolved: 1" in result
-        assert "feedback_critical: 2" in result
+        assert result.count("feedback_critical: 2") == 1
 
 
 class TestDamagedRecords:

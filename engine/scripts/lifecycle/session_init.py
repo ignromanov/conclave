@@ -219,7 +219,7 @@ def _step1_load_briefing(advisor: str, root: Path) -> tuple[int, list[str]]:
     #
     # An advisor with no matching issues gets an empty snapshot, which is the right
     # answer and costs one query. The board/tier machinery stays carved out — that is
-    # `/conclave:start` §2, and it is a different question.
+    # `/conclave:processing` §1, and it is a different question.
     # Same pin as git-fetch above (see the note there): resolve_repos() layers
     # roster → local git remote → refuse, and the middle layer must read the CONSUMER's
     # origin or a null-roster instance pulls a stranger's issue board into the briefing.
@@ -816,8 +816,14 @@ def _step_project_board(root: Path, advisors: list[str], *, overview: bool = Fal
     return lines
 
 
+def _critical_lines(cadence: CadenceGuard, root: Path) -> list[str]:
+    count = (cadence.critical_open if cadence.critical_open is not None
+             else _check_critical_feedback_pending(root))
+    return [f"  feedback_critical: {count} items pending"] if count > 0 else []
+
+
 # ---------------------------------------------------------------------------
-# Per-advisor summary builder (shared by main and render_dashboard)
+# Per-advisor summary builder
 # ---------------------------------------------------------------------------
 
 def _advisor_summary(advisor: str, root: Path) -> tuple[int, list[str]]:
@@ -891,10 +897,7 @@ def _advisor_summary(advisor: str, root: Path) -> tuple[int, list[str]]:
     # effect (#102). The fallback below is not dead: on an engine whose `--check`
     # predates the `critical_open` key, that older triage still rebuilds the index, so
     # the file IS current in exactly the case the key is missing.
-    crit_count = (cadence.critical_open if cadence.critical_open is not None
-                  else _check_critical_feedback_pending(root))
-    if crit_count > 0:
-        lines.append(f"  feedback_critical: {crit_count} items pending")
+    lines.extend(_critical_lines(cadence, root))
 
     lines.append(f"[session-init] done exit={step1_code}")
     return step1_code, lines
@@ -904,8 +907,27 @@ def _advisor_summary(advisor: str, root: Path) -> tuple[int, list[str]]:
 # render_dashboard — advisor-agnostic importable entrypoint
 # ---------------------------------------------------------------------------
 
+def _overview_line(advisor: str, root: Path) -> str:
+    """One advisor, one line: hired and never used, or what is unfinished."""
+    live, stale = _step1b_resume_scan(advisor, root)
+    found = [
+        f"{what} {n}" for what, n in (
+            ("unclosed sessions", sum("  checkpoint:" in ln for ln in live)),
+            ("handoffs", sum("  handoff:" in ln for ln in live)),
+            ("stale handoffs", len(stale)),
+        ) if n
+    ]
+    says = ["no session yet"] if _detect_first_launch(advisor, root)[0] else []
+    if found:
+        says.append(f"unfinished: {' · '.join(found)}")
+    return f"  {advisor} — {', '.join(says) or 'nothing unfinished'}"
+
+
 def render_dashboard(data_root: Path) -> str:
-    """Return the session dashboard as a string across all hired advisors.
+    """Return the roster overview the SessionStart hook prints: one line per advisor.
+
+    Local files only. The per-advisor fetches and the briefing build belong to the session that
+    binds an advisor; running them here cost four sets of them before one was chosen (#141, #321).
 
     Advisor-agnostic: iterates advisors discovered by _known_advisors(data_root).
     For an empty/uninitialized data root (no advisors, missing dirs) returns a
@@ -919,20 +941,19 @@ def render_dashboard(data_root: Path) -> str:
     if not advisors:
         return "session-init: no advisors hired\n"
 
-    parts: list[str] = []
+    parts = [
+        "[session-init] roster overview, no session was opened: "
+        "/conclave:start runs session_init.py --advisor <id>"
+    ]
     for advisor in sorted(advisors):
         try:
-            _, lines = _advisor_summary(advisor, data_root)
-            parts.extend(lines)
-            parts.append("")  # blank line between advisors
+            parts.append(_overview_line(advisor, data_root))
         except Exception as exc:
-            parts.append(f"[session-init] advisor={advisor} ERROR: {exc}")
+            parts.append(f"  {advisor} — ERROR: {exc}")
+    cadence = _step_cadence_guard()
+    parts.extend(cadence.lines + _step_memory_size() + _critical_lines(cadence, data_root))
     parts.extend(_step_damaged_records(data_root))
     parts.extend(_step_project_board(data_root, sorted(advisors), overview=True))
-    parts.append(
-        "[session-init] overview of every advisor, no session was opened: "
-        "/conclave:start runs session_init.py --advisor <id>"
-    )
     return "\n".join(parts)
 
 

@@ -205,7 +205,6 @@ def test_the_scan_reaches_the_documents_that_point_into_the_table() -> None:
     sources = {where for where, _, _ in refs}
     for expected in (
         "commands/processing.md",
-        "commands/start.md",
         "skills/advisor-contracts/references/state-report.md",
         "skills/advisor-contracts/references/output-discipline.md",
         "skills/advisor-contracts/references/output-formatting.md",
@@ -216,17 +215,17 @@ def test_the_scan_reaches_the_documents_that_point_into_the_table() -> None:
 def test_the_name_check_has_live_subjects_and_they_all_agree() -> None:
     """The check above is satisfied by finding nothing. This says it finds something.
 
-    Four pairs across three documents were measured. If a rewording drops that to zero the
+    Three pairs across two documents were measured (four before `commands/start.md` stopped pointing
+    into the table, spec 125). If a rewording drops that to zero the
     check silently stops guarding, which is the exact shape of the defect #315 closed — a rule
     that reads as enforced and enforces nothing. Both of the ways this number was lost during
     development were real and quiet: excluding every table row rather than only slot-defining
     ones, and a name hard-wrapped across a line break.
     """
     claims = _name_claims()
-    assert len(claims) >= 4, f"only {len(claims)} name/number pairs found; 4 were measured"
+    assert len(claims) >= 3, f"only {len(claims)} name/number pairs found; 3 were measured"
     assert {where for where, _, _, _ in claims} >= {
         "commands/processing.md",
-        "commands/start.md",
         "skills/advisor-contracts/references/state-report.md",
     }
 

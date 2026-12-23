@@ -1,7 +1,7 @@
 ---
 contract: question-shape
 version: 1.0.0
-appliers: [team.start, team.processing]
+appliers: [team.start]
 propagation: hire-template
 stages: [clarify, design]
 tiers: [quick, work]

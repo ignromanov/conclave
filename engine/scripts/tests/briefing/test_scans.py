@@ -198,12 +198,12 @@ class TestQueue:
         ctx = make_ctx(tmp_path)
         items = [
             {"number": 42, "title": "Fix the thing", "labels": [{"name": "p1"}]},
-            {"number": 43, "title": "Another issue", "labels": []},
+            {"number": 43, "title": "Another issue", "labels": [{"name": "p0"}]},
         ]
         _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items)
         result = queue.build(ctx)
         assert "- #42 | Fix the thing | p1" in result
-        assert "- #43 | Another issue | " in result
+        assert "- #43 | Another issue | p0" in result
 
     def test_empty_items_returns_placeholder(self, tmp_path):
         ctx = make_ctx(tmp_path)

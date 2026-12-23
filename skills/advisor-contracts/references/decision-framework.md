@@ -1,6 +1,6 @@
 ---
 contract: decision-framework
-appliers: [team.start]
+appliers: [team.processing]
 version: 1.0.0
 propagation: hire-template
 stages: [design]

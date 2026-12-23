@@ -31,15 +31,16 @@ sentences feed the next session as priors.
    the fallback when it addresses nobody hired),
    reflexion extract (last 3 session frontmatter `reflexion:` fields injected as priors),
    overlay scan, feedback cadence check.
-2. Reads `agent-memory/advisors/briefings/<advisor>.md` + `agent-memory/hot.md` into context.
-3. Detects tier (Quick / Feature / Epic), presents the ▍-framed session-start block,
-   confirms via `AskUserQuestion`.
+2. Reads `agent-memory/advisors/briefings/<advisor>.md` into context.
+3. Shows a short card (queue counts, unfinished work, new operator notes), offers up to three
+   tasks and asks via `AskUserQuestion`. The contracts load later, in `/team.processing`.
 
 ```
 /team.processing
 ```
 
-Mode detection, skill chain routing (e.g. brainstorming → writing-plans for a feature;
+Runs once the task is known. Loads the contracts and `agent-memory/hot.md`, then: mode and tier
+detection, GitHub issue match, branch audit, skill chain routing (e.g. brainstorming → writing-plans for a feature;
 systematic-debugging for a bug fix). Creates TaskList entries including
 `/team.done` as the final mandatory task.
 

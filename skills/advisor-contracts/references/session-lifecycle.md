@@ -1,7 +1,7 @@
 ---
 contract: session-lifecycle
 version: 1.1.0
-appliers: [team.start, team.done]
+appliers: [team.processing, team.done]
 propagation: hire-template
 stages: [clarify, design, implement, verify, deliver]
 tiers: [quick, work]
@@ -12,8 +12,8 @@ last_reviewed: "2026-12-23"
 
 # Session lifecycle (default)
 
-**start → work → done**, with a handoff when work is incomplete. `/conclave:start` and
-`/conclave:done` carry the steps; this contract carries what holds between them. Per-advisor
+**start → processing → work → done**, with a handoff when work is incomplete. Those three commands
+carry the steps; this contract carries what holds between them. Per-advisor
 overlays live at `skills/team.<id>/contracts/session-lifecycle.md`.
 
 ## During the session

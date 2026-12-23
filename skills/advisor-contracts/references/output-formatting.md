@@ -1,6 +1,6 @@
 ---
 type: contract
-appliers: [all advisors, team.start, team.done]
+appliers: [all advisors, team.processing, team.done]
 name: output-formatting
 schema_version: 5.0
 stages: [clarify, design, implement, verify, deliver]

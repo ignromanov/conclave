@@ -18,7 +18,9 @@ record with this advisor's `advisor:` field.
 
 ## Steps
 
-0. **Preflight**: `python -m engine doctor --advisor <id> --fix` checks the DATA root and advisor id,
+0. **Preflight**: read `agent-data-policy.md`, `session-lifecycle.md` and `output-formatting.md` beside this
+   file; this protocol writes and commits, and start did not load them.
+   `python -m engine doctor --advisor <id> --fix` checks the DATA root and advisor id,
    and seeds a missing `hot.md` skeleton so that step 3 cannot crash.
 1. **Introduce the advisor**: role, language, philosophy, tone.
 2. **Load prompts**: Discovery Interview hints from the advisor's metadata.

@@ -69,7 +69,7 @@ _ARCHIVE_TEMPLATE = """\
 _TEMPLATE = """\
 # Hot — live memory
 
-> ≤500 words. Only scripts write here; every section only grows except Now, which drains as sessions close. Compaction on overflow. Read at /team.start, written at /team.done + on file-decision/mention.
+> ≤500 words. Only scripts write here; every section only grows except Now, which drains as sessions close. Compaction on overflow. Read at /team.processing, written at /team.done + on file-decision/mention.
 
 ## Now
 

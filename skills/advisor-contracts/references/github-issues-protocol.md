@@ -1,7 +1,7 @@
 ---
 contract: github-issues-protocol
 version: 1.2.0
-appliers: [team.start, team.done]
+appliers: [team.processing, team.done]
 propagation: hire-template
 stages: [clarify, design, implement, deliver]
 tiers: [quick, work]

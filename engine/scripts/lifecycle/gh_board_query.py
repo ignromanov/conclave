@@ -1,7 +1,7 @@
 """gh-board-query.py — GitHub project board query helper (Phase 4, spec 085).
 
 Replaces two inline Python heredocs:
-  - team.start Step 3b  → --mode advisor-open --advisor <slug>
+  - team.processing Step 2 → --mode advisor-open --advisor <slug>
   - github-issues-protocol.md L192-204 board-audit → --mode missing-fields
 
 Project board number + owner are read from roster.yaml (github.board_number,

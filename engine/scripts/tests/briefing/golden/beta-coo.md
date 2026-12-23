@@ -25,6 +25,8 @@ Beta owns delivery.
 
 ## My open queue
 
+1 open: 1 p0
+
 - synthetic#202 | Delivery is on fire | bug p0 advisor:beta-coo
 
 ## Global p0 blockers
@@ -74,10 +76,6 @@ _(+1 open handoff(s) for other advisors)_
 - broken (1) — verify: target is gone — repoint or drop it
   › .claude/plans/harness-plan.md
 
-## Closeability hints
-
-_(no agent-infra closeability hints)_
-
 ## Code-repo awareness
 
 _(no code repo — the DATA root is not inside a git repository)_
@@ -104,4 +102,4 @@ LIMIT 5
 ```
 <!-- LIVE:END -->
 
-> **Live context**: see `<INSTANCE>/agent-memory/hot.md` (loaded by team.start)
+> **Live context**: see `<INSTANCE>/agent-memory/hot.md` (loaded by team.processing)

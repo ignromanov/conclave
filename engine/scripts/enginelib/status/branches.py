@@ -1,6 +1,6 @@
 """status/branches.py — the branch × PR-state join. I/O-free, pure.
 
-`/conclave:start` Step 4 specifies this join in bash and states, in the table itself,
+`/conclave:processing` Step 3 specifies this join in bash and states, in the table itself,
 where it runs out of evidence:
 
     | >0 | merged | **Look before removing.** Either commits landed *after* the merge
@@ -76,7 +76,7 @@ Disposition = Literal[
 ]
 
 # Dispositions the operator can leave alone. Everything else is residue, risk, or a
-# question. `fresh_start` is here because Step 4 puts it there explicitly ("keep"), and
+# question. `fresh_start` is here because that step puts it there explicitly ("keep"), and
 # `in_flight` because an open PR is the one state this projection must never disturb.
 _QUIET: frozenset[str] = frozenset({"in_flight", "fresh_start"})
 

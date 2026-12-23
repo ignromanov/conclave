@@ -76,17 +76,21 @@ SEARCH_LIMIT = 200
 
 
 def search_issues(advisor: str, repos: list[str]) -> str:
+    return search_open_by_label(advisor_label(advisor), repos)
+
+
+def search_open_by_label(label: str, repos: list[str]) -> str:
     # TRIPWIRE — sole `gh search issues` call site (lifecycle gh snapshot).
     # Fail-closed on privacy: scope by explicit --repo slugs, NEVER account-wide
     # (--owner). An empty repo list is a caller bug — refuse rather than leak
     # every repo the account owns into this instance's memory tree (#50).
     if not repos:
-        raise ValueError("search_issues requires at least one repo scope (privacy)")
+        raise ValueError("search_open_by_label requires at least one repo scope (privacy)")
     repo_args = [arg for repo in repos for arg in ("--repo", repo)]
     return _run_gh([
         "search", "issues",
         *repo_args,
-        "--label", advisor_label(advisor),
+        "--label", label,
         "--state", "open",
         # updatedAt is gh's own field name and the one queue.py's issue-age enrichment
         # (spec 084 #8) renders from. It was never requested, so the suffix has never
