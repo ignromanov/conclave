@@ -19,6 +19,8 @@ from evals.fixture import (
     find_real_path_carriers,
 )
 
+pytestmark = pytest.mark.heavy
+
 # [0]=evals [1]=tests [2]=scripts [3]=engine [4]=repo root
 REPO = pathlib.Path(__file__).resolve().parents[4]
 

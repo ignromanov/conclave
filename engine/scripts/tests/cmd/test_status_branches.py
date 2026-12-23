@@ -23,6 +23,8 @@ from enginelib.status.branches import PullRequest
 from enginelib.status.model import Absent, Count
 from enginelib.status.words import say
 
+pytestmark = pytest.mark.heavy
+
 GIT = ["git", "-c", "user.email=t@conclave", "-c", "user.name=t"]
 
 
