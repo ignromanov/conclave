@@ -404,7 +404,7 @@ const lapels = (x, by, fill, wide = 0) => both(path('M109.4,113 C104,117 101.4,1
 const shirtFront = (x, by, fill) => path('M109.6,114 L120,' + by + ' L130.4,114Z', fill, x.ink, 1.4);
 const flap = (x, cx, y, w, c) => path('M' + f(cx - w / 2) + ',' + y + ' h' + w + ' v5 q' + f(-w / 2) + ',2.6 ' + -w + ',0Z', c, seam(x, c), 1.3);
 const patch = (x, cx, y, w, h, c) => path('M' + f(cx - w / 2) + ',' + y + ' h' + w + ' v' + h + ' q' + f(-w / 2) + ',3 ' + -w + ',0Z', c, seam(x, c), 1.4) + line('M' + f(cx - w / 2) + ',' + f(y + 4) + ' h' + w, seam(x, c), 1.1);
-const coatHem = (x) => ({ d: torso(x.b, 262, x.b.hip + 10, 3), hx: x.b.hip + 10 });
+const coatHem = (x) => ({ d: torso(x.b, 262, x.b.hip + 13, 3), hx: x.b.hip + 13 });
 
 const OUTFITS = {
   'chore-jacket': (x) => {
@@ -517,11 +517,13 @@ const legCenter = (x) => 105 - x.b.leg;
 // Each leg leans from the hip, which gives every state its own weight shift.
 const lean = (dx, inner) => g(inner, 'transform="matrix(1 0 ' + f3(dx / 126) + ' 1 ' + f((-208 * dx) / 126) + ' 0)"');
 const f3 = (n) => String(Math.round(n * 1000) / 1000);
+// Outer edge from the waist to the hip: at the waistband no wider than a tucked shirt, full width only below a jacket's hem.
+const hipLine = (x, h) => f(121 - x.b.wa) + ',204 C' + f(120.5 - x.b.wa) + ',216 ' + f(120 - h) + ',227 ' + f(120 - h) + ',243';
 const legs = (x, one) => lean(x.stance[0], one) + lean(x.stance[1], flip(one));
 function trousers(x, o) {
   const c = legCenter(x), h = x.b.hip + (o.ease || 0), P = o.color || x.pants, k = seam(x, P);
   const hem = o.hem || 319, t = o.half, kn = o.knee || t + 1.6;
-  const leg = 'M120.6,204 L' + f(120 - h) + ',204 C' + f(119 - h) + ',226 ' + f(c - kn) + ',246 ' + f(c - kn) + ',266 L' + f(c - t) + ',' + hem + ' Q' + c + ',' + (hem + 2) + ' ' + f(c + t) + ',' + (hem - 0.6) + ' L' + f(Math.min(118.4, c + kn)) + ',266 Q' + f(Math.min(119, c + kn + 1)) + ',246 120.6,235Z';
+  const leg = 'M120.6,204 L' + hipLine(x, h) + ' C' + f(120 - h) + ',249 ' + f(c - kn) + ',254 ' + f(c - kn) + ',266 L' + f(c - t) + ',' + hem + ' Q' + c + ',' + (hem + 2) + ' ' + f(c + t) + ',' + (hem - 0.6) + ' L' + f(Math.min(118.4, c + kn)) + ',266 Q' + f(Math.min(119, c + kn + 1)) + ',246 120.6,235Z';
   const shade = 'M' + f(c + 2) + ',240 Q' + f(c + 1) + ',280 ' + f(c + 1) + ',' + hem + ' L' + f(c + t) + ',' + hem + ' L' + f(Math.min(118.4, c + kn)) + ',266 L120,236Z';
   const one = path(leg, P, x.ink, 2) + halftone(x, shade, true) + (o.detail ? o.detail(c, t, k, P) : '');
   return legs(x, one) + line('M120,212 V232', k, 1.4);
@@ -530,11 +532,11 @@ const shins = (x, color, y = 270) => legs(x, path('M' + f(legCenter(x) - 6) + ',
 
 const BOTTOMS = {
   'straight-pants': (x) => ({ front: trousers(x, { half: 8.6, detail: (c, _t, k) => line('M' + f(c - 1) + ',262 L' + c + ',312', k, 1) }) }),
-  'pleated-trousers': (x) => ({ front: trousers(x, { half: 7.6, knee: 12, ease: 2.5, hem: 314, detail: (c, t, k, P) => line('M' + f(c + 1) + ',212 Q' + f(c - 1) + ',250 ' + c + ',312 M' + f(c - 6) + ',212 L' + f(c - 5) + ',230 M' + f(c + 7) + ',212 L' + f(c + 5) + ',228', k, 1.2) + path('M' + f(c - t - 0.6) + ',308.6 H' + f(c + t + 0.4) + ' V315 H' + f(c - t - 0.4) + 'Z', mix(P, PAPER, 0.12), x.ink, 1.5) }) }),
+  'pleated-trousers': (x) => ({ front: trousers(x, { half: 7.6, knee: 12, ease: 2.5, hem: 314, detail: (c, t, k, P) => line('M' + f(c + 1) + ',212 Q' + f(c - 1) + ',250 ' + c + ',312 M' + f(c - 3.6) + ',214 L' + f(c - 4.4) + ',230 M' + f(c + 7) + ',212 L' + f(c + 5) + ',228', k, 1.2) + path('M' + f(c - t - 0.6) + ',308.6 H' + f(c + t + 0.4) + ' V315 H' + f(c - t - 0.4) + 'Z', mix(P, PAPER, 0.12), x.ink, 1.5) }) }),
   'wide-culottes': (x) => ({ back: shins(x, x.secondary), front: trousers(x, { half: 17, knee: 16, ease: 3, hem: 289, detail: (c, _t, k) => line('M' + f(c - 9) + ',232 L' + f(c - 11) + ',286 M' + f(c) + ',224 L' + f(c - 1) + ',287 M' + f(c + 7) + ',250 L' + f(c + 8) + ',286', k, 1.2) }) }),
   'midi-skirt': (x) => {
     const h = x.b.hip, P = x.pants, k = seam(x, P);
-    const d = 'M' + f(120 - h) + ',204 C' + f(119 - h) + ',226 ' + f(112 - h) + ',256 ' + f(108 - h) + ',284 Q' + f(116 - h) + ',290 ' + f(124 - h) + ',287 Q120,293 ' + f(116 + h) + ',287 Q' + f(124 + h) + ',290 ' + f(132 + h) + ',284 C' + f(128 + h) + ',256 ' + f(121 + h) + ',226 ' + f(120 + h) + ',204Z';
+    const d = 'M' + hipLine(x, h) + ' C' + f(119 - h) + ',254 ' + f(111 - h) + ',270 ' + f(108 - h) + ',284 Q' + f(116 - h) + ',290 ' + f(124 - h) + ',287 Q120,293 ' + f(116 + h) + ',287 Q' + f(124 + h) + ',290 ' + f(132 + h) + ',284 C' + f(129 + h) + ',270 ' + f(121 + h) + ',254 ' + f(120 + h) + ',243 C' + f(120 + h) + ',227 ' + f(119.5 + x.b.wa) + ',216 ' + f(119 + x.b.wa) + ',204Z';
     return { back: shins(x, mix(x.pants, x.skin, 0.22)), front: path(d, P, x.ink, 2) + halftone(x, 'M126,208 L132,290 Q' + f(116 + h) + ',290 ' + f(132 + h) + ',284 C' + f(128 + h) + ',256 ' + f(121 + h) + ',226 ' + f(120 + h) + ',204Z', true) + line([-0.75, -0.42, -0.1, 0.25, 0.58, 0.86].map((t) => 'M' + f(120 + t * h * 0.8) + ',214 L' + f(120 + t * (h + 11)) + ',286').join(' '), k, 1.2) };
   },
   'cargo-pants': (x) => ({ front: trousers(x, { half: 9.4, knee: 13, ease: 3, hem: 311, detail: (c, t, k, P) => path('M' + f(c - 14) + ',250 h13 v19 q-6,2 -12.4,0Z', mix(P, PAPER, 0.1), k, 1.4) + path('M' + f(c - 14.6) + ',249 h14 v6 h-14Z', mix(P, PAPER, 0.16), k, 1.3) + dot(c - 7.6, 252.6, 1.2, x.secondary) + line('M' + f(c - 7) + ',284 q6,4 13,2 M' + f(c - 6) + ',298 q6,3 11,1', k, 1.2) + path('M' + f(c - t + 0.6) + ',306 h' + f(t * 2 - 1.6) + ' v6 h' + f(-t * 2 + 1.6) + 'Z', mix(P, x.ink, 0.3), x.ink, 1.5) }) }),
@@ -720,7 +722,7 @@ export function renderModularSvg(input, stateName = 'working', uidRaw = 'svg1', 
   const defs = '<defs>' + dots('-dots-a', 4, 0.8, clothDot, 0.2, 35) + dots('-dots-b', 3.4, 0.95, clothDot, 0.3, 35) + dots('-dots-skin', 2.8, 0.7, mix(skin, ink, 0.6), 0.42, 20) + dots('-stubble', 2.1, 0.62, contrast(x.hair, skin) < 2.2 ? mix(x.hair, ink, 0.6) : x.hair, 0.75, 28) +
     flat('-plate-a', accent) + flat('-plate-b', secondary) +
     '<filter id="' + uid + '-cutout" ' + region + '><feMorphology in="SourceAlpha" operator="dilate" radius="4" result="fat"/><feGaussianBlur in="fat" stdDeviation="1.1" result="soft"/><feComponentTransfer in="soft" result="edge"><feFuncA type="linear" slope="9" intercept="-3.6"/></feComponentTransfer><feFlood flood-color="' + PAPER + '"/><feComposite in2="edge" operator="in" result="paper"/><feDropShadow in="paper" dx="1.6" dy="2.6" stdDeviation="2" flood-color="#3a2f22" flood-opacity=".3" result="lifted"/><feMerge><feMergeNode in="lifted"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-    (state === 'offline' ? '<filter id="' + uid + '-mute"><feColorMatrix type="saturate" values=".28"/><feComponentTransfer><feFuncR type="linear" slope=".72" intercept=".22"/><feFuncG type="linear" slope=".72" intercept=".21"/><feFuncB type="linear" slope=".72" intercept=".19"/></feComponentTransfer></filter>' : '') +
+    (state === 'offline' ? '<filter id="' + uid + '-mute" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values=".2"/><feComponentTransfer><feFuncA type="linear" slope=".88"/></feComponentTransfer></filter>' : '') +
     x.defs.join('') + '</defs>';
   const plate = (id, dx, dy) => '<use href="#' + uid + '-figure" transform="translate(' + dx + ',' + dy + ')" opacity=".22" filter="url(#' + uid + id + ')"/>';
 

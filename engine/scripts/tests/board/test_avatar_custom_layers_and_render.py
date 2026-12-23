@@ -4,12 +4,15 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
 
+from engine.avatar_render import rasterize_svg_to_png, render_base_svg1
 from enginelib.board.avatar import has_valid_raster_magic
 from enginelib.board.avatar_compose import (
     add_calibration_grid,
@@ -190,3 +193,66 @@ def test_cli_avatar_render_single_grid_and_contact_sheet_png(tmp_path: Path) -> 
     assert out_png.is_file()
     assert has_valid_raster_magic(out_png)
     assert out_png.stat().st_size > 2000
+
+
+def _pixel(png: bytes, x: int, y: int) -> tuple[int, ...]:
+    """One pixel, laid on white, of the 8-bit RGB(A) PNG that resvg and rsvg-convert write.
+
+    rsvg-convert leaves the paper edge around the figure transparent; resvg paints it.
+    """
+    pos, data, width, channels = 8, b"", 0, 0
+    while pos < len(png):
+        size, kind = struct.unpack(">I4s", png[pos : pos + 8])
+        body = png[pos + 8 : pos + 8 + size]
+        if kind == b"IHDR":
+            width, _height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", body)
+            assert (depth, interlace) == (8, 0) and color in (2, 6)
+            channels = 4 if color == 6 else 3
+        elif kind == b"IDAT":
+            data += body
+        pos += size + 12
+    raw, stride = zlib.decompress(data), width * channels
+    prev = bytearray(stride)
+    for row in range(y + 1):
+        start = row * (stride + 1)
+        mode, line = raw[start], bytearray(raw[start + 1 : start + 1 + stride])
+        for i in range(stride):
+            a = line[i - channels] if i >= channels else 0
+            b, c = prev[i], prev[i - channels] if i >= channels else 0
+            p = a + b - c
+            paeth = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
+            line[i] = (line[i] + (0, a, b, (a + b) // 2, paeth)[mode]) & 255
+        prev = line
+    alpha = prev[x * channels + 3] if channels == 4 else 255
+    return tuple(255 - (255 - v) * alpha // 255 for v in prev[x * channels : x * channels + 3])
+
+
+def _contrast(one: tuple[int, ...], two: tuple[int, ...]) -> float:
+    def luminance(rgb: tuple[int, ...]) -> float:
+        lin = [v / 3294.6 if v <= 10 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in rgb]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    high, low = sorted((luminance(one), luminance(two)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_offline_figure_keeps_a_dark_face_apart_from_the_paper(tmp_path: Path) -> None:
+    if not any(map(shutil.which, ("resvg", "rsvg-convert"))):
+        pytest.skip("no resvg or rsvg-convert on this machine: nothing was rendered")
+    svg = render_base_svg1({"hair": "bald", "skin": "#8a5638"}, "offline", "t")
+    png, _backend = rasterize_svg_to_png(svg, tmp_path / "offline.png", scale=1)
+    forehead = _pixel(png.read_bytes(), 116, 68)
+    paper = (255, 253, 249)
+    assert _contrast(forehead, paper) >= 4, f"the face is washed out: {forehead}"
+
+
+@pytest.mark.parametrize("bottoms", ["wide-culottes", "pleated-trousers", "cargo-pants", "midi-skirt"])
+def test_bottoms_are_no_wider_than_the_shirt_at_the_waist(tmp_path: Path, bottoms: str) -> None:
+    if not any(map(shutil.which, ("resvg", "rsvg-convert"))):
+        pytest.skip("no resvg or rsvg-convert on this machine: nothing was rendered")
+    recipe = {"body_build": "slim", "outfit": "turtleneck", "bottoms": bottoms, "pants": "#ff00ff"}
+    svg = render_base_svg1(recipe, "eureka", "t")  # the left arm is up, so nothing hides the waist
+    png, _backend = rasterize_svg_to_png(svg, tmp_path / "waist.png", scale=1)
+    beside_the_shirt = _pixel(png.read_bytes(), 98, 206)
+    # Paper under the tinted print shadow is 174 or more; cloth and its outline are 34 or less.
+    assert min(beside_the_shirt) > 120, f"cloth sticks out past the shirt: {beside_the_shirt}"
