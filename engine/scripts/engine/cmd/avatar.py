@@ -20,6 +20,7 @@ from enginelib.board.models import (
     AvatarRef,
     CustomLayerSpec,
 )
+from enginelib.board.motion import motion_errors
 from enginelib.board.personality_avatar import (
     find_avatar_yaml_path,
     find_personality_path,
@@ -179,7 +180,7 @@ def _layer_add(args: Any) -> int:
     else:
         raise ValueError("pass --file <path> or --stdin (heredoc <<'EOF')")
 
-    errs = validate_custom_layer_svg(svg_text)
+    errs = validate_custom_layer_svg(svg_text) or motion_errors(svg_text)
     if errs:
         raise ValueError("invalid custom SVG layer: " + "; ".join(errs))
 

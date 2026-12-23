@@ -1,0 +1,100 @@
+/* Motion of the board. Everything that repeats means "alive now"; everything else plays once, as an answer to an event. */
+:root{--ease-out:cubic-bezier(.23,1,.32,1);--ease-in-out:cubic-bezier(.77,0,.175,1)}
+/* What only an event or a gesture shows is not on the board at rest, whether or not anything may move. */
+[data-do=alert],[data-do=fall],[data-do=smoke],[data-do=cast]{opacity:0}
+
+/* 1. Hands: a press and a lifted note answer at once. */
+.live .sheet{transition:transform 160ms var(--ease-out),box-shadow 160ms var(--ease-out)}
+.live .item:active .sheet{transform:scale(.985)}
+.live .item.drag .sheet{transform:scale(1.025)}
+.btn{transition:transform 140ms var(--ease-out)}
+.btn:active{transform:scale(.97)}
+
+@media(prefers-reduced-motion:no-preference){
+  /* 2. A note somebody has just hung. */
+  .live .item.new :is(.sheet,.drawing){animation:hang 260ms var(--ease-out)}
+  /* 3. A state has changed: the figure hops once. */
+  .live .fig.changed{animation:hop 420ms var(--ease-out)}
+  /* 4. Somebody has started to wait for the operator: the theme's own mark plays once. */
+  .live.calls [data-do=alert]{animation:sweep 1100ms var(--ease-in-out) 200ms both}
+  /* 5. At work now. The only endless motion on the board. */
+  .live .actor.busy .fig>*{transform-origin:50% 100%;animation:breathe 1.9s ease-in-out infinite alternate;animation-delay:var(--phase,0s)}
+}
+@media(prefers-reduced-motion:reduce){
+  .live .item:active .sheet,.live .item.drag .sheet,.btn:active{transform:none}
+  .live .item.new :is(.sheet,.drawing){animation:appear 200ms ease}
+}
+/* No connection, or the reader's own switch: nothing claims to be alive. */
+.still *,.still{animation:none!important;transition:none!important}
+
+@keyframes hang{from{opacity:0;transform:translateY(-14px) rotate(-2.5deg) scale(1.04)}}
+@keyframes appear{from{opacity:0}}
+@keyframes hop{35%{transform:translateY(-5%)}}
+@keyframes sweep{0%{opacity:0;transform:translateX(-100%)}15%,85%{opacity:1}100%{opacity:0;transform:translateX(100%)}}
+@keyframes breathe{to{transform:scaleY(1.016)}}
+[data-do=alert]{transform-box:fill-box}
+
+/* Gestures. A drawing only names its parts: <g id="do-wave-1" transform-origin="178 178">;
+   sanitize.ts turns the exact name into data-do. What a name does and how often is decided
+   here and in motion.js, so every figure keeps one rhythm.
+   Layer 1, all the time: breathing (above) and eyelids. Layer 2, now and then: one small habit. Layer 3, rarely: the figure's own work. */
+@media(prefers-reduced-motion:no-preference){
+  .live .actor:is(.busy,.waits) [data-do=blink]{animation:blink 5.3s ease-in-out var(--phase,0s) infinite}
+  .live .actor:is(.busy,.waits) [data-do=lid]{animation:lid 4.7s ease-in-out var(--phase,0s) infinite}
+
+  .live .mv-look [data-do=look]{animation:look 2.8s var(--ease-in-out)}
+  .live .mv-nod [data-do=nod]{animation:nod 2.8s ease-in-out}
+  .live .mv-twitch [data-do=twitch-l]{animation:twitch 1s ease-in-out}
+  .live .mv-twitch [data-do=twitch-r]{animation:twitch 1s ease-in-out .12s reverse}
+  .live .mv-sway [data-do=sway]{animation:sway 2.6s ease-in-out}
+  .live .mv-swing [data-do=swing]{animation:swing 2.4s ease-in-out}
+
+  .live .mv-work [data-do=wave]{animation:wave 2s ease-in-out}
+  .live .mv-work [data-do=snip]{animation:snip 2s ease-in-out}
+  .live .mv-work [data-do=snipback]{animation:snipback 2s ease-in-out}
+  .live .mv-work [data-do=scan]{animation:scan 3.4s ease-in-out}
+  .live .mv-work [data-do=rock]{animation:rock 3.4s ease-in-out}
+  .live .mv-work [data-do=level]{animation:rock 3.4s ease-in-out;--s:-1}
+  .live .mv-work [data-do=write]{animation:write 3.4s ease-in-out}
+  .live .mv-work [data-do=lean]{animation:lean 3.3s ease-in-out}
+  .live .mv-work [data-do=strike]{animation:strike 3.3s ease-in-out}
+  .live .mv-work [data-do=draw]{stroke-dasharray:1 2;animation:draw 3.3s linear}
+  .live .mv-work [data-do=fall]{animation:fall 2.2s ease-in-out 1.2s}
+
+  /* Things in the backdrop: <g id="thing-gull"> with the same named parts inside. They live only while somebody is at work. */
+  .live:has(.actor.busy) .backdrop [data-do=flicker]{animation:flicker 1.7s ease-in-out infinite alternate}
+  .live:has(.actor.busy) .backdrop [data-do=flicker][id$="-2"]{animation-duration:2.3s}
+  .live:has(.actor.busy) .backdrop [data-do=blink]{animation:blink 6.1s ease-in-out infinite}
+  .live .mv-work [data-do=flap]{animation:flap 1.7s ease-in-out}
+  /* Events of the hall: a new note is a ballot in the urn, finished work is white smoke. */
+  .live .mv-cast [data-do=cast]{animation:cast 1100ms cubic-bezier(.5,0,.75,.6)}
+  .live .mv-smoke [data-do=smoke]{animation:smoke 3.2s ease-out both}
+  .live .mv-smoke [data-do=smoke][id$="-2"]{animation-delay:.5s}
+  .live .mv-smoke [data-do=smoke][id$="-3"]{animation-delay:1s}
+
+  /* On an event, not on a clock: whoever starts to wait taps a foot once, together with the hop. */
+  .live .actor.waits .fig.changed [data-do=tap]{animation:tap 1200ms ease-in-out 420ms}
+}
+@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.08)}}
+@keyframes lid{0%,94%,100%{transform:scaleY(1)}96%,97.5%{transform:scaleY(2.75)}}
+@keyframes look{0%,100%{transform:translateX(0)}20%,78%{transform:translateX(-4px)}}
+@keyframes nod{0%,100%{transform:rotate(0)}25%,55%{transform:rotate(4deg)}78%{transform:rotate(-1.5deg)}}
+@keyframes twitch{0%,100%{transform:rotate(0)}25%{transform:rotate(-13deg)}48%{transform:rotate(4deg)}70%{transform:rotate(-8deg)}}
+@keyframes sway{0%,100%{transform:rotate(0)}35%{transform:rotate(3.5deg)}70%{transform:rotate(-1.5deg)}}
+@keyframes swing{0%,100%{transform:rotate(0)}35%{transform:rotate(11deg)}70%{transform:rotate(-4deg)}}
+@keyframes wave{0%,100%{transform:rotate(0)}22%{transform:rotate(-13deg)}44%{transform:rotate(3deg)}68%{transform:rotate(-13deg)}}
+@keyframes snip{0%,8%,38%,52%,90%,100%{transform:rotate(0)}23%,69%{transform:rotate(17deg)}}
+@keyframes snipback{0%,8%,38%,52%,90%,100%{transform:rotate(0)}23%,69%{transform:rotate(-17deg)}}
+@keyframes scan{0%,100%{transform:rotate(0)}27%,45%{transform:rotate(15deg)}70%,82%{transform:rotate(-7deg)}}
+@keyframes fall{0%{opacity:0;transform:translate(-4px,-46px)}12%{opacity:1}45%{transform:translate(5px,-20px)}75%{opacity:1;transform:none}100%{opacity:0;transform:translate(-2px,6px)}}
+/* A tumbler: pushed, it swings back a little less each time. "level" is the same swing the other way, for what keeps the horizon. */
+@keyframes rock{0%,100%{transform:rotate(0)}14%{transform:rotate(calc(var(--s,1)*-12deg))}34%{transform:rotate(calc(var(--s,1)*9deg))}54%{transform:rotate(calc(var(--s,1)*-6deg))}72%{transform:rotate(calc(var(--s,1)*3deg))}86%{transform:rotate(calc(var(--s,1)*-1.5deg))}}
+@keyframes write{0%,55%,100%{transform:rotate(0)}62%,78%{transform:rotate(-22deg)}70%,86%{transform:rotate(12deg)}}
+@keyframes lean{0%,100%{transform:rotate(0)}25%,72%{transform:rotate(-8deg)}}
+@keyframes strike{0%,100%{transform:rotate(0)}25%,45%,65%{transform:rotate(-9deg)}35%,55%,72%{transform:rotate(-15deg)}}
+@keyframes draw{0%,27%{stroke-dashoffset:1}70%,100%{stroke-dashoffset:0}}
+@keyframes flicker{0%{transform:scale(1)}45%{transform:scale(.94,1.1)}100%{transform:scale(1.04,.9)}}
+@keyframes flap{0%,100%{transform:rotate(0)}18%,52%{transform:rotate(-38deg)}35%,70%{transform:rotate(6deg)}}
+@keyframes cast{0%{opacity:0;transform:translateY(-70px) rotate(-6deg)}20%{opacity:1}90%{opacity:1;transform:translateY(40px)}100%{opacity:0;transform:translateY(46px)}}
+@keyframes smoke{0%{opacity:0;transform:translateY(14px)}20%{opacity:.95}100%{opacity:0;transform:translate(18px,-62px)}}
+@keyframes tap{0%,33%,66%,100%{transform:rotate(0)}16%,50%,83%{transform:rotate(-13deg)}}

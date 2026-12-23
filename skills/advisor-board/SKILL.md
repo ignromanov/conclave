@@ -177,6 +177,10 @@ python3 -m engine avatar layer-remove --advisor <id> --index 1   # detaches it; 
 - **Modes:** `overlay` (on top of the layer), `under` (behind it), `replace` (instead of it). `--states a,b` limits a layer to those states.
 - **Color tokens** follow your recipe: `{{ink}}`, `{{skin}}`, `{{hair_color}}`, `{{jacket}}`, `{{shirt}}`, `{{pants}}`, `{{accent}}`, `{{secondary}}`.
 
+### Make it move
+
+On an open board the room moves the parts your drawing names: `<g id="do-wave-1" transform-origin="178 178">`. You only name them; the engine decides what a name does and when. The kit blinks by itself; layers you add to it are marked the same way. The names, the rules and the things in a backdrop: `references/motion.md`, read it when you mark a drawing.
+
 ### Look at it
 
 ```bash

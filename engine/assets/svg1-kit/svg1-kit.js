@@ -273,10 +273,11 @@ const eye = (x, cx, open, gaze) => {
   const y = 82, k = 4.7;
   const h = 4.4 * open, l = 2.4 * open;
   const r = Math.min(2.2, 1.75 * open);
-  return path('M' + f(cx - k) + ',' + f(y + 0.5) + ' Q' + f(cx) + ',' + f(y - h) + ' ' + f(cx + k) + ',' + f(y + 0.3) + ' Q' + f(cx) + ',' + f(y + l + 1.4) + ' ' + f(cx - k) + ',' + f(y + 0.5) + 'Z', PAPER) +
+  // The room closes it now and then: web/src/motion.css.
+  return '<g data-do="blink" transform-origin="' + f(cx) + ' ' + y + '">' + path('M' + f(cx - k) + ',' + f(y + 0.5) + ' Q' + f(cx) + ',' + f(y - h) + ' ' + f(cx + k) + ',' + f(y + 0.3) + ' Q' + f(cx) + ',' + f(y + l + 1.4) + ' ' + f(cx - k) + ',' + f(y + 0.5) + 'Z', PAPER) +
     '<ellipse cx="' + f(cx + gaze[0]) + '" cy="' + f(y - 0.35 * open + gaze[1] * 0.45) + '" rx="' + f(Math.min(2.05, r)) + '" ry="' + f(r) + '" fill="' + x.ink + '"/>' +
     line('M' + f(cx - k - 0.4) + ',' + f(y + 0.8) + ' Q' + f(cx) + ',' + f(y - h) + ' ' + f(cx + k + 0.4) + ',' + f(y + 0.5), x.ink, 1.9) +
-    line('M' + f(cx - 2.6) + ',' + f(y + l * 0.62 + 1.1) + ' Q' + f(cx) + ',' + f(y + l * 0.8 + 1.5) + ' ' + f(cx + 2.8) + ',' + f(y + l * 0.6 + 1), mix(x.skin, x.ink, 0.6), 0.9);
+    line('M' + f(cx - 2.6) + ',' + f(y + l * 0.62 + 1.1) + ' Q' + f(cx) + ',' + f(y + l * 0.8 + 1.5) + ' ' + f(cx + 2.8) + ',' + f(y + l * 0.6 + 1), mix(x.skin, x.ink, 0.6), 0.9) + '</g>';
 };
 const lid = (x, cx, dy) => line('M' + f(cx - 5) + ',82.4 Q' + cx + ',' + f(82.4 + dy) + ' ' + f(cx + 5) + ',82.4', x.ink, 2);
 const lip = (x) => line('M117.4,101.6 Q120.4,102.7 123.4,101.5', mix(x.skin, x.ink, 0.45), 1.1);

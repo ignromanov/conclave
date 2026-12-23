@@ -47,6 +47,23 @@ def picture_avatar(root: Path, slug: str) -> None:
     )
 
 
+def drawn_avatar(root: Path, slug: str) -> None:
+    """An avatar of one SVG pose that names two moving parts."""
+    pack = root / "agent-memory" / "advisors" / "avatars" / slug
+    pack.mkdir(parents=True)
+    (pack / "idle.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 360"><rect x="60" y="60" width="120" height="280" fill="#2b5d4e"/>'
+        '<g id="do-blink-1" transform-origin="120 120"><circle cx="120" cy="120" r="14" fill="#fff"/></g>'
+        '<g id="do-wave-1" transform-origin="180 180"><rect x="170" y="170" width="60" height="20" fill="#9e2b25"/></g></svg>',
+        encoding="utf-8",
+    )
+    (pack / "avatar.yaml").write_text("format: svg\nstates:\n  idle: idle.svg\n", encoding="utf-8")
+    memory = root / ".claude" / "skills" / f"conclave-{slug}" / "memory"
+    (memory / "avatar.yaml").write_text(
+        f"format: custom\npath: agent-memory/advisors/avatars/{slug}\n", encoding="utf-8"
+    )
+
+
 def main(home: Path) -> None:
     registry = RoomRegistry(home=home / "room")
     out = []
@@ -60,6 +77,8 @@ def main(home: Path) -> None:
         advisor(root, "sage-cto", "Sage", "Architecture")
         if name == "Beta":
             picture_avatar(root, "sage-cto")
+        else:
+            drawn_avatar(root, "sage-cto")
         entry = registry.register_project(root)
         store = BoardStore(root)
         for title, kind, body, scope, age in (

@@ -12,6 +12,7 @@ const home = mkdtempSync(join(tmpdir(), 'room-e2e-'));
 // Every root is pinned to the throwaway folder: this check must never reach the DATA of a real project.
 const env = { ...process.env, PYTHONPATH: scripts, CONCLAVE_ROOM_HOME: join(home, 'room'), CONCLAVE_AI_ROOT: join(home, 'alpha', '.conclave'), CLAUDE_PROJECT_DIR: join(home, 'alpha') };
 delete env.ADVISOR_NAME;
+env.CLAUDE_CODE_SESSION_ID = 'e2e';
 const python = (...args) => execFileSync('python3', args, { env, cwd: home, encoding: 'utf8' });
 const step = (name) => console.log('ok  ' + name);
 
@@ -223,6 +224,33 @@ try {
   await page.keyboard.press('Escape');
   await kai(alpha).waitFor();
   step('one bar leads from a board of one project to another; old stand-up links still open');
+
+  // Only somebody with a live session is shown at work.
+  python('-c', 'import sys; from enginelib.board.registry import RoomRegistry; RoomRegistry().record_session(sys.argv[1], "sage-cto", "e2e", auto_state="idle")', alpha.pid);
+  await page.locator('main [data-project="' + alpha.pid + '"]').click();
+  const sage = page.locator('.live [data-actor="sage-cto"]'), stage = page.locator('.live.stage');
+  await sage.locator('svg [data-do=wave]').waitFor();
+  const plays = (part) => sage.locator('[data-do=' + part + ']').evaluate((el) => getComputedStyle(el).animationName);
+  assert.equal(await plays('blink'), 'none');
+  python('-m', 'engine', 'board', 'state', 'working', '--advisor', 'sage-cto');
+  await page.locator('.live .busy[data-actor="sage-cto"]').waitFor({ timeout: 5000 });
+  assert.equal(await plays('blink'), 'blink');
+  await page.locator('.live .mv-work[data-actor="sage-cto"]').waitFor({ timeout: 5000 });
+  assert.equal(await plays('wave'), 'wave');
+  await view();
+  await page.getByText('Motion', { exact: true }).click();
+  assert.equal(await plays('blink'), 'none');
+  assert.equal(await stage.evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
+  await page.getByText('Motion', { exact: true }).click();
+  await page.keyboard.press('Escape');
+  assert.equal(await plays('blink'), 'blink');
+  const called = page.waitForFunction(() => document.querySelector('.live.calls .changed'), null, { timeout: 5000, polling: 50 });
+  python('-m', 'engine', 'board', 'state', 'waiting', '--advisor', 'sage-cto', '--speech', 'Which one?');
+  await called;
+  await page.waitForFunction(() => !document.querySelector('.calls, .changed'), null, { timeout: 5000 });
+  step('a figure at work moves the parts it names; a question plays once; Motion turns it all off');
+  await page.keyboard.press('Escape');
+  await kai(alpha).waitFor();
 
   await page.setViewportSize({ width: 390, height: 800 });
   await kai(alpha).click();
