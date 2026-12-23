@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
-from enginelib import paths
-from enginelib.board.registry import RoomRegistry
+from enginelib import advisors, paths
+from enginelib.board.registry import RoomRegistry, ensure_project_meta
+from enginelib.board.validators import validate_advisor_slug
 
 
 def _register(args: Any) -> int:
@@ -64,6 +66,17 @@ def _serve(args: Any) -> int:
     return 0
 
 
+def _link(args: Any) -> int:
+    args._runlog_verb = "room-link"
+    advisor = validate_advisor_slug(args.advisor or os.environ.get("ADVISOR_NAME") or "")
+    root = paths.repo_root()
+    if advisor not in advisors.with_meta(advisors.registry_advisors(root / ".claude" / "skills")):
+        raise ValueError(f"no advisor {advisor!r} in this project")
+    project_id = ensure_project_meta(root).project_id
+    print(f"http://127.0.0.1:{args.port}/#focus={project_id}/{advisor}")
+    return 0
+
+
 def register(sub: Any) -> None:
     p = sub.add_parser("room", help="Multi-team Corkboard Room commands (Spec 123).")
     vsub = p.add_subparsers(dest="room_verb", required=True)
@@ -84,6 +97,11 @@ def register(sub: Any) -> None:
     pr = vsub.add_parser("projects", help="List registered projects (teams).")
     pr.add_argument("--json", action="store_true")
     pr.set_defaults(func=_projects)
+
+    ln = vsub.add_parser("link", help="Print the address of one board, without the wall of others.")
+    ln.add_argument("--advisor", default="", help="Whose board (default: ADVISOR_NAME).")
+    ln.add_argument("--port", type=int, default=8420, help="The port `room serve` runs on.")
+    ln.set_defaults(func=_link)
 
     sv = vsub.add_parser("serve", help="Serve the local Corkboard Room on 127.0.0.1.")
     sv.add_argument("--port", type=int, default=8420)

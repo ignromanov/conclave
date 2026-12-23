@@ -19,16 +19,20 @@ _STEP = 20
 _VIEWBOX_RE = re.compile(r"viewBox\s*=\s*['\"]\s*\S+[\s,]+\S+[\s,]+([\d.]+)[\s,]+([\d.]+)")
 
 
+def drawing_height(item: BoardItem, w: float) -> float:
+    """A drawing keeps its proportions, so its width decides its height."""
+    box = _VIEWBOX_RE.search(item.body)
+    ratio = 0.6
+    if box and float(box.group(1)) > 0:
+        ratio = float(box.group(2)) / float(box.group(1))
+    return round(w * ratio + (0 if item.frame == "sticker" else 60))
+
+
 def natural_size(item: BoardItem) -> tuple[float, float]:
     """Width by kind, height estimated from the content (the browser lays text out for real)."""
     if item.kind == "sketch_svg":
         w = 200.0 if item.frame == "sticker" else 380.0
-        box = _VIEWBOX_RE.search(item.body)
-        ratio = 0.6
-        if box and float(box.group(1)) > 0:
-            ratio = float(box.group(2)) / float(box.group(1))
-        h = w * ratio + (0 if item.frame == "sticker" else 60)
-        return w, min(420.0, max(80.0, round(h)))
+        return w, min(420.0, max(80.0, drawing_height(item, w)))
     w = 290.0 if item.kind == "sticky" else 330.0
     per_line = w / 11
     texts = [item.title, *item.body.splitlines(), *(e.text for e in item.checklist or [])]

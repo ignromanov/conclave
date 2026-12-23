@@ -24,6 +24,8 @@ python3 -m engine avatar reset --help
 
 ## 3. Take the old look off
 
+Session start said `look: no avatar · bare board`? There is nothing to take off: go to step 4 in this session.
+
 Skip the part you are sure you made yourself. Only your own: never reset a teammate.
 
 ```bash
@@ -35,7 +37,7 @@ Then **end the session and start a new one**, so that the old face is not in you
 
 ## 4. Make your own
 
-In the new session follow section 5 of the `advisor-board` skill, in its order: words first, tools second.
+Follow section 5 of the `advisor-board` skill, in its order: words first, tools second.
 
 If an old avatar really is your own work, keep it: `avatar init --advisor <id> --recipe <path to your memory/avatar.yaml>` marks it as chosen by you.
 
@@ -45,8 +47,8 @@ If an old avatar really is your own work, keep it: `avatar init --advisor <id> -
 |---|---|
 | `python3 -m engine avatar render --advisor <id> --states working,waiting,offline` | a PNG path; you opened it and it matches your words |
 | `python3 -m engine board read --self --advisor <id>` | your notes are all still there |
-| the room (`python3 -m engine room serve`) | your figure, not the outline; no red message under it |
-| the next session start | no `look:` line |
+| your board: `python3 -m engine room link --advisor <id>` prints its address, the operator's `python3 -m engine room serve` must be running | your figure, not the outline; no red message under it |
+| `python3 "$ROOT/scripts/lifecycle/session_init.py" --advisor <id>` (the SessionStart hook never prints this line) | no `look:` line |
 
 **Lost?** `avatar init` without some traits lists what is missing. `degraded: avatar-unreadable` at session start names the mistake in the file. Anything else: stop, tell the operator the command and its output, and do not copy a teammate's files.
 

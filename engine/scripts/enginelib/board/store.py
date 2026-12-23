@@ -26,9 +26,11 @@ from enginelib.board.files import (
     validated,
 )
 from enginelib.board.layout import (
+    MIN_SIDE,
     SCENE_H,
     auto_place,
     check_in_frame,
+    drawing_height,
     overlap_area,
 )
 from enginelib.board.models import (
@@ -829,6 +831,8 @@ class BoardStore:
                     for k in ("x", "y", "w", "h", "rotation", "z")
                     if patch.get(k) is not None
                 }
+                if item.kind == "sketch_svg" and "w" in wanted and "h" not in wanted:
+                    wanted["h"] = max(MIN_SIDE, drawing_height(item, float(wanted["w"])))
                 rect = validated(LayoutRect, {**old.model_dump(), **wanted})
                 check_in_frame(rect, floor=self.floor)
                 pair.home(item.scope).positions[item_id] = rect
@@ -937,6 +941,14 @@ class BoardStore:
         with self._lock(key):
             session = self._read_session(key, now or utc_now())
             session.comments_seen_at = _precise_now(now)
+            self.ensure_runtime_gitignore()
+            atomic_write_json(self.session_path(key), session.model_dump(mode="json"))
+
+    def mark_project_seen(self, advisor: str, marks: list[str]) -> None:
+        key = self._key(advisor)
+        with self._lock(key):
+            session = self._read_session(key, utc_now())
+            session.project_seen = marks
             self.ensure_runtime_gitignore()
             atomic_write_json(self.session_path(key), session.model_dump(mode="json"))
 

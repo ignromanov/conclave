@@ -13,7 +13,7 @@ import yaml
 
 from enginelib import paths
 from enginelib.board import BoardStore
-from enginelib.board.avatar import validate_pack
+from enginelib.board.avatar import load_manifest, validate_pack
 from enginelib.board.avatar_compose import validate_custom_layer_svg
 from enginelib.board.models import (
     CUSTOM_LAYER_NAMES,
@@ -92,7 +92,14 @@ def _assign_custom(advisor: str, root: Path, pack_dir: Path) -> int:
         rel = str(resolved.relative_to(root.resolve()))
     except ValueError:
         rel = str(resolved)
-    ref = AvatarRef(format="custom", id=f"{advisor}-custom", path=rel, persisted=True)
+    pack = load_manifest(pack_dir)
+    ref = AvatarRef(
+        format="custom",
+        id=pack.id or f"{advisor}-custom",
+        display_name=pack.display_name or None,
+        path=rel,
+        persisted=True,
+    )
     out = write_avatar_file(advisor, root, ref)
     print(str(out))
     return 0

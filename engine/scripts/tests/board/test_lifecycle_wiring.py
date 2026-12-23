@@ -48,7 +48,7 @@ def test_session_init_exit_2_marks_working_not_error(
 
     line = session_init._sync_board_on_start("kai-cto", root, step1_code=2)
     assert line is not None
-    assert "  board:" in line
+    assert "  own-board:" in line
 
     reg = RoomRegistry(home=room_home)
     sess = reg.load().sessions[0]
