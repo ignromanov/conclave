@@ -395,13 +395,15 @@ def _step1b_resume_scan(advisor: str, root: Path) -> tuple[list[str], list[str]]
         except OSError:
             age_h = -1
         reading = record.read(path.read_bytes().decode("utf-8", errors="replace"))
-        if not reading.entries:
+        # A record holding only torn lines is a session killed mid-write: the case it exists for.
+        if not reading.entries and not reading.discarded:
             continue
         counts = record.tally(reading.entries)
+        torn = f" · torn {len(reading.discarded)}" if reading.discarded else ""
         found.append(
             f"  checkpoint: {path.name} age={age_h}h — "
             f"requested {counts.requested} · shipped {counts.shipped} "
-            f"· lost {len(counts.lost)}"
+            f"· lost {len(counts.lost)}{torn}"
         )
 
     # Handoffs addressed to this advisor. The recipient is read from the document's own

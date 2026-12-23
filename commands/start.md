@@ -67,11 +67,14 @@ session start.
    reflexion extract (last-3 sessions), overlay scan, and feedback cadence check.
    If a line starting with `  feedback:` appears in the output, triage is due — include it in
    the session-start summary and suggest running `/conclave:triage` this session.
-   If a line starting with `  memory:` appears, an auto-loaded project file has passed the
-   ceiling the instance declared for it (`knowledge.autoload_ceilings` in `roster.yaml`).
-   Include it in the session-start summary. The rotation itself is judgement work under the
-   project's own rules. `engine knowledge rotation-worklist <file>` lists the blocks that are
-   closed. It moves nothing.
+   A line starting with `  memory:` comes in two shapes. `memory: <file> is N B, P% over its
+   C B ceiling` means an auto-loaded file has passed the ceiling the instance declared for it
+   (`knowledge.autoload_ceilings` in `roster.yaml`): include it in the session-start summary.
+   Rotating it is judgement work under the project's own rules; `engine knowledge
+   rotation-worklist <file>` ranks its blocks (`candidate` = says it is closed, or cites only
+   closed work), reads ref states from GitHub unless `--offline`, and moves nothing.
+   `memory: warning — …` means the size was not measured, or a ceiling names a file no session
+   loads: report it as a warning, never as a breach.
    A `WARNING: CONCLAVE_ENGINE_ROOT points at …` line on stderr means the environment named a
    different checkout than the one the script lives in; it runs its own copy's helpers and
    tells you so (GH#187). Treat it as a signal that the hook and the tree have drifted apart.

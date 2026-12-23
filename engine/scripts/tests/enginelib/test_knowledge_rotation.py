@@ -62,3 +62,27 @@ def test_a_closed_heading_with_an_unreadable_ref_is_unknown_not_candidate():
     partial = rotation.classify(b, {102: "CLOSED"})
     assert offline.verdict == "unknown" and "heading says closed" in offline.reason
     assert partial.verdict == "unknown"
+
+
+def _only(body: str) -> rotation.Block:
+    return rotation.blocks(body)[0]
+
+
+def test_every_ref_in_a_slash_list_is_read():
+    b = _only("## Release\nshipped parts of #12/#13\n")
+    assert b.refs == (12, 13)
+    assert rotation.classify(b, {12: "CLOSED", 13: "OPEN"}).verdict == "keep"
+
+
+def test_a_pr_ref_without_a_space_is_read():
+    b = _only("## Migration shipped\nfollow-up in PR#77 still open\n")
+    assert b.refs == (77,)
+    assert rotation.classify(b, {77: "OPEN"}).verdict == "keep"
+
+
+def test_work_cited_in_another_form_is_unknown_not_closed():
+    """Nobody asked for the state of these, so a "shipped" heading must not outrank them."""
+    for cite in ("https://github.com/o/r/issues/12", "other/repo#12", "AI#12"):
+        b = _only(f"## Migration shipped\nrest is in {cite}\n")
+        assert b.refs == (), cite
+        assert rotation.classify(b, {12: "CLOSED"}).verdict == "unknown", cite

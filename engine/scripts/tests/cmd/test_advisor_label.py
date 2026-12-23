@@ -26,7 +26,9 @@ def _run(monkeypatch, *, advisor="kosmos-cxo", repos=("o/code", "o/data"), label
 
     created: list[tuple[str, str]] = []
     monkeypatch.setattr("enginelib.lifecycle.gh_fetch.resolve_repos", lambda _owner: list(repos))
-    monkeypatch.setattr("enginelib.roster.roster_get", lambda _key: "o")
+    monkeypatch.setattr(
+        "enginelib.roster.roster_get",
+        lambda k: {"github.owner": "o", "github.ai_repo": "data"}.get(k, ""))
 
     def _list(r):
         if raises:
@@ -94,23 +96,12 @@ def test_hire_protocol_invokes_the_verb():
     assert "engine advisor label" in HIRE.read_text(encoding="utf-8")
 
 
-def test_unused_data_repo_with_zero_issues_is_skipped_on_hire(monkeypatch, capsys):
-    """GH#399: engine advisor label does not create unused labels on a 0-issue DATA repo."""
-    from engine.cmd import advisor as advisor_cmd
+def test_a_data_repo_without_issues_gets_the_label_too(monkeypatch, capsys):
+    """Every new instance starts with one, and its first labelled issue must not abort (#153)."""
     from enginelib import gh
 
-    created: list[tuple[str, str]] = []
-    monkeypatch.setattr("enginelib.lifecycle.gh_fetch.resolve_repos", lambda _o: ["o/code", "o/data"])
-    monkeypatch.setattr(
-        "enginelib.roster.roster_get",
-        lambda k: {"github.owner": "o", "github.ai_repo": "data"}.get(k, ""),
-    )
-    monkeypatch.setattr(gh, "list_labels", lambda _r: [])
     monkeypatch.setattr(gh, "has_any_issues", lambda _r: False)
-    monkeypatch.setattr(gh, "create_label", lambda r, name: created.append((r, name)))
-
-    code = advisor_cmd._label(types.SimpleNamespace(id="kosmos-cxo", repo=None))
-    out = capsys.readouterr().out
+    code, created = _run(monkeypatch)
     assert code == 0
-    assert created == [("o/code", "advisor:kosmos-cxo")]
-    assert "skipped\to/data" in out
+    assert ("o/data", "advisor:kosmos-cxo") in created
+    assert "skipped" not in capsys.readouterr().out

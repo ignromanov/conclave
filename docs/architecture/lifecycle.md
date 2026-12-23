@@ -153,7 +153,7 @@ GH issues current. This is the phase that keeps the source of truth trustworthy.
 The skill runs a mandatory-then-conditional checklist. The execution order is fixed:
 
 ```
-Feedback emission → Artifact filing → Infra → Lifecycle Retrospective → Reflexion → hot.md
+Infra → Lifecycle Retrospective → Feedback emission → artifacts → Reflexion → hot.md → session close → commit
 ```
 
 ### Phase: Feedback emission (mandatory gate)

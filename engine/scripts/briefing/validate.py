@@ -22,8 +22,9 @@ from briefing.schema import PAGE_LOCATIONS, PAGE_TYPES
 # Frontmatter line thresholds (spec §3 A5, research R6b).
 _WARN_AT = 10
 _ERROR_AT = 20
-# Engine-written mentions routinely carry 10–14 fields (created/resolved metadata, refs, notes).
-_TYPE_WARN_AT: dict[str, int] = {"mention": 16}
+# The engine's own templates reach these lengths: a mention carries 10–14 fields (created/resolved
+# metadata, refs, notes), a session 11 and a decision 10 before any optional one.
+_TYPE_WARN_AT: dict[str, int] = {"mention": 16, "session": 14, "decision": 14}
 
 
 class Severity(enum.Enum):
@@ -130,10 +131,11 @@ def validate_file(path: Path) -> list[Finding]:
     except ValidationError as exc:
         for error in exc.errors():
             loc = ".".join(str(part) for part in error["loc"])
+            where = f" at '{loc}'" if loc else ""  # a whole-record rule names no field
             findings.append(Finding(
                 path=path,
                 severity=Severity.ERROR,
-                message=f"validation error at '{loc}': {error['msg']}",
+                message=f"validation error{where}: {error['msg']}",
             ))
 
     return findings

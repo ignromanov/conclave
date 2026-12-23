@@ -125,6 +125,15 @@ class TestResumeScan:
         items, _ = session_init._step1b_resume_scan("kai-cto", root)
         assert not any("checkpoint:" in i for i in items), items
 
+    def test_a_checkpoint_with_only_a_torn_line_is_interrupted_work(self, tmp_path, monkeypatch):
+        """Killed during its first append: nothing parsed, yet work was in flight."""
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "current1-aaaa")
+        root = _make_root(tmp_path)
+        path = self._checkpoint(root, "kai-cto", "earlier1")
+        path.write_text(path.read_text(encoding="utf-8") + "- [requested: half a li", encoding="utf-8")
+        items, _ = session_init._step1b_resume_scan("kai-cto", root)
+        assert any("checkpoint:" in i and "torn 1" in i for i in items), items
+
     def test_a_resume_prompt_file_is_no_longer_read(self, tmp_path, monkeypatch):
         """**A6's instrument.** Restore the `ops/specs/*/resume-prompt.md` glob from git and
         this goes red.

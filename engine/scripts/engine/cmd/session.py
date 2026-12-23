@@ -11,6 +11,7 @@ import os
 import re
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 
 _EVIDENCE_SPLIT_RE = re.compile(r",\s*(?=(?:commit|file|predicate|issue):)")
 
@@ -192,9 +193,10 @@ def _emission_gate(args) -> int:
         print("WARNING: Missing or draft emission — AC12 not satisfied:", file=sys.stderr)
         for reason in reasons:
             print(f"  {reason}", file=sys.stderr)
+        emit = Path(__file__).resolve().parents[2] / "feedback" / "feedback_emit.py"
         print(
             "Fix the review, then finalize it (this validates, then flips _draft):\n"
-            "  python3 \"${CLAUDE_PLUGIN_ROOT}/engine/scripts/feedback/feedback_emit.py\" --finalize <path>\n"
+            f"  python3 \"{emit}\" --finalize <path>\n"
             "Do not set _draft by hand — that is the bypass GH#310 closed.",
             file=sys.stderr,
         )
