@@ -940,6 +940,14 @@ class BoardStore:
             self.ensure_runtime_gitignore()
             atomic_write_json(self.session_path(key), session.model_dump(mode="json"))
 
+    def mark_project_seen(self, advisor: str, marks: list[str]) -> None:
+        key = self._key(advisor)
+        with self._lock(key):
+            session = self._read_session(key, utc_now())
+            session.project_seen = marks
+            self.ensure_runtime_gitignore()
+            atomic_write_json(self.session_path(key), session.model_dump(mode="json"))
+
     # ── state ─────────────────────────────────────────────────────────────
 
     def set_expressive_state(

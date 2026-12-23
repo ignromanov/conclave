@@ -224,6 +224,8 @@ class SessionBoard(BaseModel):
     state: SessionState
     hold: SessionState | None = None
     comments_seen_at: str | None = None
+    #: What this advisor was last shown of the project board, see `project_store.shown_marks`.
+    project_seen: list[str] = Field(default_factory=list)
     items: list[BoardItem] = Field(default_factory=list)
     positions: dict[str, LayoutRect] = Field(default_factory=dict)
 

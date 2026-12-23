@@ -26,7 +26,7 @@ from enginelib.board import (
 )
 from enginelib.board.models import FASTENER_CHOICES, FRAME_CHOICES, ITEM_FRAMES, LETTERING_CHOICES
 from enginelib.board.personality_avatar import resolve_advisor_avatar_readonly
-from enginelib.board.project_store import ProjectBoardStore, new_comments
+from enginelib.board.project_store import ProjectBoardStore, new_comments, shown_marks
 from enginelib.board.registry import RoomRegistry, read_project_meta
 from enginelib.board.state import BURST_STATES, CANONICAL_STATES, DEFAULT_BURST_TTL_SECONDS
 from enginelib.board.validators import validate_advisor_slug
@@ -492,6 +492,8 @@ def _read(args: Any) -> int:
                 print(f"- on `{it.id}` {it.title or '(untitled)'} — {_hung_by(c.by)}: {c.body}")
     if fresh:
         store.mark_comments_seen(target)
+    if args.project and caller and not view.damaged:
+        BoardStore(root).mark_project_seen(caller, shown_marks(view.items))
     return 0
 
 
@@ -615,7 +617,7 @@ def register(sub: Any) -> None:
     pl.add_argument("--z", type=int, default=None)
     pl.set_defaults(func=_place)
 
-    cm = vsub.add_parser("comment", help="Answer under an item, on any board.")
+    cm = vsub.add_parser("comment", help="Answer under an item, on any board (280 characters).")
     cm.add_argument("item_id")
     _board_args(cm)
     _body_args(cm)

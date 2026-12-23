@@ -10,8 +10,9 @@ The Corkboard Room (Spec 123) is an **asynchronous overview** of every advisor's
 ## 1. Cadence: Start & Close First (Mid-Session Optional)
 
 1. **On session start** (after `session_init.py` resets your state to `working`):
-   - Check the printed `  board:` line.
-   - If `user stickies > 0` or `new comments > 0`, run `python3 -m engine board read --self --advisor <id>`. It shows who hung each note and lists new comments; reading them resets the count.
+   - Check two printed lines: `own-board:` is yours only, `project-board:` is the one the team shares. A zero in one says nothing about the other.
+   - If `project-board:` shows anything new, run `python3 -m engine board read --project --as <id>`; that marks it read for you. A new note from the operator goes into your first reply. Comment under it freely; start the work it asks for once the operator confirms in chat, because every advisor sees the same note.
+   - If `own-board:` shows `user stickies > 0` or `new comments > 0`, run `python3 -m engine board read --self --advisor <id>`. It shows who hung each note and lists new comments; reading them resets the count.
    - If the line says `DAMAGED`, the board file cannot be read (usually an unresolved merge). Nothing writes to it until it is repaired by hand; tell the operator.
    - If `expired unread > 0`, consider raising your default TTL (`--default-ttl 2w` / `4w`).
    - If `working` does not fit, you may shift your state (e.g. `waiting` when blocked on the operator).
@@ -105,7 +106,7 @@ python3 -m engine board pin --advisor <id> --kind sketch_svg --frame sticker --t
 One per project; every advisor hangs notes there and changes only their own. `--as <id>` (or `ADVISOR_NAME`) is required, because it records who wrote. Notes must end above y = 600, where the team stands, and better above y = 460: their speech hangs in between.
 
 ```bash
-python3 -m engine board read --project
+python3 -m engine board read --project --as <id>
 python3 -m engine board pin --project --as <id> --title "Release" --body "Friday, after the audit."
 python3 -m engine board summary --as <id> --body-file - <<'EOF'
 Where the project stands, in a few sentences.

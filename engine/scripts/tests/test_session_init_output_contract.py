@@ -54,7 +54,8 @@ CONSUMED_BY_PROTOCOL = frozenset({
     "degraded",
     "memory",
     "records",
-    "board",
+    "own-board",
+    "project-board",
 })
 
 

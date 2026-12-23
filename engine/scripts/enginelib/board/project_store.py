@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -141,3 +142,45 @@ def new_comments(data_root: Path, advisor: str) -> list[tuple[BoardItem, BoardCo
         for c in it.comments
         if c.by != advisor and (seen is None or parse_iso(c.created_at) > seen)
     ]
+
+
+@dataclass(frozen=True)
+class ProjectNews:
+    """What one advisor has not been shown on the project board yet."""
+
+    total: int
+    from_operator: list[BoardItem]
+    from_advisors: list[BoardItem]
+    comments: list[tuple[BoardItem, BoardComment]]  # under the operator's notes
+
+
+def _note_mark(item: BoardItem) -> str:
+    return f"{item.id}@{item.updated_at}"
+
+
+def shown_marks(items: list[BoardItem]) -> list[str]:
+    """What a reader of `items` has seen. Marks, not a time: note times are whole seconds, so a
+    note hung right after a read would count as read. An edited note is new again."""
+    return [_note_mark(it) for it in items] + [c.id for it in items for c in it.comments]
+
+
+def project_news(data_root: Path, advisor: str, items: list[BoardItem]) -> ProjectNews:
+    """`items` of the project board against what `board read --project --as <advisor>` showed.
+
+    Comments under the advisor's own notes are left to `new_comments`, so none counts twice.
+    """
+    own = BoardStore(data_root)
+    seen = set(own._read_session(own._key(advisor), utc_now()).project_seen)
+    fresh = [it for it in items if it.by != advisor and _note_mark(it) not in seen]
+    return ProjectNews(
+        total=len(items),
+        from_operator=[it for it in fresh if it.author == "user"],
+        from_advisors=[it for it in fresh if it.author != "user"],
+        comments=[
+            (it, c)
+            for it in items
+            if it.author == "user"
+            for c in it.comments
+            if c.by != advisor and c.id not in seen
+        ],
+    )

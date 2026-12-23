@@ -768,6 +768,54 @@ def _step_damaged_records(root: Path) -> list[str]:
     return [f"  records: {len(crit)} damaged — first: {crit[0]} (all: engine audit records)"]
 
 
+_NOTES_SHOWN = 5
+_NOTE_CHARS = 300
+
+
+def _step_project_board(root: Path, advisors: list[str], *, overview: bool = False) -> list[str]:
+    """What is new on the board the project shares, with the operator's own words.
+
+    The text and not only a count: three sessions in a row read "0 user stickies", true of their
+    own board, as "the operator wrote nothing". Marks nothing as read; `board read --project` does.
+    `overview` is the hook's form: one line for the whole roster, and none when all is read.
+    """
+    try:
+        from enginelib.board.project_store import ProjectBoardStore, project_news
+        from enginelib.board.registry import read_project_meta
+
+        meta = read_project_meta(root)
+        if meta is None:
+            return []
+        items = ProjectBoardStore(root, meta.project_id).list_items(meta.project_id)
+        news = {a: project_news(root, a, items) for a in advisors}
+    except Exception as exc:  # noqa: BLE001 — a board must never cost a session start
+        return [f"  project-board: warning — could not be read ({exc})"]
+
+    unread = {it.id: it for n in news.values() for it in n.from_operator}
+    if overview:
+        if not unread:
+            return []
+        who = ", ".join(a for a, n in news.items() if n.from_operator)
+        lines = [f"  project-board: {len(unread)} from the operator, unread by {who}"]
+    else:
+        n = news[advisors[0]]
+        lines = [
+            f"  project-board: {n.total} notes · {len(n.from_operator)} new from the operator · "
+            f"{len(n.from_advisors)} new from advisors · {len(n.comments)} new comments"
+        ]
+    notes = sorted(unread.values(), key=lambda it: it.updated_at, reverse=True)
+    for it in notes[:_NOTES_SHOWN]:
+        parts = [it.title, it.body if it.kind != "sketch_svg" else "(a drawing)"]
+        parts += [entry.text for entry in it.checklist or []]
+        text = " ".join(" ".join(p for p in parts if p).split())  # one line: no forged rows
+        if len(text) > _NOTE_CHARS:
+            text = text[:_NOTE_CHARS] + "…"
+        lines.append(f"    - {it.id}, {it.updated_at[:10]}: {text}")
+    if len(notes) > _NOTES_SHOWN:
+        lines.append(f"    - and {len(notes) - _NOTES_SHOWN} more")
+    return lines
+
+
 # ---------------------------------------------------------------------------
 # Per-advisor summary builder (shared by main and render_dashboard)
 # ---------------------------------------------------------------------------
@@ -880,6 +928,11 @@ def render_dashboard(data_root: Path) -> str:
         except Exception as exc:
             parts.append(f"[session-init] advisor={advisor} ERROR: {exc}")
     parts.extend(_step_damaged_records(data_root))
+    parts.extend(_step_project_board(data_root, sorted(advisors), overview=True))
+    parts.append(
+        "[session-init] overview of every advisor, no session was opened: "
+        "/conclave:start runs session_init.py --advisor <id>"
+    )
     return "\n".join(parts)
 
 
@@ -986,6 +1039,8 @@ def main(argv: list[str] | None = None) -> int:
     board_line = _sync_board_on_start(advisor, root, step1_code)
     if board_line:
         print(board_line)
+    for line in _step_project_board(root, [advisor]):
+        print(line)
     return step1_code
 
 
@@ -1031,13 +1086,13 @@ def _sync_board_on_start(advisor: str, root: Path, step1_code: int) -> str | Non
             )
             fresh = len(new_comments(root, advisor))
         except BoardDamagedError as exc:
-            return f"  board: DAMAGED — {exc}"
+            return f"  own-board: DAMAGED — {exc}"
 
         view = store.load_merged(advisor)
         n_perm = sum(1 for it in view.items if it.scope == "permanent")
         n_sess = sum(1 for it in view.items if it.scope == "session")
         return (
-            f"  board: {n_perm} permanent · {n_sess} session · "
+            f"  own-board: {n_perm} permanent · {n_sess} session · "
             f"{view.user_sticky_count} user stickies · {fresh} new comments · "
             f"{view.expired_unread_count} expired unread"
         )
