@@ -20,6 +20,13 @@ export function translator(lang: string): T {
 const NEEDS_YOU = ['error', 'waiting', 'objecting', 'stuck'];
 export const needsYou = (s: StationState) => NEEDS_YOU.includes(s.effective_state);
 
+/** What the advisor does next: the first open line of the checklist it touched last. */
+export function nextStep(items: Item[]): string {
+  const lists = items.filter((it) => it.author === 'agent' && it.checklist?.some((e) => !e.done));
+  const last = lists.sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
+  return last?.checklist!.find((e) => !e.done)!.text ?? '';
+}
+
 const minutes = (from: number, to: number) => Math.max(0, Math.round((to - from) / 60000));
 export const ago = (iso: string, now: number) => minutes(Date.parse(iso), now);
 

@@ -307,9 +307,12 @@ class BoardStore:
 
     def _free_spot(self, pair: _Boards, item: BoardItem) -> LayoutRect:
         taken = [r for iid, r in pair.places.items() if iid != item.id]
-        return auto_place([item], self._obstacles(pair.board) + taken, floor=self.auto_floor)[
-            item.id
-        ]
+        return auto_place(
+            [item],
+            self._obstacles(pair.board) + taken,
+            floor=self.auto_floor,
+            lettering=pair.board.theme.lettering,
+        )[item.id]
 
     def _must_find(self, pair: _Boards, item_id: str) -> BoardItem:
         item = pair.find(item_id)
@@ -1137,7 +1140,11 @@ class BoardStore:
         homeless = [it for it in items if it.id not in positions]
         if homeless:
             taken = self._obstacles(pair.board) + list(pair.places.values())
-            positions.update(auto_place(homeless, taken, floor=self.auto_floor))
+            positions.update(
+                auto_place(
+                    homeless, taken, floor=self.auto_floor, lettering=pair.board.theme.lettering
+                )
+            )
         archived = sum(
             1 for ev in self._read_events(key) if ev.event in ("expired", "unpin", "user_delete")
         )

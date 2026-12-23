@@ -136,7 +136,7 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
   const last = item.comments.at(-1), more = item.comments.length - 1;
   const who = item.author === 'user' || owner.shared ? nameOf(world, owner.pid, item.by) : '';
   const hung = item.hidden_from_peers ? t('hidden') + ', ' + dates(t, item, now) : dates(t, item, now);
-  const sticker = item.frame === 'sticker', Title = owner.shared && world.team === 'all' ? 'h3' : 'h2';
+  const sticker = item.frame === 'sticker', Title = 'h2';
   return <div className={'at item' + (sticker ? ' sticker' : '') + (held ? ' drag' : '')} style={spot(place)} data-item={item.id} data-move={own ? '' : undefined}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={lost} onKeyDown={keys} onClick={click}>
     {sticker ? <><Content item={item} /><button type="button">{t('note.open', { name: item.title || t('note') })}</button></>
@@ -189,11 +189,11 @@ export function Shared({ team, live }: { team: Team; live: boolean }) {
   const world = useWorld(), { t, now, room, only, present } = world, board = wholeBoard(team);
   if (!board) return null;
   const mates = stationsOf(room, team.project_id, only), owner = sharedOwner(board), { summary } = board, items = shownItems(board, present);
-  const Name = live && world.team !== 'all' ? 'h1' : 'h2';
+  const Name = live ? 'h1' : 'div';
   const w = Math.min(400, 1540 / Math.max(mates.length, 1)), left = (SCENE.w - w * mates.length) / 2 + 8;
   return <Stage owner={owner} live={live}>
     <div className="at brief" style={spot({ x: 40, y: 48, w: 410 })}>
-      <Name className="name">{live && world.team === 'all' ? <button type="button" data-project={team.project_id} onClick={() => world.go({ team: team.project_id })}>{team.name}</button> : team.name}</Name>
+      <Name className="name">{team.name}</Name>
       <p className="sum">{summary.body || t('project.nosummary')}</p>
       {summary.body && <div className="foot"><span><b>{nameOf(world, team.project_id, summary.by)}</b>{summary.updated_at && ', ' + past(t, summary.updated_at, now)}</span></div>}
     </div>
@@ -211,6 +211,6 @@ export function Shared({ team, live }: { team: Team; live: boolean }) {
 
 export function Opener({ station: s }: { station: Station }) {
   const { t, go } = useWorld();
-  return <button className="open" type="button" data-open={stationKey(s)} onClick={() => go({ focus: stationKey(s) })}
+  return <button className="open" type="button" data-open={stationKey(s)} onClick={() => go(stationKey(s))}
     aria-label={t('board.open', { name: s.name, state: t('state.' + s.state.effective_state) })} />;
 }
