@@ -41,6 +41,8 @@ Follow section 5 of the `advisor-board` skill, in its order: words first, tools 
 
 If an old avatar really is your own work, keep it: `avatar init --advisor <id> --recipe <path to your memory/avatar.yaml>` marks it as chosen by you.
 
+A look made before drawings could move stays as it is. To let its parts move, mark them: `motion.md`.
+
 ## 5. Check
 
 | Check | Expected |

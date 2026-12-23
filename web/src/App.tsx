@@ -33,6 +33,10 @@ function firstLang(): string {
   return knownLang(new URLSearchParams(location.hash.slice(1)).get('lang') ?? kept);
 }
 
+function movesAtFirst(): boolean {
+  try { return localStorage.getItem('room-motion') !== 'off'; } catch { return true; }
+}
+
 /** The room, read again on every change the server reports and once a minute, since states age by themselves. */
 function useRoom() {
   const [room, setRoom] = useState<Room | null>(null), [readAt, setReadAt] = useState(0), [lost, setLost] = useState(false);
@@ -72,7 +76,7 @@ function useBurned(owner: Owner | null): number {
 
 export function App() {
   const { room, readAt, lost, reload } = useRoom();
-  const [place, setPlace] = useState(readPlace), [lang, setLang] = useState(firstLang), [now, setNow] = useState(Date.now);
+  const [place, setPlace] = useState(readPlace), [lang, setLang] = useState(firstLang), [now, setNow] = useState(Date.now), [moves, setMoves] = useState(movesAtFirst);
   const [dialog, setDialog] = useState<Dialog | null>(null), [problem, setProblem] = useState<Problem | null>(null);
   const t = useMemo(() => translator(lang), [lang]);
 
@@ -123,13 +127,14 @@ export function App() {
 
   if (!room) return <main className="wrap"><p className="calm">{lost ? t('problem.offline') : t('room.loading')}</p></main>;
 
-  const world: World = { t, now, room, only: place.only, present: place.present, open: setDialog, go, reload, complain: (e) => setProblem(asProblem(e)) };
+  const world: World = { t, now, room, only: place.only, present: place.present, still: lost || !moves, open: setDialog, go, reload, complain: (e) => setProblem(asProblem(e)) };
   const arrange = () => {
     const { own, fixed } = measure(document.querySelector<HTMLElement>('.live .scene')!), patches = tidy(own, fixed, owner!.shared ? 600 : 900);
     document.getElementById('view-menu')?.hidePopover();
     if (patches.length) call('PATCH', owner!.path + '/layout', { patches }).then(reload, world.complain);
   };
   const pickLang = (id: string) => { setLang(id); try { localStorage.setItem('room-lang', id); } catch { /* storage is off: this visit only */ } };
+  const pickMotion = (on: boolean) => { setMoves(on); try { localStorage.setItem('room-motion', on ? 'on' : 'off'); } catch { /* storage is off: this visit only */ } };
   const whole = room.stations.filter(isWhole), station = whole.find((s) => stationKey(s) === open), team = owner && room.teams.find((p) => p.project_id === owner.pid);
   const asking = whole.filter((s) => needsYou(s)).length;
   document.title = (asking ? '(' + asking + ') ' : '') + (station ? station.name + ', ' + team!.name : team ? team.name : t('title'));
@@ -158,6 +163,7 @@ export function App() {
           {owner && matchMedia('(min-width:1201px)').matches && owner.data.items.some((it) => it.author === 'user') && <button className="btn ghost" type="button" onClick={arrange}>{t('notes.tidy')}</button>}
           <label className="only"><input type="checkbox" checked={place.only} onChange={(e) => change({ only: e.target.checked })} />{t('only')}</label>
           <label className="only"><input type="checkbox" checked={place.present} onChange={(e) => change({ present: e.target.checked })} />{t('present')}</label>
+          <label className="only"><input type="checkbox" checked={moves} onChange={(e) => pickMotion(e.target.checked)} />{t('motion')}</label>
           <label className="only">{t('label.language')}<select className="lang" value={lang} onChange={(e) => pickLang(e.target.value)}>{LANGUAGES.map((l) => <option key={l.id} value={l.id} lang={l.id}>{l.name}</option>)}</select></label>
         </div>
       </div>

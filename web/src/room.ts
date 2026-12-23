@@ -12,6 +12,8 @@ export interface Owner { key: string; path: string; pid: string; shared: boolean
 
 export interface World {
   t: T; now: number; room: Room; only: boolean; present: boolean;
+  /** Nothing moves: the reader asked for it, or the room has lost the server and cannot claim anybody is at work. */
+  still: boolean;
   open(dialog: Dialog): void; go(board: string): void;
   reload(): Promise<void>; complain(error: unknown): void;
 }

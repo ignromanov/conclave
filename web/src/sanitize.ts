@@ -23,6 +23,11 @@ export const ATTRIBUTES = ('id href version viewBox preserveAspectRatio x y x1 y
   'text-decoration dominant-baseline alignment-baseline baseline-shift marker-start marker-mid ' +
   'marker-end stop-color stop-opacity flood-color flood-opacity').split(' ');
 
+// The names a drawing may give its moving parts: MOTION_PARTS in enginelib/board/motion.py. motion.css says what each of them does.
+export const PARTS = ('blink lid look nod twitch-l twitch-r sway swing wave snip snipback scan fall rock level write lean ' +
+  'strike draw tap flicker flap smoke cast').split(' ');
+const PART = new RegExp('^do-(' + PARTS.join('|') + ')(?:-.*)?$');
+
 function clean(raw: string, prefix: string): SVGSVGElement {
   const page = DOMPurify.sanitize('<svg>' + raw + '</svg>', {
     ALLOWED_TAGS: TAGS, ALLOWED_ATTR: [...ATTRIBUTES, 'xlink:href'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
@@ -31,7 +36,12 @@ function clean(raw: string, prefix: string): SVGSVGElement {
   const root = page?.querySelector('svg') ?? document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   // Two advisors may both draw id="sky", and the wall shows them on one page.
   for (const el of root.querySelectorAll('*')) for (const { name, value } of [...el.attributes]) {
-    if (name === 'id') el.setAttribute(name, prefix + value);
+    if (name === 'id') {
+      el.setAttribute(name, prefix + value);
+      const part = value === 'alert' ? value : PART.exec(value)?.[1];
+      if (part) el.setAttribute('data-do', part);
+      if (value.startsWith('thing-')) el.setAttribute('data-thing', value.slice(6));
+    }
     else if (name === 'href' || name === 'xlink:href') {
       if (/^\s*#/.test(value)) el.setAttribute(name, '#' + prefix + value.trim().slice(1)); else el.removeAttribute(name);
     } else if (/url\(/i.test(value)) {

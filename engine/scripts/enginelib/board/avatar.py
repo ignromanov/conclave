@@ -7,6 +7,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from enginelib.board.motion import motion_errors
 from enginelib.board.state import CANONICAL_STATES
 from enginelib.board.svg1_recipe import ModularSvgRecipe
 from enginelib.board.validators import validate_sketch_svg
@@ -160,6 +161,7 @@ def validate_pack(pack_dir: Path) -> list[str]:
                         target.read_text(encoding="utf-8", errors="replace"),
                         max_bytes=MAX_SVG_POSE_BYTES,
                     )
+                    svg_errs = svg_errs or motion_errors(target.read_text(encoding="utf-8"))
                     for err in svg_errs:
                         errors.append(f"unsafe svg pose '{state_name}': {err}")
     return errors

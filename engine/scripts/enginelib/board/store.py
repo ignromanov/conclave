@@ -55,6 +55,7 @@ from enginelib.board.models import (
     SurfaceKind,
     ViewerState,
 )
+from enginelib.board.motion import motion_errors
 from enginelib.board.state import HOLD_STATES
 from enginelib.board.validators import (
     check_no_secrets,
@@ -403,7 +404,7 @@ class BoardStore:
             theme = validated(BoardTheme, {**base.model_dump(), **patch})
             refuse_secrets(theme.motto, theme.backdrop_svg)
             if patch.get("backdrop_svg"):
-                errors = validate_sketch_svg(theme.backdrop_svg)
+                errors = validate_sketch_svg(theme.backdrop_svg) or motion_errors(theme.backdrop_svg)
                 if errors:
                     raise ValueError("invalid backdrop_svg: " + "; ".join(errors))
             if default_ttl_hours is not None and default_ttl_hours < 1:

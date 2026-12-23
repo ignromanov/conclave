@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { renderModularSvg } from '@kit';
 import { call } from './api';
+import { actorClass, useMotion } from './motion';
 import { hasNews, inkOf, nameOf, quietClass, sharedOwner, shownItems, stationKey, stationOwner, stationsOf, useWorld, wholeBoard } from './room';
 import type { Owner } from './room';
 import { safeLayer, safeSvg } from './sanitize';
@@ -27,11 +28,30 @@ export function Drawing({ svg, box }: { svg: string; box?: string }) {
   return <div className="drawing" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-function Figure({ station: s }: { station: Station }) {
-  const { t } = useWorld(), state = s.state.effective_state, pose = s.avatar.poses?.[state];
+function Figure({ station: s, live }: { station: Station; live: boolean }) {
+  const { t } = useWorld(), state = s.state.effective_state, pose = s.avatar.poses?.[state], label = t('state.' + state);
   if (!pose) return <Drawn station={s} />;
-  const file = pose.split('/').map(encodeURIComponent).join('/');
-  return <img src={'/assets/avatars/' + s.project_id + '/' + s.advisor + '/' + file} alt={t('state.' + state)} draggable={false} />;
+  const src = '/assets/avatars/' + s.project_id + '/' + s.advisor + '/' + pose.split('/').map(encodeURIComponent).join('/');
+  return live && src.endsWith('.svg') ? <Pose key={src} src={src} label={label} /> : <img src={src} alt={label} draggable={false} />;
+}
+
+/** Poses already read, so that a figure seen before does not blink into place. */
+const poses = new Map<string, string>();
+/** An SVG pose of an open board is put into the page: as a picture it could not move a part of itself. Until it is read, it is a picture. */
+function Pose({ src, label }: { src: string; label: string }) {
+  const uid = useUid(), [svg, setSvg] = useState(poses.get(src) ?? '');
+  useEffect(() => {
+    let here = true;
+    fetch(src).then((r) => (r.ok ? r.text() : '')).then((text) => {
+      // Without a viewBox a picture scales and a drawing in the page does not.
+      if (!/<svg\b[^>]*\bviewBox=/.test(text)) return;
+      poses.set(src, text);
+      if (here) setSvg(text);
+    }).catch(() => { /* the picture stays a picture */ });
+    return () => { here = false; };
+  }, [src]);
+  const html = useMemo(() => svg && safeSvg(svg, uid + '-', '0 0 240 360'), [svg, uid]);
+  return html ? <div role="img" aria-label={label} dangerouslySetInnerHTML={{ __html: html }} /> : <img src={src} alt={label} draggable={false} />;
 }
 
 function Drawn({ station: s }: { station: Station }) {
@@ -168,10 +188,11 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
   </div>;
 }
 
-function Stage({ owner, live, children }: { owner: Owner; live: boolean; children: ReactNode }) {
-  const { t, open } = useWorld(), theme = owner.data.theme, dark = isDark(theme);
+function Stage({ owner, crew, live, children }: { owner: Owner; crew: Station[]; live: boolean; children: ReactNode }) {
+  const { t, open, still: calm } = useWorld(), root = useRef<HTMLDivElement>(null), theme = owner.data.theme, dark = isDark(theme);
   const classes = ['stage', theme.surface, theme.frame === 'none' ? 'none' : theme.frame, theme.fastener === 'none' ? 'fnone' : theme.fastener, theme.lettering,
-    dark && 'ondark', !dark && ['cork', 'kraft'].includes(theme.surface) && 'strip', live && 'live flow'].filter(Boolean).join(' ');
+    dark && 'ondark', !dark && ['cork', 'kraft'].includes(theme.surface) && 'strip', live && 'live flow', calm && 'still'].filter(Boolean).join(' ');
+  useMotion(root, crew, owner.data.items, live, calm);
   // A miniature is a picture: its caption and its one button say everything.
   const still = live ? {} : { inert: '', 'aria-hidden': true };
   // A double click on bare board starts a note right there.
@@ -180,7 +201,7 @@ function Stage({ owner, live, children }: { owner: Owner; live: boolean; childre
     const box = e.currentTarget.getBoundingClientRect(), unit = box.width / SCENE.w;
     open({ kind: 'new', key: owner.key, at: { x: Math.round((e.clientX - box.left) / unit), y: Math.round((e.clientY - box.top) / unit) }, from: { x: e.clientX, y: e.clientY } });
   };
-  return <div className={classes} data-owner={owner.key} style={{ '--accent': theme.accent, ...(theme.tint && { '--tint': theme.tint }) } as CSSProperties} {...still}>
+  return <div ref={root} className={classes} data-owner={owner.key} style={{ '--accent': theme.accent, ...(theme.tint && { '--tint': theme.tint }) } as CSSProperties} {...still}>
     {theme.backdrop_svg && <div className="backdrop" aria-hidden="true"><Drawing svg={theme.backdrop_svg} /></div>}
     <div className="scene" onDoubleClick={write}>
       {children}
@@ -205,13 +226,13 @@ export function Personal({ station: s, live }: { station: Station; live: boolean
   const { figure, speech } = s.theme, words = present ? '' : s.state.speech || s.theme.motto, Name = live ? 'h1' : 'div';
   // The wider side of the board, so the invitation never lies under the figure.
   const right = SCENE.w - figure.x - figure.w, side = right >= figure.x ? { x: figure.x + figure.w + 90, w: right - 150 } : { x: 60, w: figure.x - 120 };
-  return <Stage owner={owner} live={live}>
-    <div className="hero">
+  return <Stage owner={owner} crew={[s]} live={live}>
+    <div className={'hero' + actorClass(s)} data-actor={s.advisor}>
     <div className="at sign" style={spot({ x: figure.x + 24, y: Math.max(20, figure.y - 196), w: 400 })}>
       <Name className="who">{s.name}</Name><Role station={s} /><Tag station={s} /><Since station={s} />
     </div>
     {words && <div className="at talk" style={spot(speech)}><p className="say">{words}</p></div>}
-    <div className={'at fig' + quietClass(s)} style={spot(figure)}><Figure station={s} /></div>
+    <div className={'at fig' + quietClass(s)} style={spot(figure)}><Figure station={s} live={live} /></div>
     </div>
     <Notes owner={owner} items={items} live={live} />
     {live && !items.length && !s.damaged && <Empty owner={owner} text={t('board.empty', { name: s.name })} place={{ x: side.x, y: 430, w: Math.min(720, side.w) }} />}
@@ -224,7 +245,7 @@ export function Shared({ team, live }: { team: Team; live: boolean }) {
   const mates = stationsOf(room, team.project_id, only), owner = sharedOwner(board), { summary } = board, items = shownItems(board, present);
   const Name = live ? 'h1' : 'div';
   const w = Math.min(400, 1540 / Math.max(mates.length, 1)), left = (SCENE.w - w * mates.length) / 2 + 8;
-  return <Stage owner={owner} live={live}>
+  return <Stage owner={owner} crew={mates} live={live}>
     <div className="at brief" style={spot({ x: 40, y: 48, w: 410 })}>
       <Name className="name">{team.name}</Name>
       <p className="sum">{summary.body || t('project.nosummary')}</p>
@@ -233,10 +254,10 @@ export function Shared({ team, live }: { team: Team; live: boolean }) {
     </div>
     {live && !items.length && !board.damaged && <Empty owner={owner} text={t('board.empty.team')} place={{ x: 540, y: 200, w: 720 }} />}
     <Notes owner={owner} items={items} live={live} />
-    <div className="mates">{mates.map((s, i) => <div key={s.advisor} className={'at mate' + quietClass(s)}
-      style={{ '--c': room.state_colors[s.state.effective_state], ...spot({ x: Math.round(left + i * w), y: 612, w: Math.round(w) }) } as CSSProperties}>
+    <div className="mates">{mates.map((s, i) => <div key={s.advisor} className={'at mate' + quietClass(s) + actorClass(s)} data-actor={s.advisor}
+      style={{ '--phase': -i * 1.3 + 's', '--c': room.state_colors[s.state.effective_state], ...spot({ x: Math.round(left + i * w), y: 612, w: Math.round(w) }) } as CSSProperties}>
       {s.state.speech && !present && <div className="slipsay">{s.state.speech}</div>}
-      <div className="fig"><Figure station={s} /></div>
+      <div className="fig"><Figure station={s} live={live} /></div>
       <div className="card" title={s.role}><div className="who">{s.name}</div><Tag station={s} /><Since station={s} /></div>
       {live && <Opener station={s} />}
     </div>)}</div>
