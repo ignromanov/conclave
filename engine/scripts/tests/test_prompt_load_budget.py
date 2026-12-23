@@ -5,6 +5,9 @@ it. Measured 2026-12-23 before the diet, `/conclave:start` delivered 98 702 char
 26 853, and `/conclave:done` another 103 773, mostly the same contracts again. Nothing counted it:
 `audit bloat` caps protocols and advisor skills by their own line count and never read `commands/`.
 
+`/conclave:start` is light on purpose (spec 125): it loads what choosing a task needs, and the contracts
+arrive with `/conclave:processing`. A contract imported back into start is paid for by every quick question.
+
 The ceilings sit ~15% above the measured size. Raising one is allowed and is a decision: first ask
 whether the new text is an instruction, or the history of one. History belongs in git and the issue.
 """
@@ -23,10 +26,10 @@ _IMPORT = re.compile(r"^!`cat \$\{CLAUDE_PLUGIN_ROOT\}/(\S+?)`", re.M)
 
 #: Characters delivered into the session, body plus imports.
 LOAD_CEILING = {
-    "start": 46_000,
+    "start": 8_500,
     "done": 40_000,
     "triage": 19_000,
-    "processing": 9_000,
+    "processing": 39_000,
     "feedback": 9_500,
     "handoff": 7_500,
     "retro": 6_000,
@@ -62,6 +65,14 @@ def test_no_contract_outgrows_its_ceiling():
 
 
 def test_the_measure_counts_imports_and_not_only_the_body():
-    text = (COMMANDS / "start.md").read_text(encoding="utf-8")
+    text = (COMMANDS / "processing.md").read_text(encoding="utf-8")
     assert _IMPORT.findall(text), "no import parsed — the budget would be measuring the body alone"
     assert delivered(text) > 2 * len(text)
+
+
+def test_the_light_start_keeps_the_rules_whose_breach_is_expensive():
+    """Their contracts load later, and the ceiling pushes toward cutting text from start."""
+    text = " ".join((COMMANDS / "start.md").read_text(encoding="utf-8").split())
+    assert "`-R <owner>/<repo>`" in text, "a private task can land in the public repository"
+    assert "Only the operator's word in chat approves" in text
+    assert "Invoke `/conclave:processing` **before the first change**" in text

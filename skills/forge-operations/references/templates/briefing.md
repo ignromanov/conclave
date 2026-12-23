@@ -64,10 +64,6 @@ See personality.md for full identity. First line of every response: greet as **"
 
 {{plans}}
 
-## Closeability hints
-
-{{closeability}}
-
 ## Code-repo awareness
 
 {{code_repo}}

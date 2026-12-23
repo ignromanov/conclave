@@ -86,10 +86,13 @@ def test_output_discipline_is_loaded_by_every_lifecycle_command():
 
     The registry already holds seven files nothing imports; this test exists so the
     eighth is not added to that pile.
+
+    `start` is not in the list since spec 125: it carries the rules that hold from the first minute in
+    its own body and routes any change to `processing`, which imports the contract.
     """
     ref = "skills/advisor-contracts/references/output-discipline.md"
     missing = [
-        name for name in ("start", "processing", "done", "handoff", "retro")
+        name for name in ("processing", "done", "handoff", "retro")
         if ref not in (ROOT / "commands" / f"{name}.md").read_text(encoding="utf-8")
     ]
     assert not missing, f"commands not importing the contract: {missing}"

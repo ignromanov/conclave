@@ -1,6 +1,6 @@
 ---
 type: contract
-appliers: [all advisors, team.start, team.processing, team.done, team.handoff, team.retro]
+appliers: [all advisors, team.processing, team.done, team.handoff, team.retro]
 name: output-discipline
 schema_version: 1.1
 stages: [clarify, design, spec, plan, implement, verify, deliver]

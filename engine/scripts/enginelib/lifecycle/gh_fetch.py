@@ -25,10 +25,16 @@ import re
 import subprocess
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 
 from enginelib import gh, roster, snapshot
 from enginelib.lock import LockTimeout, lock_path_for, with_lock
-from enginelib.paths import consumer_git_cwd, ensure_dir, snapshot_path_for_advisor
+from enginelib.paths import (
+    consumer_git_cwd,
+    ensure_dir,
+    p0_snapshot_path,
+    snapshot_path_for_advisor,
+)
 
 
 def _label_for(advisor: str) -> str:
@@ -172,6 +178,33 @@ def _hit_the_cap(issues_json: str) -> bool:
         return False
 
 
+def _write(cache_path: Path, advisor: str, issues_json: str, ttl: int, *, truncated: bool) -> None:
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    issues_json = issues_json.rstrip("\n")
+    # #204 — a cap that is never disclosed is indistinguishable from a complete list.
+    # Callers compute `truncated` on the OPEN search alone, before any sticky-closed merge,
+    # because that is the query the limit applies to.
+    body_extra = "truncated: true\n" if truncated else ""
+    snapshot.snapshot_write(cache_path, (
+        f"---\n"
+        f"type: gh-snapshot\n"
+        f"schema_version: 1\n"
+        f"tags: [op/gh-snapshot]\n"
+        f"advisor: {advisor}\n"
+        f'captured_at: "{now_iso}"\n'
+        f"ttl_seconds: {ttl}\n"
+        f"source: gh search issues\n"
+        f"{body_extra}"
+        f"---\n"
+        f"\n"
+        f"# GH Snapshot — {advisor}\n"
+        f"\n"
+        f"```json\n"
+        f"{issues_json}\n"
+        f"```\n"
+    ))
+
+
 def run(advisor: str, no_cache: bool = False) -> str:
     """Snapshot GH issues for an advisor to a TTL-cached .md file.
 
@@ -233,34 +266,36 @@ def run(advisor: str, no_cache: bool = False) -> str:
                 closed_json = "[]"
             issues_json = _merge_issue_json(issues_json, closed_json)
 
-        now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        issues_json = issues_json.rstrip("\n")
-
-        # #204 — a cap that is never disclosed is indistinguishable from a complete list.
-        # Computed on the OPEN search alone, before any sticky-closed merge, because that
-        # is the query the limit applies to.
-        body_extra = "truncated: true\n" if _hit_the_cap(open_json) else ""
-
-        body = (
-            f"---\n"
-            f"type: gh-snapshot\n"
-            f"schema_version: 1\n"
-            f"tags: [op/gh-snapshot]\n"
-            f"advisor: {advisor}\n"
-            f'captured_at: "{now_iso}"\n'
-            f"ttl_seconds: {ttl}\n"
-            f"source: gh search issues\n"
-            f"{body_extra}"
-            f"---\n"
-            f"\n"
-            f"# GH Snapshot — {advisor}\n"
-            f"\n"
-            f"```json\n"
-            f"{issues_json}\n"
-            f"```\n"
-        )
-
-        snapshot.snapshot_write(cache_path, body)
+        _write(cache_path, advisor, issues_json, ttl, truncated=_hit_the_cap(open_json))
         return "refreshed"
     finally:
         lock.close()
+
+
+def refresh_p0(no_cache: bool = False) -> str:
+    """Snapshot every open p0 of the instance, whoever it is labelled for.
+
+    One query instead of one per advisor: the briefing's global section used to be right only
+    because the SessionStart hook refreshed every advisor's own cache as a side effect (spec 125).
+    Same status strings and the same lock discipline as `run`.
+    """
+    ttl = int(os.environ.get("SNAPSHOT_GH_TTL", "900"))
+    cache_path = p0_snapshot_path()
+    if not no_cache and not snapshot.snapshot_is_stale(cache_path, ttl):
+        return "hit"
+    repos = resolve_repos(roster.roster_get("github.owner"))
+    if not repos:
+        return "unscoped"
+    try:
+        with with_lock(lock_path_for(cache_path), timeout=10):
+            if not no_cache and not snapshot.snapshot_is_stale(cache_path, ttl):
+                return "hit"
+            issues_json = gh.search_open_by_label("p0", repos)
+            if not issues_json.strip():
+                return "gh-error"
+            _write(cache_path, "all", issues_json, ttl, truncated=_hit_the_cap(issues_json))
+            return "refreshed"
+    except LockTimeout:
+        return "lock-error"
+    except RuntimeError:
+        return "gh-error"

@@ -101,8 +101,8 @@ The mandatory session ritual: `start → processing → done → handoff`. Skipp
 drift — un-closed work corrupts the record. Every advisor runs this sequence independently;
 Forge is not required to coordinate it.
 
-`team.start` loads context (project-context, constitution, advisor briefing, hot.md).
-`team.processing` detects mode and invokes the skill chain already identified by `team.start`.
+`team.start` loads the advisor briefing and asks for the task. `team.processing` loads the contracts,
+project-context, constitution and hot.md, detects mode and tier, and invokes the skill chain.
 `team.done` writes session record, syncs GH issues, updates hot.md. `team.handoff` creates a
 structured resume-prompt if work is incomplete.
 

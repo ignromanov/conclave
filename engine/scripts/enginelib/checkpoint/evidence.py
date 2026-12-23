@@ -70,8 +70,8 @@ _SHA_RE = re.compile(r"[0-9a-f]{7,40}", re.IGNORECASE)
 #: `predicate:fb-1783057805-2078b2/it-5` — the (feedback_id, item_id) pair the 093 index keys on.
 _ITEM_RE = re.compile(r"(?P<fb>[A-Za-z0-9_.-]+)/(?P<item>[A-Za-z0-9_.-]+)")
 
-#: The gh-cache's JSON fence. A fourth copy of this two-liner (briefing/scans/_gh_cache.py,
-#: closeability.py and queue.py hold the others); collapsing the four belongs to whoever gives
+#: The gh-cache's JSON fence. A third copy of this two-liner (briefing/scans/_gh_cache.py,
+#: queue.py hold the others); collapsing the three belongs to whoever gives
 #: the cache a real reader, not to this task.
 _JSON_FENCE_RE = re.compile(r"^```json\s*\n(.*?)\n```", re.DOTALL | re.MULTILINE)
 

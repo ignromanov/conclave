@@ -7,13 +7,17 @@ snapshots on disk, one per advisor, and it reports the ones it could not read.
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from briefing.scans import ScanCtx
 from briefing.scans._gh_cache import captured_at
 from briefing.scans.queue import collect as _queue_collect
 from briefing.scans.queue import format_row, issue_identity, read_items
 from enginelib.advisors import lifecycle_advisors
+from enginelib.paths import P0_SNAPSHOT
 
 P0_LABEL = "p0"
+_FRESH_FOR = timedelta(days=1)
 
 #: Every cache on the roster was read and none of them held a p0. The unqualified
 #: all-clear; it is a claim about the instance and only a fully-read roster earns it.
@@ -79,7 +83,10 @@ def build(ctx: ScanCtx) -> str:
     being representable and the union quietly shrinks to whoever ran gh-fetch — while
     still calling itself global.
 
-    WHAT THIS SECTION CANNOT TELL YOU: how old the union is. It reports a snapshot that
+    That walk is the fallback. `gh-fetch` takes one instance-wide p0 snapshot (spec 125), and
+    when it exists it is the whole answer, with its age named once it passes a day.
+
+    WHAT THE FALLBACK CANNOT TELL YOU: how old the union is. It reports a snapshot that
     was never taken and says nothing about one taken five days ago — measured on this
     instance 2026-09-20, four caches were minutes old and forge-chro's was 121 hours
     old, and all five render here identically. A stale shard did answer, so it is not a
@@ -101,6 +108,14 @@ def build(ctx: ScanCtx) -> str:
             f"it, so this section cannot be instance-wide; found: "
             f"{', '.join(roster) or 'nobody'})_"
         )
+
+    shared = ctx.gh_cache_dir / P0_SNAPSHOT
+    taken = captured_at(shared)
+    if taken is not None:
+        found = [f"- {format_row(it)}" for it in select(read_items(shared, advisor="p0"))]
+        if datetime.now(UTC) - taken > _FRESH_FOR:
+            found.append(f"- _(p0 snapshot of {taken:%Y-%m-%d}: GitHub has not answered since)_")
+        return "\n".join(found) or NO_BLOCKERS
 
     rows: list[str] = []
     gaps: list[str] = []

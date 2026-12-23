@@ -49,7 +49,10 @@ ENTRY_POINTS = frozenset({"start"})
 # change to it must be made here, in the same commit, with a reason. Without this, the cheap
 # way to pass the reachability gate is to delete the word MANDATORY from an orphan step, and
 # the escape hatch quietly becomes the way to avoid the gate.
-EXPECTED_MANDATORY = frozenset({"start", "done", "feedback", "handoff"})
+#
+# `processing` joined it with spec 125: `/conclave:start` Step 3 routes every change of files,
+# decisions or plans there, because the contracts load there and no longer in start.
+EXPECTED_MANDATORY = frozenset({"start", "processing", "done", "feedback", "handoff"})
 
 
 def _command_names() -> list[str]:
@@ -192,7 +195,7 @@ def test_claim_detector_ignores_body_prose():
     assert _HEADLINE_CLAIM.search("> **MANDATORY** for every advisor session.\n")
 
 
-@pytest.mark.parametrize("name", ["start", "done", "feedback", "handoff"])
+@pytest.mark.parametrize("name", ["start", "processing", "done", "feedback", "handoff"])
 def test_the_spine_stays_connected(name: str):
     """Regression floor: whatever else changes, every obligatory step keeps a route in."""
     assert name in _reachable(_texts(), ENTRY_POINTS), f"/conclave:{name} became unreachable"

@@ -1,4 +1,4 @@
-"""Tests for Task 2.3 enrichments — queue.py (#8/#14), mentions.py (#5), closeability.py (#13).
+"""Tests for Task 2.3 enrichments — queue.py (#8/#14), mentions.py (#5).
 
 HERMETICITY: all tests use tmp_path; no live agent-memory/ tree is read or written.
 The CONCLAVE_AI_ROOT env var is NOT needed here — ctx.repo_root is always tmp_path.
@@ -9,7 +9,7 @@ import json
 from datetime import UTC
 from pathlib import Path
 
-from briefing.scans import ScanCtx, closeability, mentions, queue
+from briefing.scans import ScanCtx, mentions, queue
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -303,124 +303,49 @@ class TestMentionsEnrichment:
 
 
 # ---------------------------------------------------------------------------
-# closeability.py — #13
+# queue.py — short by default (spec 125)
 # ---------------------------------------------------------------------------
 
 
-class TestCloseability:
-    def test_no_agent_infra_returns_placeholder(self, tmp_path):
-        ctx = make_ctx(tmp_path)
-        items = [{"number": 1, "title": "Some issue", "labels": [{"name": "p1"}]}]
-        _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items)
-        result = closeability.build(ctx)
-        assert result == "_(no agent-infra closeability hints)_"
+def _issue(num: int, *labels: str, updated: str = "2026-09-01T00:00:00Z") -> dict:
+    return {
+        "number": num,
+        "title": f"issue {num}",
+        "labels": [{"name": name} for name in labels],
+        "repository": {"name": "demo"},
+        "updatedAt": updated,
+    }
 
-    def test_missing_cache_returns_placeholder(self, tmp_path):
-        ctx = make_ctx(tmp_path)
-        result = closeability.build(ctx)
-        assert result == "_(no agent-infra closeability hints)_"
 
-    def test_empty_items_returns_placeholder(self, tmp_path):
-        ctx = make_ctx(tmp_path)
-        _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, [])
-        result = closeability.build(ctx)
-        assert result == "_(no agent-infra closeability hints)_"
+class TestQueueIsShort:
+    """It listed every open issue: 76 rows, 12 411 characters, read at every session start."""
 
-    def test_agent_infra_issue_produces_hint(self, tmp_path):
+    def _build(self, tmp_path: Path, items: list[dict], truncated: bool = False) -> list[str]:
         ctx = make_ctx(tmp_path)
-        items = [
-            {
-                "number": 140,
-                "title": "Spec 084 briefing modernization",
-                "labels": [{"name": "agent-infra"}, {"name": "p1"}],
-                "repository": {"name": "voidpay-ai"},
-            }
-        ]
-        _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items)
-        result = closeability.build(ctx)
-        assert "voidpay-ai#140" in result
-        assert "Spec 084 briefing modernization" in result
+        _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items, truncated=truncated)
+        return queue.build(ctx).splitlines()
 
-    def test_file_found_and_ok(self, tmp_path):
-        ctx = make_ctx(tmp_path)
-        # Create a matching file with a few lines.
-        skill_dir = tmp_path / ".claude"
-        _write(skill_dir / "briefing-test.md", "line1\nline2\nline3\n")
-        items = [
-            {
-                "number": 99,
-                "title": "briefing test modernization",
-                "labels": [{"name": "agent-infra"}],
-                "repository": {"name": "voidpay-ai"},
-            }
-        ]
-        _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items)
-        result = closeability.build(ctx)
-        # Should find the file and report "ok"
-        assert "ok" in result or "no matching file found" in result  # either outcome is acceptable
+    @staticmethod
+    def _refs(lines: list[str]) -> list[str]:
+        return [ln.split(" | ")[0] for ln in lines if ln.startswith("- demo#")]
 
-    def test_file_over_hard_cap_flagged(self, tmp_path):
-        ctx = make_ctx(tmp_path)
-        # Create a file with 25 lines named to match the issue.
-        skill_dir = tmp_path / ".claude"
-        skill_dir.mkdir(parents=True, exist_ok=True)
-        (skill_dir / "infra-overbudget.md").write_text("\n".join(f"line {i}" for i in range(25)))
-        items = [
-            {
-                "number": 55,
-                "title": "infra overbudget agent config file",
-                "labels": [{"name": "agent-infra"}],
-                "repository": {"name": "voidpay-ai"},
-            }
-        ]
-        _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items)
-        result = closeability.build(ctx)
-        # Either matches and flags OVER cap, or reports no match — both valid.
-        assert "voidpay-ai#55" in result
-        if "OVER cap" in result:
-            assert "25 lines" in result
+    def test_p2_is_counted_and_not_listed(self, tmp_path):
+        items = [_issue(n, "p2") for n in range(100, 200)] + [_issue(1, "p1"), _issue(2, "p0")]
+        out = self._build(tmp_path, items)
+        assert out[0] == "102 open: 1 p0, 1 p1, 100 p2"
+        assert self._refs(out) == ["- demo#2", "- demo#1"]
 
-    def test_no_file_match_reports_closeable(self, tmp_path):
-        ctx = make_ctx(tmp_path)
-        items = [
-            {
-                "number": 77,
-                "title": "xyzzy-unique-nonexistent-feature",
-                "labels": [{"name": "agent-infra"}],
-                "repository": {"name": "voidpay-ai"},
-            }
-        ]
-        _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items)
-        result = closeability.build(ctx)
-        assert "no matching file found" in result
-        assert "closeable" in result
+    def test_urgent_rows_are_capped_and_the_cap_is_said(self, tmp_path):
+        out = self._build(tmp_path, [_issue(n, "p1") for n in range(1, 31)])
+        assert len(self._refs(out)) == 10
+        assert "- _(20 more p0/p1 not listed)_" in out
 
-    def test_multiple_infra_issues_all_listed(self, tmp_path):
-        ctx = make_ctx(tmp_path)
-        items = [
-            {
-                "number": 1,
-                "title": "alpha-xyzzy-unique issue",
-                "labels": [{"name": "agent-infra"}],
-                "repository": {"name": "voidpay-ai"},
-            },
-            {
-                "number": 2,
-                "title": "beta-xyzzy-unique issue",
-                "labels": [{"name": "agent-infra"}, {"name": "p2"}],
-                "repository": {"name": "voidpay-ai"},
-            },
-            {
-                "number": 3,
-                "title": "Non-infra issue",
-                "labels": [{"name": "p1"}],
-                "repository": {"name": "voidpay-ai"},
-            },
-        ]
-        _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items)
-        result = closeability.build(ctx)
-        lines = result.splitlines()
-        assert len(lines) == 2  # only infra issues
-        assert "voidpay-ai#1" in result
-        assert "voidpay-ai#2" in result
-        assert "voidpay-ai#3" not in result
+    def test_a_queue_without_urgent_issues_does_not_read_as_empty(self, tmp_path):
+        items = [_issue(n, "bug", updated=f"2026-09-{n:02d}T00:00:00Z") for n in range(1, 21)]
+        out = self._build(tmp_path, items)
+        assert out[0] == "20 open: 20 without a priority"
+        assert self._refs(out) == [f"- demo#{n}" for n in (20, 19, 18, 17, 16)]
+
+    def test_a_truncated_snapshot_is_still_a_floor(self, tmp_path):
+        out = self._build(tmp_path, [_issue(n, "p2") for n in range(1, 51)], truncated=True)
+        assert any("snapshot truncated at 50" in ln for ln in out)

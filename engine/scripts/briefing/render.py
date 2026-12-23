@@ -7,7 +7,7 @@ Multi-line-safe: values may contain newlines.
 Atomic write: tmp file + os.replace().
 
 hot.md is NOT embedded in the briefing (AC8 — de-dup). The briefing body
-references hot.md by path; team.start loads it once separately so it is
+references hot.md by path; team.processing loads it once separately so it is
 never duplicated across all 5 advisor briefings.
 """
 from __future__ import annotations
@@ -87,7 +87,7 @@ def build(ctx: ScanCtx, out_path: Path) -> None:
        from what's already on disk (#14 — build-and-compare).
 
     hot.md content is NOT embedded (AC8). The briefing references it by path;
-    team.start loads it separately.
+    team.processing loads it separately.
     """
     values: dict[str, str] = {
         "advisor": ctx.audience,
@@ -128,7 +128,7 @@ def _hot_footer() -> str:
     """The hot.md reference footer appended after the rendered body (AC8 — no
     content embedded, path reference only)."""
     hot_path = hot_md_path()
-    return f"\n> **Live context**: see `{hot_path}` (loaded by team.start)\n"
+    return f"\n> **Live context**: see `{hot_path}` (loaded by team.processing)\n"
 
 
 # generated_at is stamped as `<!-- generated_at: <value> -->` (render.py:_generated_at,

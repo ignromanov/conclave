@@ -178,6 +178,7 @@ def test_gh_not_called_on_cache_hit(tmp_path):
     cache = _cache_path(tmp_path)
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(_FRESH_BODY, encoding="utf-8")
+    _cache_path(tmp_path, "_p0").write_text(_FRESH_BODY, encoding="utf-8")
     sentinel = tmp_path / "gh-called.log"
 
     r = run_engine("lifecycle", "gh-fetch", "--advisor", "kai-cto", env=_env(tmp_path))
@@ -189,7 +190,7 @@ def test_gh_not_called_on_cache_hit(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 8b. Concurrent invocations: gh called exactly once (lock coalescing).
+# 8b. Concurrent invocations: gh called once per snapshot (lock coalescing).
 # ---------------------------------------------------------------------------
 def test_concurrent_lock_coalescing(tmp_path):
     _setup_mock_gh(tmp_path)
@@ -208,8 +209,9 @@ def test_concurrent_lock_coalescing(tmp_path):
     lines = []
     if sentinel.exists():
         lines = [ln for ln in sentinel.read_text().splitlines() if ln.strip()]
-    assert len(lines) == 1, (
-        f"expected gh called exactly once (first writer wins lock); sentinel lines: {lines}"
+    asked = sorted(ln.split("--label ")[1].split()[0] for ln in lines)
+    assert asked == ["advisor:kai-cto", "p0"], (
+        f"expected one call per snapshot (first writer wins lock); sentinel lines: {lines}"
     )
 
 
@@ -529,3 +531,14 @@ def test_no_sticky_labels_skips_closed_fetch(tmp_path):
 
     log = (tmp_path / "gh-called.log").read_text()
     assert "closed" not in log, "closed fetch ran without sticky_labels configured"
+
+
+def test_a_fetch_for_one_advisor_also_takes_the_instance_p0_snapshot(tmp_path):
+    """A start refreshes one advisor's cache, and the briefing's p0 section is global (spec 125)."""
+    _setup_mock_gh(tmp_path)
+    _seed_roster(tmp_path)
+    r = run_engine("lifecycle", "gh-fetch", "--advisor", "kai-cto", env=_env(tmp_path))
+    assert r.returncode == 2
+    assert _cache_path(tmp_path, "_p0").is_file()
+    searches = (tmp_path / "gh-called.log").read_text(encoding="utf-8").splitlines()
+    assert any("--label p0 " in s and "--repo acme/conclave" in s for s in searches), searches
