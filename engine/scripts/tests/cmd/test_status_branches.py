@@ -249,3 +249,26 @@ def test_a_directory_that_is_not_a_repository_is_absent_not_empty(tmp_path, monk
     section = status_cmd._branches_section(tmp_path)
     assert isinstance(section.measurement, Absent)
     assert section.verdict == "unknown"
+
+
+def test_the_listing_offers_a_delete_only_for_work_that_is_upstream(repo, monkeypatch, capsys):
+    """`live` is unproposed here: its commits exist nowhere else, so no `branch -D` beside it."""
+    work, shipped_head = repo
+    prs = [("shipped", PullRequest(number=1, state="MERGED", head_oid=shipped_head))]
+    monkeypatch.setattr(status_cmd, "_gh_pull_requests", lambda root: prs)
+    monkeypatch.setattr(status_cmd, "_remote_heads", lambda root: {"master"})
+    (work / "stray.txt").write_text("x\n", encoding="utf-8")
+
+    assert status_cmd._print_branches(work, work) == 0
+    out = capsys.readouterr().out
+    assert "branch -D shipped" in out
+    assert "unproposed       live" in out
+    assert "branch -D live" not in out
+    assert "1 uncommitted path(s)" in out and "stray.txt" in out
+
+
+def test_the_listing_fails_loudly_when_gh_cannot_answer(repo, monkeypatch, capsys):
+    work, _ = repo
+    monkeypatch.setattr(status_cmd, "_gh_pull_requests", lambda root: None)
+    assert status_cmd._print_branches(work, work) == 1
+    assert "not measured" in capsys.readouterr().out

@@ -64,7 +64,7 @@ For any protocol file changed (aspect = lifecycle touching `protocols/*`):
     1. Open `ARCHITECTURE.md` and update affected section + bump `last-reviewed:` frontmatter.
     2. Annotate the propagation commit body with `architecture-impact: none — <one-line rationale>`.
     3. Defer with TODO: file a forge follow-up issue.
-  - Why a human gate (not a script): architecture updates require judgment about what changed *conceptually*. Mechanical staleness is handled by `audit-architecture-doc.sh` (T13.4); this prompt covers conceptual currency.
+  - It is a human gate because it judges what changed *conceptually*; mechanical staleness is handled by `audit-architecture-doc.sh`.
   - The same prompt fires from `protocols/audit.md` fix-mode when an architectural-class finding is being resolved.
 
 ### Stage 7 — Post-change audit
@@ -102,9 +102,8 @@ Each mutation to the advisor model happens via a named aspect. Load the aspect r
 ### Changing an advisor id
 
 `engine advisor rename --from <old> --to <new>` is the script for this. Never do it by hand:
-the id appears in live config, in the record, in derived caches and in dated evidence, and each
-wants different treatment — the record keeps its prose, the caches are dropped rather than
-carried forward, and `ops/archive/` + `ops/proof/` must keep naming the id that existed then.
+the id appears in config, record, caches and dated evidence, each needing different treatment
+(`ops/archive/` + `ops/proof/` must keep naming the old id).
 
 Dry-run is the default and prints the whole plan; mutation needs `--apply --confirm`. Read the
 plan before confirming — in particular the `unclassified` and `prose-only` sections, which list

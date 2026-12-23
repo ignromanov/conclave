@@ -201,7 +201,7 @@ def test_the_hardcoded_slot_count_matches_the_table() -> None:
 def test_the_scan_reaches_the_documents_that_point_into_the_table() -> None:
     """Anti-vacuity. Every assertion above passes trivially on an empty reference set."""
     refs = _references()
-    assert len(refs) >= 20, f"only {len(refs)} slot references found; 25 were measured"
+    assert len(refs) >= 12, f"only {len(refs)} slot references found; 16 were measured"
     sources = {where for where, _, _ in refs}
     for expected in (
         "commands/processing.md",

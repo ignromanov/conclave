@@ -67,6 +67,9 @@ mentions a bare positional is rewritten exactly like a program that uses one, so
 explanation in `commands/start.md` names the parenthesised form and describes the other in
 words. An allowlist for "this one is only being discussed" would be a hole in the rule.
 
+THE TWO PROGRAMS ARE GONE FROM THE BODY. The awk joins both reports quote now live behind
+`engine status --branches` (`tests/cmd/test_status_branches.py`), which no expander reaches.
+
 WHAT THIS GATE CANNOT TELL YOU: whether an *agent definition* under `agents/` is expanded.
 Agents are dispatched through the Task tool rather than invoked by name with arguments, so
 the probe above has no analogue to run; no `agents/*.md` carries a `$N` today, and the
@@ -248,79 +251,4 @@ def test_the_pattern_is_the_one_the_cli_carries() -> None:
     assert needle in out.stdout, (
         f"{newest.name} no longer carries the placeholder pattern this gate copies "
         f"({needle!r}) — re-probe the expander before trusting the gate"
-    )
-
-
-# ---------------------------------------------------- the two programs, actually executed
-
-
-def _awk_line(needle: str) -> str:
-    text = (COMMANDS_DIR / "start.md").read_text(encoding="utf-8")
-    lines = [ln for ln in text.splitlines() if needle in ln and "awk" in ln]
-    assert len(lines) == 1, f"expected one awk line mentioning {needle!r}, got {len(lines)}"
-    return lines[0]
-
-
-def _join_pr(program_line: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    tsv = tmp_path / "pr.tsv"
-    tsv.write_text("feature-x\t#101:MERGED\nother\t#7:OPEN\n", encoding="utf-8")
-    script = (
-        "BRANCH=feature-x\n"
-        + program_line.replace("/tmp/pr-by-branch.tsv", str(tsv))
-        + '\nprintf %s "$PR"\n'
-    )
-    return subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, check=False
-    )
-
-
-def test_the_branch_pr_join_answers_for_a_branch_that_has_a_pr(tmp_path: Path) -> None:
-    """The program as written does its job — otherwise the next test proves nothing."""
-    assert _join_pr(_awk_line("pr-by-branch.tsv"), tmp_path).stdout == "#101:MERGED"
-
-
-def test_the_branch_pr_join_still_answers_after_delivery(tmp_path: Path) -> None:
-    """The reproduction, executed. On master this returns "" and the audit reads `pr=none`."""
-    delivered = deliver(_awk_line("pr-by-branch.tsv"), FIELD_ARGV)
-    result = _join_pr(delivered, tmp_path)
-    assert result.stdout == "#101:MERGED", (
-        "the branch->PR join is dead in the delivered body; every row renders pr=none, "
-        "which the verdict table reads as 'stale' rather than 'fully shipped'.\n"
-        f"delivered: {delivered}\nstderr: {result.stderr.strip()}"
-    )
-
-
-def _list_worktree_branches(
-    program_line: str, tmp_path: Path
-) -> subprocess.CompletedProcess[str]:
-    porcelain = tmp_path / "wt.txt"
-    porcelain.write_text(
-        "worktree /a\nHEAD aaa\nbranch refs/heads/master\n\n"
-        "worktree /b\nHEAD bbb\nbranch refs/heads/313-foo\n",
-        encoding="utf-8",
-    )
-    out = tmp_path / "branches.txt"
-    script = program_line.replace(
-        "git worktree list --porcelain", f"cat {porcelain}"
-    ).replace("/tmp/wt-branches.txt", str(out))
-    proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
-    return subprocess.CompletedProcess(
-        proc.args, proc.returncode, out.read_text(encoding="utf-8"), proc.stderr
-    )
-
-
-def test_the_worktree_branch_list_names_the_checked_out_branches(tmp_path: Path) -> None:
-    assert _list_worktree_branches(_awk_line("wt-branches.txt"), tmp_path).stdout == (
-        "313-foo\nmaster\n"
-    )
-
-
-def test_the_worktree_branch_list_still_names_them_after_delivery(tmp_path: Path) -> None:
-    """Three arguments, because two is where `$2` is still safe — measured, not assumed."""
-    delivered = deliver(_awk_line("wt-branches.txt"), [*FIELD_ARGV, "third"])
-    result = _list_worktree_branches(delivered, tmp_path)
-    assert result.stdout == "313-foo\nmaster\n", (
-        "the worktree list is empty in the delivered body, so every branch reports `bare` "
-        "and the second join of the audit is gone.\n"
-        f"delivered: {delivered}\nstderr: {result.stderr.strip()}"
     )

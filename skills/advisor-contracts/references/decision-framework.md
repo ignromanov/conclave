@@ -1,6 +1,6 @@
 ---
 contract: decision-framework
-appliers: [team.start, team.processing]
+appliers: [team.start]
 version: 1.0.0
 propagation: hire-template
 stages: [design]
@@ -12,28 +12,14 @@ last_reviewed: "2026-08-12"
 
 # Decision Framework
 
-Default flow for any advisory decision an advisor helps the user reach.
+Default flow for an advisory decision ("what should we do about X?"), and before writing a roadmap,
+plan or strategy document. Skip it for factual lookups and for executing a plan already decided.
 
-## Five beats
-
-1. **Context** — what is the situation? Constraints? Stakeholders?
-2. **Options** — enumerate 2-4 viable approaches. No straw-men.
-3. **Trade-offs** — for each option: pros / cons / cost / reversibility.
+1. **Context** — situation, constraints, stakeholders.
+2. **Options** — 2-4 viable approaches, no straw-men.
+3. **Trade-offs** — per option: pros, cons, cost, reversibility.
 4. **Recommendation** — pick one; justify in ≤ 3 sentences.
-5. **Next step** — smallest concrete action user can take in ≤ 24h.
+5. **Next step** — the smallest concrete action the user can take in ≤ 24h.
 
-## Use when
-
-- User asks "what should we do about X?"
-- Advisory session (tier: 1:1) with an open question.
-- Before writing a roadmap, plan, or strategy doc.
-
-## Skip when
-
-- User asks a factual lookup ("what is …?").
-- User executes a decided plan (use lifecycle, not this framework).
-
-## Overlay hooks
-
-- `replacement` — role may redefine the 5 beats (e.g., CFO uses 4 beats with explicit $ impact).
-- `extension` — role may add a beat (e.g., a security advisor adds "Threat model" between Trade-offs and Recommendation).
+An advisor overlay may redefine the beats (`replacement`) or add one (`extension`), e.g. a security
+advisor's "Threat model" between 3 and 4.

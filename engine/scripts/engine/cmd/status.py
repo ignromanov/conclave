@@ -678,6 +678,42 @@ _NOT_YET_WIRED: tuple[tuple[str, str], ...] = (
 )
 
 
+# Dispositions whose cleanup command is safe to show as a command: nothing on the branch is
+# missing upstream. `unproposed` also carries one, and printing `branch -D` beside work that
+# exists nowhere else would invite exactly the loss this listing is read to prevent.
+_CLEANUP_SHOWN = frozenset({"shipped", "landed_elsewhere"})
+
+
+def _print_branches(code_root, data_root) -> int:
+    """`--branches`: the rows behind the branch count, plus the DATA repo's dirty paths.
+
+    `/conclave:start` Step 4 used to carry this join as a 45-line bash program in the prompt.
+    """
+    from enginelib.status.model import Absent
+    from enginelib.status.words import say
+
+    section = _branches_section(code_root)
+    unmeasured = isinstance(section.measurement, Absent)
+    if unmeasured:
+        print(f"branches: not measured — {say(section.measurement.reason)}")
+    else:
+        print(f"branches: {section.measurement.value} of {section.measurement.of} need action")
+        for row in section.rows:
+            print(f"  {row.disposition:<16} {row.name} — {row.reason}")
+            if row.cleanup and row.disposition in _CLEANUP_SHOWN:
+                print(f"  {'':<16} cleanup: {row.cleanup}")
+
+    dirty = _git(data_root, "status", "--short")
+    if dirty is None:
+        print(f"data repo: not a git repository: {data_root}")
+    else:
+        lines = dirty.splitlines()
+        print(f"data repo: {len(lines)} uncommitted path(s) in {data_root}")
+        for line in lines:
+            print(f"  {line}")
+    return 1 if unmeasured else 0
+
+
 def _status(args) -> int:
     from pathlib import Path
 
@@ -699,6 +735,8 @@ def _status(args) -> int:
     args._runlog_args = f"scope={'advisor' if args.advisor else 'instance'}"
 
     root = data_root()
+    if args.branches:
+        return _print_branches(Path(consumer_git_cwd() or project_root()), root)
     # The branch slot reads the CODE repository, not the DATA one, and it uses the
     # resolver already sanctioned for "git subprocesses that must read the CONSUMER's
     # repository" rather than adding an eighth root resolver to the seven GH#107 counts.
@@ -753,5 +791,10 @@ def register(sub) -> None:
     p.add_argument(
         "--glance", action="store_true",
         help="Print only the glance block, without the work layer.",
+    )
+    p.add_argument(
+        "--branches", action="store_true",
+        help="List every local branch with its verdict and cleanup, and the DATA repo's "
+             "uncommitted paths. Exit 1 when gh or git could not answer.",
     )
     p.set_defaults(func=_status)

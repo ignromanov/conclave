@@ -127,7 +127,7 @@ def test_the_adapter_reads_the_language_from_the_roster(monkeypatch, tmp_path) -
         ),
     )
 
-    args = type("Args", (), {"advisor": "", "glance": True})()
+    args = type("Args", (), {"advisor": "", "glance": True, "branches": False})()
     assert status_cmd._status(args) == 0
     assert "project.language" in seen
 

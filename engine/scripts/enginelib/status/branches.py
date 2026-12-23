@@ -241,7 +241,7 @@ def classify(fact: BranchFact, now: datetime) -> BranchRow:
         return BranchRow(
             name=fact.name,
             disposition="in_flight",
-            reason=f"открытый PR {_pr_names(fact.open_prs)} — работа в полёте",
+            reason=f"open PR {_pr_names(fact.open_prs)} — work in flight",
             stale_tracking_ref=fact.tracking_ref_is_stale,
         )
 
@@ -258,8 +258,8 @@ def classify(fact: BranchFact, now: datetime) -> BranchRow:
                     name=fact.name,
                     disposition="inspect",
                     reason=(
-                        f"PR #{merged.number} смёржен, но ни git cherry, ни rev-list от "
-                        "head_oid не отработали — судить не по чему"
+                        f"PR #{merged.number} merged, but neither git cherry nor rev-list from "
+                        "its head could run — nothing to judge by"
                     ),
                     stale_tracking_ref=fact.tracking_ref_is_stale,
                 )
@@ -268,10 +268,10 @@ def classify(fact: BranchFact, now: datetime) -> BranchRow:
                     name=fact.name,
                     disposition="inspect",
                     reason=(
-                        f"PR #{merged.number} смёржен, но git cherry насчитал "
-                        f"{fact.unshipped} своих патчей, а четвёртый сигнал (rev-list от "
-                        "head_oid PR) не снят — это либо работа поверх мёржа, либо "
-                        "слепота cherry к squash"
+                        f"PR #{merged.number} merged, but git cherry counts "
+                        f"{fact.unshipped} patches of its own and rev-list from the PR head "
+                        "was not measured — either work after the merge, or cherry not "
+                        "seeing the squash"
                     ),
                     stale_tracking_ref=fact.tracking_ref_is_stale,
                 )
@@ -280,25 +280,25 @@ def classify(fact: BranchFact, now: datetime) -> BranchRow:
                 name=fact.name,
                 disposition="beyond_merge",
                 reason=(
-                    f"PR #{merged.number} смёржен, и после него на ветку легло "
-                    f"{fact.beyond_merge} коммитов — это работа, а не остаток"
+                    f"PR #{merged.number} merged, and {fact.beyond_merge} commit(s) landed "
+                    "on the branch afterwards — work, not residue"
                 ),
                 stale_tracking_ref=fact.tracking_ref_is_stale,
             )
         hidden = (
-            f"; git cherry показывал {fact.unshipped} — это squash, а не неотправленная работа"
+            f"; git cherry counts {fact.unshipped} — that is the squash, not unshipped work"
             if fact.unshipped
             else ""
         )
         return BranchRow(
             name=fact.name,
             disposition="shipped",
-            reason=f"PR #{merged.number} смёржен, после него на ветку ничего не легло{hidden}",
+            reason=f"PR #{merged.number} merged, nothing landed on the branch after it{hidden}",
             cleanup=_cleanup(fact),
             stale_tracking_ref=fact.tracking_ref_is_stale,
         )
 
-    closed = f" (был PR {_pr_names(fact.prs)})" if fact.prs else ""
+    closed = f" (had PR {_pr_names(fact.prs)})" if fact.prs else ""
     if fact.unshipped is None:
         # No PR to settle the question and no patch count to ask: every remaining
         # signal is about age, and age alone cannot tell "unproposed work" from
@@ -306,14 +306,14 @@ def classify(fact: BranchFact, now: datetime) -> BranchRow:
         return BranchRow(
             name=fact.name,
             disposition="inspect",
-            reason=f"git cherry не отработал (расходящаяся история?), PR нет{closed}",
+            reason=f"git cherry could not run (unrelated history?), no open or merged PR{closed}",
             stale_tracking_ref=fact.tracking_ref_is_stale,
         )
     if fact.unshipped:
         return BranchRow(
             name=fact.name,
             disposition="unproposed",
-            reason=f"{fact.unshipped} своих патчей и ни одного открытого PR{closed}",
+            reason=f"{fact.unshipped} patches of its own and no open PR{closed}",
             cleanup=_cleanup(fact),
             stale_tracking_ref=fact.tracking_ref_is_stale,
         )
@@ -323,8 +323,8 @@ def classify(fact: BranchFact, now: datetime) -> BranchRow:
             name=fact.name,
             disposition="landed_elsewhere",
             reason=(
-                f"своих патчей нет, PR нет{closed}, последний коммит "
-                f"{(now - fact.last_commit).days} дн. назад — работа ушла другим путём"
+                f"no patches of its own, no open PR{closed}, last commit "
+                f"{(now - fact.last_commit).days}d ago — the work landed another way"
             ),
             cleanup=_cleanup(fact),
             stale_tracking_ref=fact.tracking_ref_is_stale,
@@ -333,7 +333,7 @@ def classify(fact: BranchFact, now: datetime) -> BranchRow:
     return BranchRow(
         name=fact.name,
         disposition="fresh_start",
-        reason=f"своих патчей нет, PR нет{closed}, ветка создана только что",
+        reason=f"no patches of its own, no open PR{closed}, branch just created",
         stale_tracking_ref=fact.tracking_ref_is_stale,
     )
 

@@ -151,25 +151,23 @@ def test_protocol_aspect_briefing_caps(tmp_path):
     assert r.returncode == 1  # CRIT from protocol
 
 
-# 8. Default resolution (NO --forge-dir): protocols_dir/aspects_dir/forge_skill must resolve
-# to the REAL forge-operations/ tree (not a dead team.forge path that 404s or silently
-# no-ops). Proven by asserting on real protocol filenames that are known to exceed the cap
-# today (hire.md=274, audit-skills.md=243 lines, cap 220) — this only appears in stdout if
-# the protocols dir was actually globbed. This is the regression coverage for the
-# symlink-retirement 404/skip (W4.3-fix): before the fix, protocols_dir/aspects_dir pointed
-# at engine/skills/team.forge/... which no longer exists, so the glob silently found nothing
-# and neither WARN line below would ever print. Shape-asserted (N > cap), NOT a frozen N:
-# pinning exact counts re-broke on every hire.md edit (#62 dropped it 273→272, #63).
-def test_default_forge_dirs_resolve_to_real_forge_operations(tmp_path):
+# Default resolution must reach the real protocols dir. Run in-process with a cap no real file can
+# meet: the old form waited for shipped protocols to exceed the real cap, so slimming them under it
+# broke the test. Regression coverage for the symlink-retirement skip (W4.3-fix), where the
+# default pointed at a directory that no longer existed and the glob silently found nothing.
+def test_default_forge_dirs_resolve_to_real_forge_operations(tmp_path, monkeypatch):
+    from enginelib.audit import bloat
+
     skills = tmp_path / "skills"
-    skills.mkdir(parents=True, exist_ok=True)
-    r = _run(skills, tmp_path, real_forge=True)  # no --forge-dir → default resolution
-    assert r.returncode == 2, r.stdout + r.stderr  # WARN-only (no CRIT) as of this writing
-    assert "WARN: protocol" in r.stdout
+    skills.mkdir()
+    monkeypatch.setattr(bloat, "CAP_PROTOCOL", 1)
+    rows = "\n".join((f := bloat.run(skills, tmp_path / "briefings")).crit + f.warn)
     for name in ("hire.md", "audit-skills.md"):
-        m = re.search(rf"{re.escape(name)} = (\d+) lines \(cap 220\)", r.stdout)
-        assert m, f"no WARN row for {name} — default resolution didn't glob real protocols/\n{r.stdout}"
-        assert int(m.group(1)) > 220, f"{name} = {m.group(1)} lines, not over cap 220"
-    assert "CRIT: forge-router" not in r.stdout
-    assert "CRIT: protocol" not in r.stdout
-    assert "CRIT: aspect" not in r.stdout
+        assert re.search(rf"protocol \S*{re.escape(name)} = \d+ lines", rows), rows
+
+
+def test_shipped_forge_documents_are_inside_their_caps(tmp_path):
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    r = _run(skills, tmp_path, real_forge=True)
+    assert r.returncode == 0, r.stdout + r.stderr

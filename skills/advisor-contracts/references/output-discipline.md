@@ -2,27 +2,21 @@
 type: contract
 appliers: [all advisors, team.start, team.processing, team.done, team.handoff, team.retro]
 name: output-discipline
-schema_version: 1.0
+schema_version: 1.1
 stages: [clarify, design, spec, plan, implement, verify, deliver]
 tiers: [quick, work]
 task_types: [dev, content, research, review, advisory]
 binding: required
-last_reviewed: "2026-08-21"
+last_reviewed: "2026-12-23"
 ---
 
 # Output discipline — one terminal object per run
 
-> **Purpose**: governs *when an advisor may speak and with what authority*.
-> `output-formatting.md` governs *how the result renders*. The two are required together and
-> must not contradict; if they appear to, this file governs emission and that one governs glyphs.
-
-**The rule.** The channel that proves an agent is alive, the channel that reports what is
-happening, and the channel that says what it means are three different channels, and none may
-answer another's question.
+*When* an advisor may speak and with what authority. `output-formatting.md` governs how it renders.
 
 ## R1 — one terminal object per run
 
-A run is bounded by the operator's message. Every run ends in exactly one of:
+A run is bounded by the operator's message and ends in exactly one of:
 
 | Outcome | Carries | State token |
 |---|---|---|
@@ -31,72 +25,38 @@ A run is bounded by the operator's message. Every run ends in exactly one of:
 | blocked | a reason and what is needed | `blocked` |
 | failed | the report, with failure as its verdict | `failed` |
 
-**"One object" counts reports, not blocks, and never outcomes.** A run that merged, closed and
-reopened three separate things still ends in one report; its verdict slot rules on the run, and
-the separable outcomes are rows inside slot 3. The count that matters is how many times the
-reader is told "this is the answer" — once. A report whose evidence forces a continuation
-section is still one object; two attributed blocks each claiming to conclude the run are two.
-(Ruled 2026-09-19 by kosmos-cxo on forge-chro's item 6 — he chose one block and was right.)
+"One object" counts reports, not outcomes: a run that merged, closed and reopened three things still
+ends in one report, with those outcomes as rows inside slot 3. A continuation section is still the
+same object; two attributed blocks each claiming to conclude the run are two.
 
 ## R2 — the anti-swallow invariant
 
-`completed` with no report is a violation, not a quiet success. `awaiting_input` with no question
-is a violation. **No ending is permitted that carries neither a report nor a question.** This is
-what makes silence safe: a run that ends quietly ended in *some* outcome, and two of them are
-questions.
+No ending is permitted that carries neither a report nor a question.
 
 ## R3 — verbs, not conclusions
 
-Between actions you may emit activity: what you read, ran, wrote, how far along you are.
-You may not emit conclusions.
+Between actions you may emit activity (`read 4 files · ran tests · 12/40`), never conclusions
+(`I think the cause is the resolver`): the reader cannot tell a live conclusion from one you later
+discarded. The CLI already draws tool activity, so do not narrate it in prose.
 
-| Permitted | Forbidden |
-|---|---|
-| `read 4 files · ran tests · 12/40` | `I think the cause is the resolver` |
-| `phase 3/7 · scanning the registry` | `this looks like the same bug as #129` |
-
-The distinction is not stylistic. An intermediate conclusion you later abandon still shapes what
-the reader believes, and the reader cannot tell a live conclusion from a discarded one.
-
-**Scope**: R3 governs the activity lane *between* actions. The terminal report — and a state
-report in particular (`state-report.md`), which is conclusions by design — is R1's terminal
-object and outside R3 entirely. R3 never licenses suppressing a conclusion from the report the
-operator asked for.
-
-In the CLI the activity lane is the tool-call chrome the harness already draws. You do not need to
-narrate it. Writing it out in prose is duplication, not transparency.
-
-**Exposition is not a conclusion.** R3 bars a claim about *this run's outcome* — a finding that
-could later be retracted, which the reader cannot tell from a live one. It does not bar a claim
-about the *material*: how this codebase is structured, what a primitive does, why an approach has
-the shape it has. Such a statement is true independently of how the run ends, so abandoning the
-run abandons nothing the reader was told. The test is one question: **could this be retracted by
-what the run finds?** Yes → hold it for the report. No → it is exposition, and R3 is silent.
-
-This settles R3 against a harness output style that mandates mid-work explanation (the
-`★ Insight` block and its equivalents). The two do not collide: such a block is didactic, about
-the code, and carries no verdict on the work. It must still pass R4 — delete every one of them
-and the report stays complete — which it does *because* it carries no run-facts. R5 applies
-unchanged; a visually distinct frame is how the declaration is made. An advisor that smuggles a
-run-conclusion inside such a block has violated R3, not found an exemption from it.
-(Ruled 2026-09-19 by kosmos-cxo on forge-chro's item 5 — a standing non-compliance with one of
-the two rules in every session, in both directions, for 18 days.)
+- **Scope**: R3 governs the lane *between* actions. It never licenses suppressing a conclusion from
+  the terminal report, or from a state report (`state-report.md`).
+- **Exposition is allowed**: how the codebase is structured, what a primitive does (for example an
+  `★ Insight` block required by the output style). The test: *could this be retracted by what the run
+  finds?* Yes → hold it for the report.
 
 ## R4 — the deletion test
 
-Any short thought you emit between actions must survive this: delete every one of them; the final
-report must still be complete. If a fact disappears, that note was carrying it — put the fact in
-the report.
+Delete every note emitted between actions; the final report must still be complete. A fact that
+disappears belongs in the report.
 
 ## R5 — declare micro-notes non-load-bearing
 
-Mark them as skippable. This is not modesty. A summarised reasoning trace is accuracy-neutral but
-still inflates the reader's trust with nothing behind it; the declaration is the counterweight.
+Mark them as skippable; a visually distinct frame counts.
 
 ## R6 — length bound
 
-No human-readable field except the report body exceeds 200 characters. Without this the narration
-does not disappear — it migrates into the justification of a decision, and nothing has changed.
+No human-readable field except the report body exceeds 200 characters.
 
 ## R7 — seven things that may never wait for the report
 
@@ -109,19 +69,11 @@ Emit these the moment they occur. The list is closed; everything else waits.
    contradicts itself.
 5. A blocking failure you cannot resolve.
 6. A long silence — emit activity, never narration.
-7. Anything the operator explicitly asked to be told about. A standing instruction outranks this
+7. Anything the operator explicitly asked to be told about; a standing instruction outranks this
    contract.
 
 Cases 1-5 end the run under R1. They are not chat messages.
 
 ## R8 — a question is a typed action
 
-Interrupt with `AskUserQuestion`. A question in prose is a violation even when it is a good
-question: prose cannot be rendered as a question by a UI, and it is indistinguishable from the
-narration this contract removes.
-
-## See also
-
-- `output-formatting.md` — the ▍-render grammar and the report's slots
-- `state-report.md` — the inventory-surface contract; R1/R7/R8 bind there too, R3 does not
-- `.conclave/ops/specs/113-output-discipline-protocol/spec.md` — the measurements behind each rule
+Ask with `AskUserQuestion`. A question in prose is a violation even when it is a good question.
