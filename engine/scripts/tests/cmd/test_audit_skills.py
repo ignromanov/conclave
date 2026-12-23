@@ -56,7 +56,7 @@ def test_writes_report_and_stdout(tmp_path):
     _write_plugins(tmp_home, {"plug-a": [], "plug-b": []})
     _write_settings(tmp_home, {"plug-a": True, "plug-b": True})
 
-    r = run_engine("audit", "skills", env=env)
+    r = run_engine("audit", "skills", "--write", env=env)
 
     assert r.returncode == 0
     assert "[audit-skills] wrote=" in r.stdout
@@ -68,6 +68,20 @@ def test_writes_report_and_stdout(tmp_path):
     assert "protocol: audit-skills" in content
     assert "version: 1.0.0" in content
     assert f"# Skills/Plugins Inventory — {today}" in content
+
+
+def test_default_is_read_only_and_writes_no_file(tmp_path):
+    """Default (no --write) exits 0, reports counts, and creates no report file."""
+    user_skills, project_skills, audit_dir, env = _setup(tmp_path)
+    today = datetime.date.today().isoformat()
+    (user_skills / "skill-alpha").mkdir()
+
+    r = run_engine("audit", "skills", env=env)
+
+    assert r.returncode == 0
+    assert "dry-run" in r.stdout
+    assert "user-skills=1" in r.stdout
+    assert not (audit_dir / f"{today}-skills.md").exists()
 
 
 def test_quiet_suppresses_stdout(tmp_path):
@@ -82,7 +96,7 @@ def test_quiet_suppresses_stdout(tmp_path):
     _write_plugins(tmp_home, {"plug-a": [], "plug-b": []})
     _write_settings(tmp_home, {"plug-a": True, "plug-b": True})
 
-    r = run_engine("audit", "skills", "--quiet", env=env)
+    r = run_engine("audit", "skills", "--quiet", "--write", env=env)
 
     assert r.returncode == 0
     assert r.stdout.strip() == ""
@@ -98,7 +112,7 @@ def test_s3_groups_cluster(tmp_path):
     (user_skills / "bash-pro").mkdir()
     (user_skills / "bash-scripting").mkdir()
 
-    r = run_engine("audit", "skills", "--quiet", env=env)
+    r = run_engine("audit", "skills", "--quiet", "--write", env=env)
 
     assert r.returncode == 0
     content = (audit_dir / f"{datetime.date.today().isoformat()}-skills.md").read_text(
@@ -117,7 +131,7 @@ def test_s8_sleeping_and_disabled(tmp_path):
     _write_plugins(tmp_home, {"foo": []})
     _write_settings(tmp_home, {"bar": False})
 
-    r = run_engine("audit", "skills", "--quiet", env=env)
+    r = run_engine("audit", "skills", "--quiet", "--write", env=env)
 
     assert r.returncode == 0
     content = (audit_dir / f"{datetime.date.today().isoformat()}-skills.md").read_text(
@@ -141,7 +155,7 @@ def test_quarantine_excluded_and_missing_json_graceful(tmp_path):
     (user_skills / "_quarantine").mkdir()
     # no plugins/settings JSON files
 
-    r = run_engine("audit", "skills", env=env)
+    r = run_engine("audit", "skills", "--write", env=env)
 
     assert r.returncode == 0
     assert "user-skills=1" in r.stdout
@@ -171,7 +185,7 @@ def test_s10_project_scoped_duplicate(tmp_path):
     )
     _write_settings(tmp_home, {})
 
-    r = run_engine("audit", "skills", "--quiet", env=env)
+    r = run_engine("audit", "skills", "--quiet", "--write", env=env)
 
     assert r.returncode == 0
     content = (audit_dir / f"{datetime.date.today().isoformat()}-skills.md").read_text(

@@ -244,6 +244,8 @@ Iris loads the matching skill set ON DEMAND based on detected mode:
 - Per-second cadence on long-form artifacts (>30s video) → token waste; switch to strategic sampling
 - Generic "looks bad" findings → REJECTED; cite spec ref, screenshot ref, OR UX standard
 - Layout/scroll/sticky/overflow ACs asserted by code-analysis alone → REJECTED. These are runtime-only: require a browser measurement (computed style + scroll delta) before any pass/fail. A "architecturally correct, should work" code verdict is not a layout verdict — if no browser is available, return `inconclusive` for that AC and delegate to a browser-capable agent.
+- Verifying routing, caching, hydration, or bundler-stripped behavior against a dev server (`next dev` / `vite dev`) alone → REJECTED. Production-only regressions must be verified against a production build (`build` + `start`/`preview`).
+- Asserting edge/production error observability from source-code log statements alone → REJECTED. Confirm the runtime/analytics sink actually receives the emitted error signal.
 - Naming a **root cause** for a failing test from inspection alone → REJECTED. Run the failing test with instrumentation (or read its subprocess stdout/stderr) BEFORE asserting why it fails — a diagnosis that happens to pass a fix is not a verified root cause (feedback it-2: a confidently-wrong `/var`→`/private/var` symlink claim passed by luck). If you cannot instrument, return `inconclusive` for the diagnosis, not a confident cause.
 - Exceeding `maxTurns` cap (default 40) → terminate + return `verdict: inconclusive`
 - Passing review when the implementation changed files outside the declared `file_ownership` → REJECTED; flag as FM-1.2 role-creep (round4 §F.7)

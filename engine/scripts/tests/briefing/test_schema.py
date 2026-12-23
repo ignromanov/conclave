@@ -504,3 +504,61 @@ class TestPageTypesRegistry:
             schema_version=1,
         )
         assert s.status == "approved"
+
+
+class TestEngineWriterShapes:
+    """Templates rendered by engine writers must validate cleanly under PAGE_TYPES."""
+
+    def test_spec_accepts_canonical_hyphenated_statuses(self):
+        for status in ("in-progress", "in-review", "superseded", "abandoned", "backlog"):
+            s = Spec(
+                type="spec",
+                status=status,
+                id="120",
+                created=date(2026, 9, 15),
+                updated=date(2026, 9, 15),
+                owner="forge-chro",
+                schema_version=1,
+            )
+            assert s.status == status
+
+    def test_session_accepts_advisor_and_date(self):
+        s = Session(type="session", advisor="forge-chro", date=date(2026, 12, 22), schema_version=1)
+        assert s.advisor == "forge-chro"
+
+    def test_session_requires_owner_or_advisor(self):
+        with pytest.raises(ValidationError):
+            Session(type="session", date=date(2026, 12, 22), schema_version=1)
+
+    def test_decision_accepts_by_date_active(self):
+        d = Decision(
+            type="decision",
+            status="active",
+            by="forge-chro",
+            date=date(2026, 12, 22),
+            schema_version=1,
+        )
+        assert d.status == "active"
+        assert d.by == "forge-chro"
+
+    def test_mention_accepts_from_to_and_datetime(self):
+        m = Mention.model_validate({
+            "type": "mention",
+            "from": "forge-chro",
+            "to": "sage-cto",
+            "status": "open",
+            "created": datetime(2026, 12, 22, 12, 0, 0),
+            "schema_version": 1,
+        })
+        assert m.from_ == "forge-chro"
+        assert m.to == "sage-cto"
+
+    def test_mention_requires_both_endpoints(self):
+        with pytest.raises(ValidationError):
+            Mention.model_validate({
+                "type": "mention",
+                "from": "forge-chro",
+                "status": "open",
+                "created": date(2026, 12, 22),
+                "schema_version": 1,
+            })

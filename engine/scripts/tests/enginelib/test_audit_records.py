@@ -38,3 +38,12 @@ def test_the_walk_descends_into_subdirectories(tmp_path):
 def test_a_missing_directory_is_not_an_error(tmp_path):
     """A fresh instance has no `mentions/`. Reddens under: letting the walk raise."""
     assert audit_records.run([tmp_path / "nope"]).crit == []
+
+
+def test_non_canonical_mentions_resolved_dir_is_crit(tmp_path):
+    """Resolved mentions belong in `archive/` via `engine mention resolve`, never `resolved/`."""
+    _rec(tmp_path / "mentions" / "vera-cto" / "resolved", "m.md", "status: resolved")
+    found = audit_records.run([tmp_path / "mentions"])
+    assert len(found.crit) == 1
+    assert "m.md" in found.crit[0]
+    assert "non-canonical mention directory 'resolved/'" in found.crit[0]

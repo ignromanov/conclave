@@ -163,6 +163,7 @@ def validate_tree(root: Path) -> list[Finding]:
                  for locations in PAGE_LOCATIONS.values()
                  for rel in locations]
 
+    specs_dir = root / "ops/specs"
     for scan_dir in scan_dirs:
         if not scan_dir.is_dir():
             continue
@@ -170,6 +171,15 @@ def validate_tree(root: Path) -> list[Finding]:
             # Skip compiled briefings — they have no frontmatter schema.
             if "briefings" in md_file.parts:
                 continue
+            # Inside ops/specs/<NNN-slug>/, only spec.md (or files declaring a registered
+            # PAGE_TYPES `type`) are claimed; plans, designs, and research notes are not specs.
+            if scan_dir == specs_dir and md_file.parent != scan_dir and md_file.name != "spec.md":
+                try:
+                    meta, _ = read(md_file)
+                except Exception:
+                    meta = {}
+                if str(meta.get("type", "")) not in PAGE_TYPES:
+                    continue
             # Two types may share a tree (`decision` names two locations); a record must
             # not be reported twice because the scope listed its directory twice.
             if md_file in seen:

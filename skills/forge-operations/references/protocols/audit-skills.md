@@ -77,7 +77,7 @@ cat ~/.claude/settings.json | jq '.enabledPlugins | to_entries[] | "\(.value) \(
 
 Run discovery command:
 ```bash
-engine audit skills
+engine audit skills --write
 ```
 Output: `agent-memory/advisors/audits/YYYY-MM-DD-skills.md` with sections:
 - All loose user skills (count, names)

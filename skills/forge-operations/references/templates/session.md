@@ -1,4 +1,6 @@
 ---
+type: session
+schema_version: 1
 advisor: {{advisor}}
 date: {{date}}
 slug: {{slug}}

@@ -204,7 +204,11 @@ def _iso(epoch: float) -> str:
 def _commit(ref: str, sha: str, roots: Roots) -> Check:
     if not _SHA_RE.fullmatch(sha):
         return Check(ref, False, f"{sha!r} is not a hex object name — a branch or HEAD is not evidence")
-    for name, root in (("CODE", roots.code), ("DATA", roots.data)):
+    candidates: list[tuple[str, Path]] = [("CODE", roots.code)]
+    if roots.project.resolve() != roots.code.resolve():
+        candidates.append(("PROJECT", roots.project))
+    candidates.append(("DATA", roots.data))
+    for name, root in candidates:
         # One command answers both questions. `show` refuses a missing object with the same
         # non-zero exit `cat-file -e` gave, so the existence semantics `_SHA_RE` guards are
         # unchanged and no second process is spawned per ref. `%cI` is the *committer* date:
@@ -217,6 +221,12 @@ def _commit(ref: str, sha: str, roots: Roots) -> Check:
         )
         if proc.returncode == 0:
             return Check(ref, True, f"commit {sha} exists in {name}", at=proc.stdout.strip())
+    if len(candidates) == 3:
+        return Check(
+            ref,
+            False,
+            f"no commit {sha} in CODE ({roots.code}), PROJECT ({roots.project}) or DATA ({roots.data})",
+        )
     return Check(ref, False, f"no commit {sha} in CODE ({roots.code}) or DATA ({roots.data})")
 
 

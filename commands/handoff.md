@@ -98,6 +98,7 @@ Before invoking the script, verify:
    Pass `-R` — issues live in the CODE repo, never in DATA.
 3. Next Steps are actionable — not vague ("finish implementation" ❌)
 4. Required Skills are real skill names — check against available skills list
+5. Never state a failure's root cause as fact without citing the actual CI/command output that confirmed it; label any unverified diagnosis `hypothesis:` so the next session checks the log before executing.
 
 ## Chat-output (handoff confirmation)
 

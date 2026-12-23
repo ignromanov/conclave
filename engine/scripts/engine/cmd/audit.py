@@ -263,12 +263,16 @@ def _skills(args: argparse.Namespace) -> int:
         skills_audit.settings_json(),
         today,
     )
-    audit_dir = repo_root() / "agent-memory" / "advisors" / "audits"
-    audit_dir.mkdir(parents=True, exist_ok=True)
-    out = audit_dir / f"{today}-skills.md"
-    out.write_text(rpt.markdown, encoding="utf-8")
+    if args.write:
+        audit_dir = repo_root() / "agent-memory" / "advisors" / "audits"
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        out = audit_dir / f"{today}-skills.md"
+        out.write_text(rpt.markdown, encoding="utf-8")
+        if not args.quiet:
+            print(f"[audit-skills] wrote={out}")
+    elif not args.quiet:
+        print("[audit-skills] dry-run (pass --write to write report)")
     if not args.quiet:
-        print(f"[audit-skills] wrote={out}")
         print(f"[audit-skills] user-skills={rpt.user_count} project-skills={rpt.project_count} plugins={rpt.plugin_count}")
     return 0
 
@@ -445,6 +449,13 @@ def register(subparsers: argparse._SubParsersAction) -> None:  # type: ignore[ty
         dest="quiet",
         default=False,
         help="Suppress stdout (used by skills).",
+    )
+    p.add_argument(
+        "--write",
+        action="store_true",
+        dest="write",
+        default=False,
+        help="Write report file to audits/ (used by skills; default is read-only).",
     )
     p.set_defaults(func=_run)
 

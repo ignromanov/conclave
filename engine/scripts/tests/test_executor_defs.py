@@ -337,3 +337,15 @@ def test_executor_naming_standard():
         assert role_seg, f"{md.name}: empty role segment"
         sentinel = f"<!-- exec:{name_seg} v1 -->"
         assert sentinel in body, f"{md.name}: missing name-keyed sentinel {sentinel!r}"
+
+
+def test_atlas_carries_shared_stash_and_prod_log_guards():
+    body = _read(_AGENTS / "exec-atlas-dev.md")
+    assert "git stash pop" in body and "lint-staged" in body
+    assert "removeConsole" in body and "API/RPC keys" in body
+
+
+def test_iris_carries_prod_build_and_observability_sink_guards():
+    body = _read(_AGENTS / "exec-iris-test.md")
+    assert "production build" in body and "next dev" in body
+    assert "runtime/analytics sink" in body

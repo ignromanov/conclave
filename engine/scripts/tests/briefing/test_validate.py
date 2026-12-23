@@ -384,3 +384,81 @@ class TestValidatorSurvivesAndIsScoped:
             "a record outside every location in PAGE_LOCATIONS was judged against a "
             "schema that does not claim it"
         )
+
+    def test_non_spec_files_inside_spec_dir_are_skipped(self, tmp_path: Path):
+        """Inside ops/specs/<NNN-slug>/, plan.md and research/*.md are not specs."""
+        spec_dir = tmp_path / "ops" / "specs" / "084-foo"
+        self._spec(spec_dir / "plan.md", "---\ntype: plan\nstatus: proposed\n---\nbody\n")
+        self._spec(spec_dir / "research" / "r1.md", "---\ntype: research\n---\nbody\n")
+        self._spec(spec_dir / "spec.md", "---\ntype: spec\nstatus: proposed\n---\nbody\n")
+
+        findings = validate_tree(tmp_path)
+        seen = {f.path.name for f in findings}
+
+        assert "spec.md" in seen
+        assert "plan.md" not in seen
+        assert "r1.md" not in seen
+
+    def test_rendered_record_templates_pass_validate_file(self, tmp_path: Path):
+        """Round-trip: session, decision, and mention templates produce 0 ERRORs."""
+        from enginelib import frontmatter
+
+        tpl_dir = Path(__file__).resolve().parents[4] / "skills" / "forge-operations" / "references" / "templates"
+        cases = [
+            (
+                "session.md",
+                {
+                    "advisor": "forge-chro",
+                    "date": "2026-12-22",
+                    "slug": "test-session",
+                    "decisions": "[]",
+                    "issues": "[]",
+                    "handoff": "none",
+                    "mentions_resolved": "[]",
+                    "duration_estimate": "10m",
+                    "reflexion": "—",
+                    "goal": "g",
+                    "body": "b",
+                    "progress": "p",
+                    "followups": "f",
+                },
+            ),
+            (
+                "decision.md",
+                {
+                    "slug": "test-decision",
+                    "date": "2026-12-22",
+                    "by": "forge-chro",
+                    "meeting": "",
+                    "session": "",
+                    "supersedes": "",
+                    "status": "active",
+                    "tags": "[]",
+                    "body": "Decision body.",
+                },
+            ),
+            (
+                "mention.md",
+                {
+                    "id": "2026-12-22-1200-forge-chro-to-sage-cto-hi",
+                    "from": "forge-chro",
+                    "to": "sage-cto",
+                    "priority": "p2",
+                    "ref_session": "",
+                    "ref_decision": "",
+                    "ref_issue": "",
+                    "status": "open",
+                    "created": "2026-12-22T12:00:00-03:00",
+                    "resolved": "",
+                    "resolved_by": "",
+                    "resolved_note": "",
+                    "body": "Hi",
+                },
+            ),
+        ]
+        for tpl_name, values in cases:
+            rendered = frontmatter.render_record(tpl_dir / tpl_name, values)
+            out = tmp_path / f"rendered-{tpl_name}"
+            out.write_text(rendered, encoding="utf-8")
+            errors = [f for f in validate_file(out) if f.severity == Severity.ERROR]
+            assert errors == [], f"{tpl_name} failed validate_file: {errors}"

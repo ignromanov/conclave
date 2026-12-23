@@ -40,6 +40,11 @@ def run(dirs: Iterable[Path]) -> Findings:
         if not d.is_dir():
             continue
         for path in sorted(d.rglob("*.md")):
+            if "mentions" in path.parts and path.parent.name == "resolved":
+                findings.crit.append(
+                    f"{path.name} — non-canonical mention directory 'resolved/' "
+                    "(canonical is 'archive/'; bypasses engine mention resolve and collision guard)"
+                )
             for lost in check_file(path):
                 findings.crit.append(f"{path.name} — {lost}")
     return findings

@@ -1,4 +1,6 @@
 ---
+type: decision
+schema_version: 1
 slug: {{slug}}
 date: {{date}}
 by: {{by}}
