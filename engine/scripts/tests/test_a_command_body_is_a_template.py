@@ -231,7 +231,13 @@ def test_the_pattern_is_the_one_the_cli_carries() -> None:
     so when it is gone — a CLI that stops carrying this pattern has changed the rule the
     gate above encodes, and the gate should be re-derived rather than trusted.
     """
-    versions = sorted(Path.home().glob(".local/share/claude/versions/*"))
+    # Files only: the CLI keeps a `bundles/` directory beside its versioned binaries. Numeric
+    # order, because as text "2.1.99" sorts after "2.1.232".
+    versions = sorted(
+        (p for p in Path.home().glob(".local/share/claude/versions/*")
+         if p.is_file() and re.fullmatch(r"\d+(\.\d+)*", p.name)),
+        key=lambda p: [int(n) for n in p.name.split(".")],
+    )
     if not versions or shutil.which("strings") is None:
         pytest.skip("no installed CLI binary to read the pattern out of")
     newest = versions[-1]
