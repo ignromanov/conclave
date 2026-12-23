@@ -25,90 +25,52 @@ last_reviewed: "2026-08-12"
 
 # audit-skills protocol
 
-> Sister-protocol to `protocols/audit.md`. That one audits advisor model drift; this one audits external skill/plugin sprawl. Both share contracts/decision-framework + AskUserQuestion gates.
-
-## Why this exists
-
-Claude Code accumulates skills + plugins faster than they leave. Sprawl costs:
-- **Context tokens** — every session loads the available-skills list (~5-15KB)
-- **Discovery noise** — overlapping triggers compete; LLM picks suboptimal skill
-- **Mental cache** — Ignat (or any operator) must remember what does what
-- **Marketplace bytes** — installed plugins occupy `~/.claude/plugins/cache/`
-
-Periodic audit re-aligns inventory with current project reality (the host project's roadmap, active advisors, completed/dropped features).
+> Sister-protocol to `protocols/audit.md` (advisor model drift); this one audits external skill/plugin sprawl, which costs context tokens in every session and makes overlapping triggers compete.
 
 ## Categories of skill/plugin defect
 
 | # | Category | Heuristic | Default action | Severity |
 |---|----------|-----------|----------------|----------|
-| **S1** | **Stale-task** | Skill tied to a completed/dropped spec (e.g., `remotion-best-practices` after spec 035 dropped) | quarantine loose; disable plugin | WARN |
-| **S2** | **Wrong-stack** | Targets tech the host project does NOT use (e.g. Farcaster MiniKit, SOC2/HIPAA, enterprise observability) | quarantine / uninstall | WARN |
-| **S3** | **Duplicate-canon** | ≥2 skills with overlapping `description:` trigger keywords (e.g., token×5, bash×3) | keep 1 canonical, quarantine rest | INFO |
+| **S1** | **Stale-task** | Skill tied to a completed/dropped spec | quarantine loose; disable plugin | WARN |
+| **S2** | **Wrong-stack** | Targets tech the host project does NOT use | quarantine / uninstall | WARN |
+| **S3** | **Duplicate-canon** | ≥2 skills with overlapping `description:` trigger keywords | keep 1 canonical, quarantine rest | INFO |
 | **S4** | **Advisor-mimic** | Loose skill imitates a `team.*` advisor (`cto-advisor`, `c-level-advisor`) | quarantine — `/conclave-*` is canon | INFO |
 | **S5** | **Orchestration-dupe** | Skill/plugin duplicates Quorum's role (cognitive-orchestration, agent-orchestration, conductor, full-stack-orchestration, team-collaboration) | disable plugin | INFO |
-| **S6** | **Solo-mismatch** | Assumes team-of-N workflow (agile/Scrum, standup automation, project-management) for solo founder | disable plugin | INFO |
-| **S7** | **Wrong-audience** | Skill for personas operator is not (`interview-assist` for job-seekers, `claude-cost-optimization` for API-SDK builders) | disable plugin / quarantine | INFO |
-| **S8** | **Sleeping plugin** | Installed but absent from `enabledPlugins` map AND > 30 days unused | uninstall (frees marketplace) | INFO |
-| **S9** | **Cold loose skill** | In `~/.claude/skills/` or `.ai/.claude/skills/` but never appeared in transcripts last 30 days | flag for review (don't auto-remove — passive cost is low) | INFO |
-| **S10** | **Project-scoped duplicate** | Same plugin installed as both `project` AND `user` scope | uninstall project-scoped (keep user) | WARN |
+| **S6** | **Solo-mismatch** | Assumes a team-of-N workflow (agile/Scrum, standup automation, project-management) for a solo founder | disable plugin | INFO |
+| **S7** | **Wrong-audience** | Skill for personas the operator is not (`interview-assist` for job-seekers, `claude-cost-optimization` for API-SDK builders) | disable plugin / quarantine | INFO |
+| **S8** | **Sleeping plugin** | Installed, absent from `enabledPlugins` AND > 30 days unused | uninstall (frees marketplace) | INFO |
+| **S9** | **Cold loose skill** | In `~/.claude/skills/` or `.ai/.claude/skills/` but not in transcripts for 30 days | flag for review (don't auto-remove) | INFO |
+| **S10** | **Project-scoped duplicate** | Same plugin installed in both `project` AND `user` scope | uninstall project-scoped (keep user) | WARN |
 
 ## Discovery sources
 
 ```bash
-# (A) User-level loose skills
-ls ~/.claude/skills/ | grep -v "^_quarantine"
-
-# (B) Project-level loose skills
-ls .claude/skills/ | grep -v "^_quarantine"
-
-# (C) Installed plugins (with scope)
-cat ~/.claude/plugins/installed_plugins.json | jq '.plugins | keys[]'
-
-# (D) Enabled vs installed delta
-cat ~/.claude/settings.json | jq '.enabledPlugins | to_entries[] | "\(.value) \(.key)"'
-
-# (E) Plugin-bundled skills (via skill-list system reminder — captured by hook)
-# Available only inside live session; capture once via `engine audit skills` (Stage 1 discovery run)
+ls ~/.claude/skills/ | grep -v "^_quarantine"      # user loose skills
+ls .claude/skills/ | grep -v "^_quarantine"        # project loose skills
+cat ~/.claude/plugins/installed_plugins.json | jq '.plugins | keys[]'   # installed plugins (with scope)
+cat ~/.claude/settings.json | jq '.enabledPlugins | to_entries[] | "\(.value) \(.key)"'   # enabled vs installed
 ```
 
 ## Procedure
 
 ### Stage 1 — INVENTORY
 
-Run discovery command:
 ```bash
 engine audit skills --write
 ```
-Output: `agent-memory/advisors/audits/YYYY-MM-DD-skills.md` with sections:
-- All loose user skills (count, names)
-- All loose project skills (count, names)
-- All installed plugins (count, enabled/disabled state, scope, marketplace)
-- Suspected duplicates (by SKILL.md description token-overlap > 60%)
+Output: `agent-memory/advisors/audits/YYYY-MM-DD-skills.md` with loose user and project skills, installed plugins (enabled/disabled, scope, marketplace) and suspected duplicates (SKILL.md description token-overlap > 60%). Plugin-bundled skills are visible only in the live session's skill list.
 
 ### Stage 2 — CLUSTER
 
-For each candidate, classify into S1-S10 categories. Manual review supported by dispatched agent:
-
-```
-Agent(subagent_type="general-purpose", prompt="
-  Read SKILL.md for each of [N] suspected duplicates.
-  Compare scope, trigger keywords, unique value-add.
-  Recommend keep-1 canonical + quarantine list.
-  Report under 600 words.
-")
-```
-
-Pattern: when ≥4 skills overlap, ALWAYS dispatch agent — manual reading consumes too much main context.
+Classify each candidate into S1-S10. For deep clusters (≥4 overlapping skills or ≥10 plugins) ALWAYS dispatch a `general-purpose` agent with `run_in_background=true` (manual reading costs too much main context), and apply other approved batches meanwhile. Its task: read SKILL.md / plugin.json for each; compare scope, trigger keywords and unique value-add; recommend keep-1 canonical plus a quarantine list; report under 600 words.
 
 ### Stage 3 — PROPOSE
 
-Build matrix:
+Build a matrix, rendered in the ▍-framed format (per `contracts/output-formatting.md`):
 
 | Cluster | Members | Category | Recommendation | Reversibility |
 |---------|---------|----------|----------------|---------------|
 | <name> | a, b, c | S3 | keep `a`, quarantine `b, c` | `mv _quarantine` ↔ `mv back` |
-
-Render via ▍-framed format (per `contracts/output-formatting.md`).
 
 ### Stage 4 — APPROVE (AskUserQuestion gate)
 
@@ -133,57 +95,31 @@ Per cluster, in order:
 | Uninstall plugin | `claude plugin uninstall <name>@<marketplace>` (or via `/plugin` UI) | `claude plugin install ...` |
 | Archive stale spec resume-prompt | `mv ops/specs/<n>/resume-prompt.md archive/YYYY-MM-DD-skills-audit/` | `mv` back |
 
-**Known blocker**: editing `~/.claude/settings.json` may be hard-blocked by Claude Code's self-modification classifier. Fallback: instruct user to:
+**Known blocker**: editing `~/.claude/settings.json` may be hard-blocked by Claude Code's self-modification classifier. Do not work around it; instruct the user to do one of:
 - Run `/plugin disable <name>` interactively, OR
 - Add explicit `Bash(Edit ~/.claude/settings.json)` permission, OR
-- Manual edit before next session restart.
+- Edit manually before the next session restart.
 
-Document blocked actions in audit log with `BLOCKED: needs manual confirmation`.
+Document blocked actions in the audit log with `BLOCKED: needs manual confirmation`.
 
 ### Stage 6 — VERIFY
 
 ```bash
 # Confirm quarantine moves
 diff <(ls ~/.claude/skills/) <(ls ~/.claude/skills/_quarantine/YYYY-MM-DD/user-skills/)
-
 # Confirm settings.json delta
 git diff ~/.claude/settings.json  # if git-tracked, else jq before/after
-
-# Confirm available-skill-list shrunk (next session)
-# Note from log: "restart required for plugin disables to take effect in available-skill list"
 ```
+
+Plugin disables reach the available-skill list only after a restart; confirm it shrank in the next session.
 
 ### Stage 7 — LOG
 
-Write audit report to `agent-memory/advisors/audits/YYYY-MM-DD-skills.md`:
-
-```markdown
----
-date: YYYY-MM-DD
-operator: <advisor or "ignat-direct">
-mode: standard | aggressive | conservative
----
-
-# Skills/Plugins Audit YYYY-MM-DD
-
-## Before
-- Loose user skills: N
-- Loose project skills: M
-- Enabled plugins: P / installed Q
-
-## Removed
-[table cluster → action → status]
-
-## Blocked
-[list of items needing manual intervention]
-
-## After (post-restart)
-[re-run inventory after Claude Code restart]
-```
+Write the report to `agent-memory/advisors/audits/YYYY-MM-DD-skills.md`: frontmatter `date`, `operator` (advisor or "ignat-direct"), `mode` (standard | aggressive | conservative); sections **Before** (loose user / project skill counts, enabled vs installed plugins), **Removed** (cluster → action → status), **Blocked** (needs manual intervention), **After** (inventory re-run after a restart).
 
 ### Stage 8 — COMMIT
 
-Single commit per audit (per spec 051 batch principle):
+Single commit per audit (spec 051 batch principle):
 ```
 chore(skills-audit): YYYY-MM-DD — quarantine N loose, disable P plugins, uninstall Q
 ```
@@ -194,55 +130,28 @@ chore(skills-audit): YYYY-MM-DD — quarantine N loose, disable P plugins, unins
 |---------|---------|
 | Auto-remove without AskUserQuestion gate | Violates Cardinal Rule #2 (mandatory approval) |
 | Hard-delete loose skill (`rm -rf`) | Loses reversibility — always `mv` to `_quarantine/` |
-| Uninstall plugin without checking dependents | `plugin-dev:agent-development` may be referenced by other skills |
-| Edit `enabledPlugins` for plugin not in map | `enabledPlugins` map ≠ `installed`; absence = de-facto disabled, no action needed |
-| Quarantine `team.*` lifecycle skills | Forbidden — those are infrastructure (`LIFECYCLE_SKILLS` invariant in SKILL.md §Shared invariants) |
-| Run without inventory snapshot | Can't roll back if you don't know what state you started from |
-| Skip restart-confirmation | settings.json changes don't reflect in available-skill-list until restart |
+| Uninstall plugin without checking dependents | Other skills may reference it (e.g. `plugin-dev:agent-development`) |
+| Edit `enabledPlugins` for a plugin not in the map | Absence = de-facto disabled, no action needed |
+| Quarantine `team.*` lifecycle skills | Forbidden — infrastructure (`LIFECYCLE_SKILLS` invariant in SKILL.md §Shared invariants) |
+| Run without inventory snapshot | Can't roll back without the starting state |
 
 ## Decision boundaries
 
-| Situation | Owner | Rationale |
-|-----------|-------|-----------|
-| Quarterly audit cadence | team.forge (auto-trigger via cron-style reminder) | infra hygiene |
-| Mid-session "this skill conflicts with what I want" | team.quorum delegates to forge audit-skills | Quorum routes infra requests to Forge |
-| New advisor created — check for predecessor skills | Forge hire protocol invokes audit-skills as sub-call | prevent dual canon |
-| Post-spec-archive — drop related skills | Spec close hook triggers audit-skills with `--spec <id>` filter | scoped audit |
-| Operator on the fly: "remove that skill" | Direct quarantine, log retroactively in next audit | trust operator, but record |
+| Situation | Owner |
+|-----------|-------|
+| Quarterly audit cadence | team.forge (auto-trigger via cron-style reminder) |
+| Mid-session "this skill conflicts with what I want" | team.quorum delegates to forge audit-skills |
+| New advisor created — check for predecessor skills | Forge hire protocol invokes audit-skills as sub-call |
+| Post-spec-archive — drop related skills | Spec close hook triggers audit-skills with `--spec <id>` filter |
+| Operator on the fly: "remove that skill" | Direct quarantine, log retroactively in next audit |
 
-## Reference cluster taxonomy (living)
+## Operator overrides
 
-Build over time as new defect-classes emerge. Initial set from audit `2026-05-19`:
-
-- Video / Remotion (S1, dropped feature group)
-- Interview prep (S7, wrong audience for solo founder)
-- Project-delivery / Agile (S6, solo mismatch)
-- Cognitive-orchestration (S5, duplicates Quorum)
-- Advisor-mimics (S4, replaced by `team.*`)
-- Token/context optimizers (S3, 5-way overlap → kept `context-management` v3.0)
-- Bash scripting (S3 — Ignat override: kept ALL 3, operator preference > heuristic)
-- Skill/agent creators (S3, replaced by `superpowers:writing-skills` + `plugin-dev`)
-- Wrong-stack: Farcaster MiniKit (S2), SOC2 compliance (S2), enterprise observability (S2)
-- claude-code-workflows sprawl (S5/S6/S7, ~14 plugins recommended uninstall)
-
-## Sub-routine: agent-dispatched analysis
-
-For deep clusters (≥4 overlapping skills or ≥10 plugins), dispatch a `general-purpose` agent in **background**:
-
-```
-Agent(
-  description="Analyze <cluster> sprawl",
-  subagent_type="general-purpose",
-  run_in_background=true,
-  prompt="...read SKILL.md / plugin.json for each / classify / recommend keep-1..."
-)
-```
-
-While agent runs, the operator can apply other approved batches in parallel. Pattern proven in audit `2026-05-19` — 110s agent runtime + parallel file-system removals.
+- Bash scripting cluster (S3): keep ALL 3 (Ignat's preference beats the heuristic).
+- Token/context optimizers (S3): canonical is `context-management`. Skill/agent creators (S3): replaced by `superpowers:writing-skills` + `plugin-dev`.
 
 ## See also
 
-- `protocols/audit.md` — advisor-model drift audit (sister protocol)
+- `protocols/audit.md` — advisor-model drift audit
 - `contracts/decision-framework.md` — AskUserQuestion patterns
-- `engine audit skills` — discovery runner (implements Stage 1)
 - `agent-memory/advisors/audits/` — past audit reports

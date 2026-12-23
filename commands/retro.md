@@ -7,28 +7,22 @@ tier: lifecycle
 created: 2026-05-07
 ---
 
-!`cat ${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/output-formatting.md`
 !`cat ${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/output-discipline.md`
 
 # /conclave:retro — Lightweight retrospective
 
-> 3 questions. ≤10 min. Append-only retro log. Absorbed from project-delivery/.
+> 3 questions, ≤10 min, append-only log.
 
-## When to invoke
-
-- Manual: founder says "retro" / "ретро" / "let's retro"
-- Auto (optional): after major spec completion (e.g., spec 070 merge)
-- Quorum invokes after every 3rd `/conclave:done` if no manual trigger
+Run it when the founder says "retro" / "ретро", after a major spec completes, or after every 3rd
+`/conclave:done`. It needs 2+ participants or a finished multi-session epic; it is not for solo work.
 
 ## Three questions
 
+Ask them through AskUserQuestion; the founder and any dispatched advisors contribute.
+
 1. **What worked?** — keep doing
 2. **What didn't?** — stop or change
-3. **What to try?** — small experiment for next cycle
-
-## Format
-
-Present 3 questions to the founder via AskUserQuestion. Founder + advisors (if dispatched) contribute.
+3. **What to try?** — small experiment for the next cycle
 
 ## Output
 
@@ -56,13 +50,11 @@ trigger: manual|auto-spec-complete|every-3rd-done
 - @<advisor>: <task> (priority: pN)
 ```
 
-Action items optionally promoted to GH Issues via
-`python -m engine inbox to-issues --advisor <id> --file <path>`, which prints the
-`gh issue create` commands and runs them only with `--execute`.
+An action item never stays free-floating: file it as a GH issue.
+`python -m engine inbox to-issues --advisor <id> --file <path>` prints the `gh issue create` commands
+and runs them only with `--execute`.
 
-## Chat-output (retro confirmation)
-
-After writing the .md artifact, render the ▍-block confirmation per `${CLAUDE_PLUGIN_ROOT}/skills/advisor-contracts/references/output-formatting.md` (the .md file format above is the persisted artifact; this is the chat acknowledgement). Header has no single speaker — use `participants` instead of persona-emoji.
+## Chat-output
 
 ▍ **participants · retro · {date}**
 ▍
@@ -70,13 +62,7 @@ After writing the .md artifact, render the ▍-block confirmation per `${CLAUDE_
 ▍ **worked**     {one-line summary}
 ▍ **didnt**      {one-line summary}
 ▍ **try-next**   {one-line summary}
-▍ **action →**   {persona-emoji} {assignee}: {task} ({priority})  ← OMIT if no actions; repeat row per action
+▍ **action →**   {persona-emoji} {assignee}: {task} ({priority})  ← OMIT if none; one row per action
 ▍ **file**       `agent-memory/advisors/retros/{date}-retro.md`
 ▍
-▍ **next →** file action items as GH Issues · invoke briefings to surface in next /conclave:start
-
-## Anti-patterns
-
-- Long retros — cap 10 min; defer to working session if more needed
-- Retro for solo work — only useful with 2+ participants or after multi-session epic
-- Retro action items skipping triage — file as GH Issue or BRIEFING action item, not free-floating
+▍ **next →** file action items as GH Issues

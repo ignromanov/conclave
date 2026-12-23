@@ -82,11 +82,11 @@ work begins. Detect whether interrupted work should resume. Classify request sca
 | Step | What happens | Output |
 |------|-------------|--------|
 | **1. Load briefing** | `session_init.py --advisor <name>` runs: TTL-gated `engine lifecycle gh-fetch` + `engine lifecycle git-fetch`; briefing build-and-compare (`engine briefing build` always runs, writes only if content differs); resume scan; reflexion extract (last 3 sessions); overlay scan; feedback cadence check | Briefing loaded into context; resume/reflexion/overlay findings printed as prefixed lines |
-| **1b. Resume check** | If `spec-resume:` or `handoff:` lines in step 1 output → present with `AskUserQuestion` (Resume / Start new / Skip) | User confirms whether to continue interrupted work |
+| **1b. Resume check** | If `checkpoint:` or `handoff:` lines in step 1 output → present with `AskUserQuestion` (Resume / Start new / Skip) | User confirms whether to continue interrupted work |
 | **1c. Reflexion context** | Last 3 non-empty `reflexion:` values from prior sessions applied as priors | Advisor starts session aware of recent failure patterns |
 | **2. Tier detection** | Classify by signal: Quick (<30 min, opinion) / Feature (1–4h, clear scope) / Epic (multi-session, worktree) | Tier governs ceremony depth for all subsequent steps |
 | **3. GH issue check** | Quick: count open issues. Feature/Epic: full list + match request to existing issue + reconcile briefing Action Items vs GH | Open issues surfaced; mismatches flagged for cleanup in `done` |
-| **4. Startup audit** | Feature/Epic only: `gh pr list`, unmerged branches, worktrees, `.ai git status` | Stale worktrees or branches without PRs flagged |
+| **4. Startup audit** | Feature/Epic only: `engine status --branches` joins local branches, PR state and worktrees, and lists the DATA repo's uncommitted paths | One verdict per branch, with the cleanup command where it is safe |
 | **4.5. Wiki context** | Feature/Epic only: load domain context from knowledge wiki per advisor role | Richer context for advisory work |
 | **5. Skill routing** | Map task type to its skill chain | Skill chain identified before work starts |
 | **6. Create tasks** | Feature/Epic only: `TaskCreate` for each work item + mandatory `/team.done` as final task | Task list tracking the session |
@@ -203,8 +203,8 @@ frontmatter and injected into the next 3 sessions via `team.start` step 1c.
 
 Removed. `study_phase.py` orchestrated six wiki-health scripts that this distribution never
 received: the 096/099 extraction carried the orchestrator and not its steps, so every step was
-skipped by an `is_file()` guard for the phase's entire life here. See `commands/done.md` for the
-full record and `.conclave/ops/specs/121-.../wiki-workflow-contract.md` for the founding contract.
+skipped by an `is_file()` guard for the phase's entire life here. See
+`functionality.md` §8 for the full record and `.conclave/ops/specs/121-.../wiki-workflow-contract.md` for the founding contract.
 
 ### Phase: Lifecycle Retrospective
 
