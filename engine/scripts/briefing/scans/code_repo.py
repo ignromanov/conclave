@@ -5,8 +5,9 @@ Surfaces, for the repository **this instance is about**:
   - docs/ files that are newer than the advisor's most-recent session file.
 
 Detection: the code repo is the git repository that CONTAINS the DATA root
-(`git rev-parse --show-toplevel` from `ctx.repo_root`'s parent). It is a property of
-the instance, not of the process, so no cwd can move it.
+(`git rev-parse --show-toplevel` from `ctx.repo_root`'s parent). A DATA repo kept beside
+the code instead is found through the project's `.conclave` symlink (GH#422). Both are
+properties of the instance, not of the process, so no cwd can move them.
 
 It used to be read from `os.getcwd()` with a single guard rejecting the DATA root, and
 that guard excludes one wrong answer while accepting every other one (GH#314). On the
@@ -42,7 +43,7 @@ def build(ctx: ScanCtx) -> str:
     Read-only: uses `git log` and mtime checks; no mutations.
     No live `gh` calls.
     """
-    code_root = _detect_code_root(ctx.repo_root)
+    code_root = _detect_code_root(ctx.repo_root, ctx.project_root)
     if code_root is None:
         return _PLACEHOLDER
 
@@ -72,8 +73,13 @@ def build(ctx: ScanCtx) -> str:
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _detect_code_root(ai_root: Path) -> Path | None:
-    """Return the git repository that contains `ai_root`, or None.
+def _detect_code_root(ai_root: Path, project_root: Path | None = None) -> Path | None:
+    """Return the git repository this DATA root belongs to, or None.
+
+    A `project_root/.conclave` symlink resolving to `ai_root` names it first (GH#422):
+    `ai_root` arrives resolved, so only the project side still knows where the link sits.
+    A link to any other DATA root is ignored. Without one, the answer is the repository
+    that contains `ai_root`.
 
     A positive assertion: the answer must *be* the repository the instance's DATA root
     lives in. The predicate it replaces was negative — any git repo that is not the DATA
@@ -103,25 +109,50 @@ def _detect_code_root(ai_root: Path) -> Path | None:
     itself.
     """
     ai_root = ai_root.resolve()
+    if project_root is not None:
+        link = project_root / ".conclave"
+        if link.is_symlink() and link.resolve() == ai_root:
+            linked = _repository_of(project_root)
+            if linked is not None:
+                return linked
+
     parent = ai_root.parent
     if parent == ai_root:
         return None
 
+    top = _rev_parse(parent, "--show-toplevel")
+    return Path(top).resolve() if top else None
+
+
+def _repository_of(path: Path) -> Path | None:
+    """Return the checkout containing `path`; for a linked worktree, the main checkout."""
+    top = _rev_parse(path, "--show-toplevel")
+    if not top:
+        return None
+
+    dirs = _rev_parse(path, "--git-dir", "--git-common-dir").splitlines()
+    if len(dirs) == 2 and (path / dirs[0]).resolve() != (path / dirs[1]).resolve():
+        main = _git_output(path, "worktree", "list", "--porcelain").split("\n\n")[0].splitlines()
+        if main and "bare" not in main:
+            return Path(main[0].removeprefix("worktree ")).resolve()
+
+    return Path(top).resolve()
+
+
+def _rev_parse(cwd: Path, *flags: str) -> str:
+    return _git_output(cwd, "rev-parse", *flags)
+
+
+def _git_output(cwd: Path, *args: str) -> str:
+    """Return stripped git stdout, or "" when git fails or is unavailable."""
     try:
         result = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            cwd=str(parent),
-            timeout=5,
+            ["git", *args], capture_output=True, text=True, cwd=str(cwd), timeout=5
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return ""
 
-    if result.returncode != 0:
-        return None
-
-    return Path(result.stdout.strip()).resolve()
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def _git_log(repo: Path, n: int = 10) -> str:
