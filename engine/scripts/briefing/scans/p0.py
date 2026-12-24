@@ -7,17 +7,16 @@ snapshots on disk, one per advisor, and it reports the ones it could not read.
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from briefing.scans import ScanCtx
-from briefing.scans._gh_cache import captured_at
+from briefing.scans._gh_cache import FRESH_FOR, captured_at
 from briefing.scans.queue import collect as _queue_collect
 from briefing.scans.queue import format_row, issue_identity, read_items
 from enginelib.advisors import lifecycle_advisors
 from enginelib.paths import P0_SNAPSHOT
 
 P0_LABEL = "p0"
-_FRESH_FOR = timedelta(days=1)
 
 #: Every cache on the roster was read and none of them held a p0. The unqualified
 #: all-clear; it is a claim about the instance and only a fully-read roster earns it.
@@ -113,7 +112,7 @@ def build(ctx: ScanCtx) -> str:
     taken = captured_at(shared)
     if taken is not None:
         found = [f"- {format_row(it)}" for it in select(read_items(shared, advisor="p0"))]
-        if datetime.now(UTC) - taken > _FRESH_FOR:
+        if datetime.now(UTC) - taken > FRESH_FOR:
             found.append(f"- _(p0 snapshot of {taken:%Y-%m-%d}: GitHub has not answered since)_")
         return "\n".join(found) or NO_BLOCKERS
 

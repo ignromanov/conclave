@@ -21,7 +21,7 @@ from briefing.scans import queue
 from enginelib import gh, inbox
 from enginelib.advisors import advisor_label
 from enginelib.lifecycle import gh_fetch
-from tests.briefing.test_scans import make_ctx
+from tests.briefing.test_scans import _make_gh_cache, make_ctx  # noqa: PLC2701
 
 ADVISOR = "kai-cto"
 
@@ -75,6 +75,7 @@ def test_board_query_accepts_the_whole_id():
 
 def test_empty_queue_names_the_label_the_query_actually_used(tmp_path):
     ctx = make_ctx(tmp_path, ADVISOR)
+    _make_gh_cache(ctx.gh_cache_dir, ADVISOR, [])
     assert queue.build(ctx) == f"_(no open issues for {advisor_label(ADVISOR)})_"
 
 

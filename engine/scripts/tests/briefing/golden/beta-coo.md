@@ -25,7 +25,7 @@ Beta owns delivery.
 
 ## My open queue
 
-1 open: 1 p0
+1 open on 2026-01-05, not refreshed from GitHub since: 1 p0
 
 - synthetic#202 | Delivery is on fire | bug p0 advisor:beta-coo
 

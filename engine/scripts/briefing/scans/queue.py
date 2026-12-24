@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from briefing.scans import ScanCtx
+from briefing.scans._gh_cache import as_of
 from enginelib.advisors import advisor_label
 
 # Matches the json fence written by gh-fetch.sh (same regex as _gh_cache.py).
@@ -164,21 +165,29 @@ def build(ctx: ScanCtx) -> str:
 
     Rows are p0 then p1; with neither, the most recently updated issues. Each row is enriched
     with repo prefix (#14) and issue age (#8).
+    The line with the count also names the day of a stale snapshot, and a snapshot that was
+    never taken reads "not measured", never as zero (GH#234).
     Placeholder: _(no open issues for advisor:<id>)_
     """
     key = ctx.advisor_key
     cache_path = ctx.gh_cache_dir / f"{key}.md"
+    if not cache_path.is_file():
+        return (
+            f"_(not measured: no GitHub snapshot for {advisor_label(key)} — "
+            f"run: python -m engine lifecycle gh-fetch --advisor {key})_"
+        )
     items = read_items(cache_path, advisor=key)
+    age = as_of(cache_path)
 
     items = [it for it in items if format_row(it)]
     if not items:
-        return f"_(no open issues for {advisor_label(key)})_"
+        return f"_(no open issues for {advisor_label(key)}{age})_"
 
     counts = Counter(_priority(it) for it in items)
     parts = [f"{counts[p]} {p}" for p in _PRIORITIES if counts[p]]
     if counts[""]:
         parts.append(f"{counts['']} without a priority")
-    lines = [f"{len(items)} open: {', '.join(parts)}", ""]
+    lines = [f"{len(items)} open{age}: {', '.join(parts)}", ""]
 
     urgent = [it for p in _URGENT for it in items if _priority(it) == p]
     shown = urgent[:_URGENT_SHOWN] or sorted(

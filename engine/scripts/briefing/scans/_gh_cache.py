@@ -11,11 +11,14 @@ import json
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 # TTL in seconds matching briefing-build.sh.
 _CACHE_TTL = 900
+
+#: Past this age a rendered count names the day its snapshot was taken (GH#234).
+FRESH_FOR = timedelta(days=1)
 
 # Regex to extract the ```json ... ``` fence from the cache file.
 _JSON_FENCE_RE = re.compile(r"^```json\s*\n(.*?)\n```", re.DOTALL | re.MULTILINE)
@@ -96,3 +99,17 @@ def captured_at(cache_path: Path) -> datetime | None:
         return datetime.fromisoformat(m.group(1).strip().replace("Z", "+00:00"))
     except ValueError:
         return None
+
+
+def as_of(cache_path: Path) -> str:
+    """The words a count from this snapshot must carry, empty while it is fresh (GH#234).
+
+    A date and not an age: "10d ago" written into a file goes stale with the file, and it
+    would rewrite the tracked briefing every day.
+    """
+    taken = captured_at(cache_path)
+    if taken is None:
+        return " in a GitHub snapshot of unknown age"
+    if datetime.now(UTC) - taken > FRESH_FOR:
+        return f" on {taken:%Y-%m-%d}, not refreshed from GitHub since"
+    return ""

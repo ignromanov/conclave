@@ -1,4 +1,7 @@
 """Tests for enginelib.lock — acquire/release, contention, exception-safety, mkdir fallback."""
+import signal
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -238,3 +241,33 @@ def _second_holder_must_fail(path: Path) -> None:
     t.join(timeout=5)
     if result[0] is not None:
         raise result[0]
+
+
+# ---------------------------------------------------------------------------
+# Test 8 (GH#233): a killed holder does not wedge the lock
+# ---------------------------------------------------------------------------
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the mkdir fallback cannot release itself")
+def test_a_killed_holder_releases_the_lock(tmp_path):
+    """A process killed inside gh-fetch left its mkdir lock behind, and every later fetch
+    failed for 9 days. Reddens under: the mkdir lock as the primary path."""
+    lock_file = tmp_path / "test.lock"
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import sys, time\n"
+         "from enginelib.lock import with_lock\n"
+         "with with_lock(sys.argv[1]):\n"
+         "    print('held', flush=True)\n"
+         "    time.sleep(60)\n", str(lock_file)],
+        cwd=Path(__file__).resolve().parents[2], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "held"
+        with pytest.raises(LockTimeout), with_lock(lock_file, timeout=0):
+            pass
+    finally:
+        holder.send_signal(signal.SIGKILL)
+        holder.communicate()
+
+    with with_lock(lock_file, timeout=0):
+        pass

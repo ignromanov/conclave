@@ -25,7 +25,7 @@ Alpha owns the core.
 
 ## My open queue
 
-1 open: 1 p1
+1 open on 2026-01-05, not refreshed from GitHub since: 1 p1
 
 - synthetic#101 | Alpha core refactor | agent-infra p1 advisor:alpha-cto
 
