@@ -52,7 +52,9 @@ pins it so the choice is visible rather than incidental.
 """
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -267,3 +269,86 @@ def test_the_docs_scan_reads_the_instances_docs_not_the_cwds(
     rendered = code_repo.build(topo.ctx())
     assert "docs/product-only.md" in rendered
     assert "engine-only.md" not in rendered, rendered
+
+
+# ----------------------------------------------------- DATA beside the code, linked in (#422)
+
+_SCRIPTS = Path(__file__).resolve().parents[2]
+
+
+class Linked:
+    """`product/.conclave -> ../data`: two sibling repos, the link being their only tie."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.product = _repo(tmp_path / "product", "product: the only commit in the product")
+        self.data = _repo(tmp_path / "data", "data: the only commit in DATA")
+        (self.product / ".conclave").symlink_to("../data")
+        self.elsewhere = _repo(tmp_path / "elsewhere", "elsewhere: an unrelated repository")
+
+    def worktree(self) -> Path:
+        wt = self.product.parent / "wt"
+        _git(self.product, "worktree", "add", "-b", "side", str(wt))
+        _git(wt, "commit", "--allow-empty", "-m", "side: only on the worktree branch")
+        (wt / ".conclave").symlink_to("../data")
+        return wt
+
+    def build(self, cwd: Path, **roots: Path) -> str:
+        """Run `engine briefing build` with only the given roots in the environment."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CONCLAVE_", "CLAUDE_"))}
+        env["PYTHONPATH"] = str(_SCRIPTS)
+        env.update({k: str(v) for k, v in roots.items()})
+        run = subprocess.run(
+            [sys.executable, "-m", "engine", "briefing", "build", "kai-cto"],
+            capture_output=True, text=True, cwd=str(cwd), env=env,
+        )
+        assert run.returncode == 0, run.stderr
+        out = self.data / "agent-memory" / "advisors" / "briefings" / "kai-cto.md"
+        return out.read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def linked(tmp_path: Path) -> Linked:
+    return Linked(tmp_path)
+
+
+@pytest.mark.parametrize("persisted_data_root", [True, False])
+def test_a_linked_data_repo_reports_the_code_repo(
+    linked: Linked, persisted_data_root: bool
+) -> None:
+    """`init` persists CONCLAVE_AI_ROOT already resolved; the plugin default does not set it."""
+    roots = {"CLAUDE_PROJECT_DIR": linked.product}
+    if persisted_data_root:
+        roots["CONCLAVE_AI_ROOT"] = linked.data.resolve()
+    rendered = linked.build(linked.product, **roots)
+    assert "product: the only commit in the product" in rendered
+
+
+def test_a_linked_worktree_reports_the_code_repo(linked: Linked) -> None:
+    """Same answer as the nested layout: the repository, not the worktree's branch."""
+    wt = linked.worktree()
+    rendered = linked.build(wt, CLAUDE_PROJECT_DIR=wt)
+    assert "product: the only commit in the product" in rendered
+    assert "side:" not in rendered, rendered
+
+
+def test_a_linked_layout_is_not_moved_by_the_cwd(linked: Linked) -> None:
+    rendered = linked.build(
+        linked.elsewhere,
+        CLAUDE_PROJECT_DIR=linked.product,
+        CONCLAVE_AI_ROOT=linked.data.resolve(),
+    )
+    assert "product: the only commit in the product" in rendered
+    assert "elsewhere:" not in rendered, rendered
+
+
+def test_a_project_not_linked_to_this_data_root_is_not_reported(linked: Linked) -> None:
+    other_data = linked.product.parent / "other-data"
+    other_data.mkdir()
+    (linked.elsewhere / ".conclave").symlink_to(other_data)
+    rendered = linked.build(
+        linked.elsewhere,
+        CLAUDE_PROJECT_DIR=linked.elsewhere,
+        CONCLAVE_AI_ROOT=linked.data.resolve(),
+    )
+    assert code_repo._PLACEHOLDER in rendered
+    assert "elsewhere:" not in rendered, rendered
