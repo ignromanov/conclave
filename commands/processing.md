@@ -86,7 +86,7 @@ PYTHONPATH="$ROOT/scripts" python3 -m engine status --branches
 ```
 
 It joins every local branch with its PR, what landed after the merge, and its worktree, then lists the
-DATA repo's uncommitted paths. Show the rows that need action as a compact table; a long list is the
+DATA repo's uncommitted paths. The default branch, `main`, `master` and `develop` are never listed. Show the rows that need action as a compact table; a long list is the
 finding, not a reason to skip it.
 
 | Verdict | Meaning → do |

@@ -475,10 +475,10 @@ def _cached_remote_refs(root) -> set[str]:
 
 
 def _branch_facts(root, prs, remote_heads):
-    """One `BranchFact` per local branch except the default. None if `root` is no repo."""
+    """One `BranchFact` per local branch that could be residue. None if `root` is no repo."""
     from datetime import datetime
 
-    from enginelib.status.branches import BranchFact
+    from enginelib.status.branches import LONG_LIVED, BranchFact
 
     default = _default_branch(root)
     listing = _git(
@@ -496,6 +496,7 @@ def _branch_facts(root, prs, remote_heads):
     if _git(root, "rev-parse", "--verify", "--quiet", base) is None:
         base = default
 
+    kept = LONG_LIVED | {default}
     worktrees = _worktree_branches(root)
     cached = _cached_remote_refs(root)
     by_ref: dict[str, list] = {}
@@ -506,7 +507,7 @@ def _branch_facts(root, prs, remote_heads):
     for line in listing.splitlines():
         name, _, stamp = line.partition("\t")
         name = name.strip()
-        if not name or name == default:
+        if not name or name in kept:
             continue
         try:
             last_commit = datetime.fromisoformat(stamp.strip())

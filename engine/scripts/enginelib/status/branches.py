@@ -57,6 +57,11 @@ from enginelib.status.reduce import worst_severity, worst_verdict
 # "keep" side of it.
 DORMANT_AFTER = timedelta(days=1)
 
+# Branches that outlive every merge. A release branch between releases has no patches of its
+# own and often a merged PR behind it, which reads exactly like residue (#425). Like the
+# default branch, they are never gathered, so no disposition can offer to delete one.
+LONG_LIVED: frozenset[str] = frozenset({"main", "master", "develop"})
+
 PRState = Literal["OPEN", "MERGED", "CLOSED"]
 
 RemoteState = Literal[

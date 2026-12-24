@@ -274,3 +274,54 @@ def test_the_listing_fails_loudly_when_gh_cannot_answer(repo, monkeypatch, capsy
     monkeypatch.setattr(status_cmd, "_gh_pull_requests", lambda root: None)
     assert status_cmd._print_branches(work, work) == 1
     assert "not measured" in capsys.readouterr().out
+
+
+# Old enough that every branch in the Git Flow fixture is dormant.
+_LONG_AGO = "2020-01-01T00:00:00+00:00"
+
+
+def _gitflow(tmp_path, monkeypatch, default):
+    """main, master, develop and one feature branch, all dormant and all with no patches.
+
+    `origin/HEAD` names `default`, so the other two long-lived names are ordinary local
+    branches as far as git can tell.
+    """
+    monkeypatch.setenv("GIT_COMMITTER_DATE", _LONG_AGO)
+    upstream = tmp_path / "upstream.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", default, str(upstream)], check=True)
+
+    work = tmp_path / "work"
+    work.mkdir()
+    _run(work, "init", "-q", "-b", default)
+    (work / "base.txt").write_text("base\n", encoding="utf-8")
+    _run(work, "add", "-A")
+    _run(work, "commit", "-qm", "base")
+    for name in {"main", "master", "develop", "feature"} - {default}:
+        _run(work, "branch", name)
+    _run(work, "remote", "add", "origin", str(upstream))
+    _run(work, "push", "-q", "origin", "main", "master", "develop", "feature")
+    _run(work, "remote", "set-head", "origin", default)
+    return work
+
+
+@pytest.mark.parametrize("default", ["develop", "main", "master"])
+@pytest.mark.parametrize("release_pr", [False, True], ids=["no-pr", "merged-release-pr"])
+def test_a_long_lived_branch_is_never_offered_for_cleanup(
+    tmp_path, monkeypatch, capsys, default, release_pr
+):
+    """A release branch is quiet between releases and holds no patch of its own, which is
+    the `landed_elsewhere` shape; with a merged release PR behind it, the `shipped` one."""
+    work = _gitflow(tmp_path, monkeypatch, default)
+    head = _run(work, "rev-parse", "HEAD")
+    prs = [
+        (name, PullRequest(number=n, state="MERGED", head_oid=head))
+        for n, name in enumerate(("main", "master", "develop"), start=1)
+    ] if release_pr else []
+    monkeypatch.setattr(status_cmd, "_gh_pull_requests", lambda root: prs)
+
+    assert [r.name for r in status_cmd._branches_section(work).rows] == ["feature"]
+
+    assert status_cmd._print_branches(work, work) == 0
+    out = capsys.readouterr().out
+    cleanups = [ln.split("cleanup:", 1)[1].strip() for ln in out.splitlines() if "cleanup:" in ln]
+    assert cleanups == ["git branch -D feature ; git push origin --delete feature"]
