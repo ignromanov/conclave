@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -170,7 +171,8 @@ class TestDecisions:
 # queue
 # ---------------------------------------------------------------------------
 
-def _make_gh_cache(cache_dir: Path, advisor: str, items: list[dict]) -> None:
+def _make_gh_cache(cache_dir: Path, advisor: str, items: list[dict],
+                   taken: datetime | None = None) -> None:
     """A snapshot shaped like the one gh-fetch writes — `captured_at` included.
 
     The stamp used to be omitted here and the omission was invisible: nothing read it.
@@ -178,21 +180,48 @@ def _make_gh_cache(cache_dir: Path, advisor: str, items: list[dict]) -> None:
     separating "this advisor has no open p0" from "nobody ever asked GitHub about this
     advisor" — `read_items` answers [] to both. A helper that writes a shape the producer
     never produces turns every test over it into a claim about a file that cannot exist.
+    `taken` defaults to now, as after a fetch.
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
     json_str = json.dumps(items)
+    taken = taken or datetime.now(UTC)
     content = (
         f"---\ntype: gh-snapshot\nadvisor: {advisor}\n"
-        f'captured_at: "2026-01-05T09:00:00Z"\n---\n\n```json\n{json_str}\n```\n'
+        f'captured_at: "{taken:%Y-%m-%dT%H:%M:%SZ}"\n---\n\n```json\n{json_str}\n```\n'
     )
     (cache_dir / f"{advisor}.md").write_text(content, encoding="utf-8")
 
 
 class TestQueue:
-    def test_missing_cache_returns_placeholder(self, tmp_path):
+    def test_a_missing_cache_is_not_a_zero(self, tmp_path):
+        """GH#234: nobody asked GitHub, so "no open issues" would be a number nobody measured."""
+        result = queue.build(make_ctx(tmp_path))
+        assert "no open issues" not in result
+        assert "not measured" in result
+        assert "gh-fetch --advisor kai-cto" in result
+
+    @pytest.mark.parametrize("items", [
+        [],
+        [{"number": 42, "title": "Fix the thing", "labels": [{"name": "p1"}]}],
+    ], ids=["empty", "one-issue"])
+    def test_a_stale_snapshot_puts_its_date_on_the_count(self, tmp_path, items):
+        """GH#234: a queue frozen for 10 days rendered 3 issues out of 11, with no age on it.
+
+        The date sits on the first line, the one that carries the count, so the number cannot
+        be quoted without it."""
         ctx = make_ctx(tmp_path)
-        result = queue.build(ctx)
-        assert "_(no open issues for advisor:kai-cto)_" == result
+        _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items, datetime(2026, 1, 5, tzinfo=UTC))
+        first_line = queue.build(ctx).splitlines()[0]
+        assert "2026-01-05" in first_line, first_line
+
+        _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items)
+        assert "refreshed" not in queue.build(ctx), "a fresh snapshot must carry no warning"
+
+    def test_a_snapshot_without_a_capture_time_says_so(self, tmp_path):
+        ctx = make_ctx(tmp_path)
+        ctx.gh_cache_dir.mkdir(parents=True)
+        (ctx.gh_cache_dir / "kai-cto.md").write_text("---\n---\n\n```json\n[]\n```\n", encoding="utf-8")
+        assert "unknown age" in queue.build(ctx)
 
     def test_formats_rows_as_list(self, tmp_path):
         ctx = make_ctx(tmp_path)
@@ -217,10 +246,9 @@ class TestQueue:
         assert the contract of whichever branch the live tree lands in, rather than skipping
         and reporting nothing."""
         result = queue.build(live_ctx)
-        placeholder = f"_(no open issues for advisor:{live_ctx.advisor})_"
         snapshot = live_ctx.gh_cache_dir / f"{live_ctx.advisor}.md"
         if not snapshot.is_file():
-            assert result == placeholder
+            assert "not measured" in result
             return
         # Expectation is keyed on the snapshot's CONTENTS, not its existence: a cached
         # snapshot holding zero items is a legitimate state (an advisor with nothing open,
@@ -230,11 +258,9 @@ class TestQueue:
         raw = snapshot.read_text(encoding="utf-8")
         items = json.loads(raw.split("```json", 1)[1].split("```", 1)[0])
         if items:
-            assert placeholder not in result
-            # Queue rows carry a repo prefix (e.g. "conclave#140") per enrichment #14.
-            assert result.startswith("- ")
+            assert result.startswith(f"{len(items)} open")
         else:
-            assert result == placeholder
+            assert result.startswith("_(no open issues for")
 
 
 # ---------------------------------------------------------------------------

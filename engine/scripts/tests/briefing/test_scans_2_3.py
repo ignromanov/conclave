@@ -6,7 +6,7 @@ The CONCLAVE_AI_ROOT env var is NOT needed here — ctx.repo_root is always tmp_
 from __future__ import annotations
 
 import json
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 from briefing.scans import ScanCtx, mentions, queue
@@ -42,7 +42,8 @@ def _make_gh_cache(cache_dir: Path, advisor: str, items: list[dict],
     cache_dir.mkdir(parents=True, exist_ok=True)
     json_str = json.dumps(items)
     trunc = "truncated: true\n" if truncated else ""
-    content = f"---\ntype: gh-snapshot\n{trunc}---\n\n```json\n{json_str}\n```\n"
+    stamp = f'captured_at: "{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}"\n'
+    content = f"---\ntype: gh-snapshot\n{stamp}{trunc}---\n\n```json\n{json_str}\n```\n"
     (cache_dir / f"{advisor}.md").write_text(content, encoding="utf-8")
 
 
@@ -190,8 +191,6 @@ class TestQueueIssueAge:
         assert "updated" not in result
 
     def test_today_label(self, tmp_path):
-        from datetime import datetime
-
         ctx = make_ctx(tmp_path)
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         items = [
@@ -206,11 +205,6 @@ class TestQueueIssueAge:
         _make_gh_cache(ctx.gh_cache_dir, ctx.advisor, items)
         result = queue.build(ctx)
         assert "today" in result
-
-    def test_missing_cache_returns_placeholder(self, tmp_path):
-        ctx = make_ctx(tmp_path)
-        result = queue.build(ctx)
-        assert result == "_(no open issues for advisor:kai-cto)_"
 
     def test_empty_items_returns_placeholder(self, tmp_path):
         ctx = make_ctx(tmp_path)
