@@ -1,4 +1,7 @@
+import json
 import pathlib
+
+import pytest
 
 from enginelib import gh
 
@@ -97,10 +100,63 @@ def test_search_issues_limit_is_above_the_measured_queue(monkeypatch):
 def test_search_issues_refuses_empty_repos(monkeypatch):
     called = []
     monkeypatch.setattr(gh, "_run_gh", lambda args: called.append(args) or "[]")
-    import pytest
     with pytest.raises(ValueError):
         gh.search_issues("kai", [])
     assert called == [], "gh must not be invoked without a repo scope"
+
+
+# A cloud session answers `gh search` with 403 and serves only per-repo REST paths.
+def _cloud_gh(calls, pages):
+    def run(args):
+        calls.append(args)
+        if args[0] == "search":
+            raise RuntimeError("HTTP 403: GitHub GraphQL is not available from Claude Code sessions")
+        return pages[args[1]]
+    return run
+
+
+def _rest_row(number, updated="2026-12-25T00:00:00Z"):
+    return json.dumps({"number": number, "title": f"t{number}", "labels": [{"name": "advisor:kai"}],
+                       "state": "open", "updatedAt": updated})
+
+
+def test_search_falls_back_to_rest_when_search_is_refused(monkeypatch):
+    calls = []
+    monkeypatch.setattr(gh, "_run_gh", _cloud_gh(calls, {
+        "repos/acme/conclave/issues": _rest_row(1) + "\n" + _rest_row(2) + "\n",
+        "repos/acme/product/issues": "",
+    }))
+    rows = json.loads(gh.search_issues("kai", ["acme/conclave", "acme/product"]))
+    assert [r["number"] for r in rows] == [1, 2]
+    assert rows[0]["repository"] == {"name": "conclave", "nameWithOwner": "acme/conclave"}
+    assert rows[0]["updatedAt"] == "2026-12-25T00:00:00Z"
+    rest = [c for c in calls if c[0] == "api"]
+    assert len(rest) == 2
+    assert all("labels=advisor:kai" in c and "state=open" in c for c in rest)
+    assert all("pull_request" in c[c.index("--jq") + 1] for c in rest), "REST lists PRs as issues"
+
+
+def test_closed_fallback_asks_for_both_labels(monkeypatch):
+    calls = []
+    monkeypatch.setattr(gh, "_run_gh", _cloud_gh(calls, {"repos/acme/conclave/issues": _rest_row(9)}))
+    rows = json.loads(gh.search_closed_by_labels("kai", ["acme/conclave"], ["grant"]))
+    assert [r["number"] for r in rows] == [9]
+    assert "labels=advisor:kai,grant" in calls[-1]
+    assert "state=closed" in calls[-1]
+
+
+def test_fallback_keeps_the_cap_so_truncation_is_still_disclosed(monkeypatch):
+    many = "\n".join(_rest_row(n) for n in range(gh.SEARCH_LIMIT + 5))
+    monkeypatch.setattr(gh, "_run_gh", _cloud_gh([], {"repos/acme/conclave/issues": many}))
+    assert len(json.loads(gh.search_issues("kai", ["acme/conclave"]))) == gh.SEARCH_LIMIT
+
+
+def test_both_paths_failing_still_raises(monkeypatch):
+    def refuse(_args):
+        raise RuntimeError("offline")
+    monkeypatch.setattr(gh, "_run_gh", refuse)
+    with pytest.raises(RuntimeError):
+        gh.search_issues("kai", ["acme/conclave"])
 
 
 # ---------------------------------------------------------------------------

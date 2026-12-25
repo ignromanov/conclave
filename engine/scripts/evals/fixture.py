@@ -273,7 +273,10 @@ def build_fixture(repo: Path, dest: Path, ref: str = "HEAD") -> Fixture:
         ["git", "-C", str(dest), "config", "user.email", "eval@conclave.local"],
         ["git", "-C", str(dest), "config", "user.name", "eval"],
         ["git", "-C", str(dest), "add", "-A"],
-        ["git", "-C", str(dest), "commit", "-qm", "checkout"],
+        # Without the switch, commit starts a detached `git maintenance`, and its lock file vanishes
+        # under whoever copies or walks the tree next (#241). Passed with -c: nothing stays in the
+        # fixture's own config.
+        ["git", "-C", str(dest), "-c", "maintenance.auto=false", "commit", "-qm", "checkout"],
     ):
         subprocess.run(argv, check=True, capture_output=True)
 

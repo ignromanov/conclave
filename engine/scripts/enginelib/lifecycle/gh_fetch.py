@@ -11,7 +11,7 @@ run(advisor, no_cache=False) -> "hit" | "refreshed" | "lock-error" | "gh-error" 
   "hit"        — valid cache exists and TTL not exceeded; no write.
   "refreshed"  — snapshot written (or force-rewritten with no_cache=True).
   "lock-error" — another fetch held the lock for the whole 10s timeout.
-  "gh-error"   — gh search failed or returned empty; cache left stale.
+  "gh-error"   — gh search and its REST fallback failed, or returned empty; cache left stale.
   "unscoped"   — no usable repo scope (roster declared none and no git remote, or
                  roster declared one that resolve_repos refused as malformed); refused
                  rather than search account-wide; cache left stale (#50 privacy).

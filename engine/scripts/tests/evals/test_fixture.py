@@ -392,3 +392,19 @@ def test_build_fixture_pinned_ref_ignores_a_later_commit(tmp_path):
     assert (fx_after.root / "work.txt").read_text(encoding="utf-8") == "v1\n", (
         "a mid-run commit on the source repo must not change a pinned-ref fixture's content"
     )
+
+
+def test_the_build_starts_no_background_maintenance(tmp_path, monkeypatch):
+    """`git commit` can leave a detached `git maintenance` behind. Its lock and pack files come and
+    go while the tree is being copied or walked, and CI fails on a file that just vanished (#241)."""
+    source = _scratch_repo(tmp_path / "source")
+    (source / "a.txt").write_text("a\n", encoding="utf-8")
+    _commit(source, "seed")
+
+    trace = tmp_path / "trace.log"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    build_fixture(source, tmp_path / "fx")
+
+    log = trace.read_text(encoding="utf-8")
+    assert "commit -qm checkout" in log, "control: the trace saw the build's own commit"
+    assert "maintenance run" not in log

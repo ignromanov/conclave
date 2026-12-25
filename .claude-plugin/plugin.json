@@ -6,9 +6,6 @@
     "name": "ignromanov",
     "url": "https://github.com/ignromanov"
   },
-  "dependencies": [
-    "agent-teams@claude-code-workflows"
-  ],
   "userConfig": {
     "GH_TOKEN": {
       "type": "string",

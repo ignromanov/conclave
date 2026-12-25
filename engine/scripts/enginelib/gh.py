@@ -80,24 +80,61 @@ def search_issues(advisor: str, repos: list[str]) -> str:
 
 
 def search_open_by_label(label: str, repos: list[str]) -> str:
-    # TRIPWIRE — sole `gh search issues` call site (lifecycle gh snapshot).
     # Fail-closed on privacy: scope by explicit --repo slugs, NEVER account-wide
     # (--owner). An empty repo list is a caller bug — refuse rather than leak
     # every repo the account owns into this instance's memory tree (#50).
     if not repos:
         raise ValueError("search_open_by_label requires at least one repo scope (privacy)")
+    return _search([label], "open", repos)
+
+
+def _search(labels: list[str], state: str, repos: list[str]) -> str:
+    # TRIPWIRE — sole `gh search issues` call site (lifecycle gh snapshot).
     repo_args = [arg for repo in repos for arg in ("--repo", repo)]
-    return _run_gh([
-        "search", "issues",
-        *repo_args,
-        "--label", label,
-        "--state", "open",
-        # updatedAt is gh's own field name and the one queue.py's issue-age enrichment
-        # (spec 084 #8) renders from. It was never requested, so the suffix has never
-        # appeared in a real briefing (#204).
-        "--json", "number,title,labels,state,repository,updatedAt",
-        "--limit", str(SEARCH_LIMIT),
-    ])
+    label_args = [arg for label in labels for arg in ("--label", label)]
+    try:
+        return _run_gh([
+            "search", "issues",
+            *repo_args,
+            *label_args,
+            "--state", state,
+            # updatedAt is gh's own field name and the one queue.py's issue-age enrichment
+            # (spec 084 #8) renders from. It was never requested, so the suffix has never
+            # appeared in a real briefing (#204).
+            "--json", "number,title,labels,state,repository,updatedAt",
+            "--limit", str(SEARCH_LIMIT),
+        ])
+    except RuntimeError:
+        return _list_over_rest(labels, state, repos)
+
+
+# One JSON object per line, so the output reads the same however many pages there were.
+# The REST issues endpoint also returns pull requests; `gh search issues` does not.
+_REST_ROW = (
+    ".[] | select(.pull_request | not)"
+    " | {number, title, state, labels: [.labels[] | {name}], updatedAt: .updated_at}"
+)
+
+
+def _list_over_rest(labels: list[str], state: str, repos: list[str]) -> str:
+    """The rows of `_search`, read repo by repo over REST.
+
+    Claude Code cloud sessions refuse `gh search` (403, GraphQL is closed) and serve
+    `repos/<attached repo>/...` only. Raises RuntimeError when any repo cannot be read: a
+    partial list would look complete.
+    """
+    rows = []
+    for repo in repos:
+        out = _run_gh([
+            "api", f"repos/{repo}/issues", "--method", "GET", "--paginate",
+            "-f", f"labels={','.join(labels)}",
+            "-f", f"state={state}",
+            "-f", "per_page=100",
+            "--jq", _REST_ROW,
+        ])
+        repository = {"name": repo.split("/")[-1], "nameWithOwner": repo}
+        rows += [{**json.loads(line), "repository": repository} for line in out.splitlines() if line]
+    return json.dumps(rows[:SEARCH_LIMIT])
 
 
 def search_closed_by_labels(advisor: str, repos: list[str], sticky_labels: list[str]) -> str:
@@ -111,19 +148,9 @@ def search_closed_by_labels(advisor: str, repos: list[str], sticky_labels: list[
     """
     if not repos:
         raise ValueError("search_closed_by_labels requires at least one repo scope (privacy)")
-    repo_args = [arg for repo in repos for arg in ("--repo", repo)]
     seen: dict[int, dict] = {}
     for sticky in sticky_labels:
-        raw = _run_gh([
-            "search", "issues",
-            *repo_args,
-            "--label", advisor_label(advisor),
-            "--label", sticky,
-            "--state", "closed",
-            "--json", "number,title,labels,state,repository,updatedAt",
-            "--limit", str(SEARCH_LIMIT),
-        ])
-        for issue in json.loads(raw):
+        for issue in json.loads(_search([advisor_label(advisor), sticky], "closed", repos)):
             seen[issue["number"]] = issue
     return json.dumps(list(seen.values()))
 

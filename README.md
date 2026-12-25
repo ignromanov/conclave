@@ -56,7 +56,7 @@ Conclave ships as its own marketplace, so install is two steps.
 /plugin install conclave
 ```
 
-The hard dependency `agent-teams` auto-enables. Then bootstrap your project once:
+Then bootstrap your project once:
 
 ```
 /conclave:init
@@ -89,7 +89,7 @@ promoted into edits to the agents' own skills and contracts.
 > /plugin marketplace add ignromanov/conclave
 ✓ marketplace 'conclave-marketplace' added
 > /plugin install conclave
-✓ conclave@0.2.0 installed   (agent-teams enabled via dependencies)
+✓ conclave@0.2.0 installed
 
 > /conclave:init
   project name? voidpay
@@ -136,7 +136,6 @@ After editing the SessionStart hook or `settings.json`, restart Claude Code — 
 
 | Plugin | Role |
 |--------|------|
-| `agent-teams` | **Hard dependency** — auto-enabled on install (from the `claude-code-workflows` marketplace). Provides the parallel team primitives the executors dispatch onto. |
 | [`llm-obsidian-wiki`](https://github.com/ignromanov/llm-obsidian-wiki) | **Companion** — the wiki vault is scaffolded by Conclave's engine at init; install the plugin if you want its curation/answer skills over the vault. |
 
 ---
