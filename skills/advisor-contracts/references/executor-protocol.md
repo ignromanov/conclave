@@ -80,7 +80,7 @@ Each executor agent-def (`agents/exec-<chosen-name>-<role>.md`) must:
 ## Lifecycle
 
 - **Bootstrap** (one-time): `engine register executor` scaffolds the agent-def + memory + asks self-introduction
-- **Dispatch** (per-task): caller spawns executor via `agent-teams` Agent tool with task brief
+- **Dispatch** (per-task): caller spawns executor via the Agent tool with task brief
 - **Run** (during task): executor performs work, optionally appends to MEMORY.md, produces output
 - **Cleanup** (post-task): executor exits; no minutes, no decisions filed
 

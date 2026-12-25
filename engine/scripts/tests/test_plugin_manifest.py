@@ -11,11 +11,9 @@ def test_plugin_json_shape():
     # Real CC plugin.json schema shapes (caught at operator-install 2026-06-25; shape
     # tests had false-PASSed these). author=object, dependencies=array, userConfig.*.title=str.
     assert isinstance(m.get("author"), dict) and m["author"].get("name"), "author must be an object with name"
-    deps = m.get("dependencies")
-    assert isinstance(deps, list), "dependencies must be an array"
-    dep_names = [d["name"] if isinstance(d, dict) else d for d in deps]
-    # native dependency — may carry a `@<marketplace>` qualifier (e.g. agent-teams@claude-code-workflows)
-    assert any(d.split("@")[0] == "agent-teams" for d in dep_names), f"agent-teams dependency required, got {dep_names}"
+    # A dependency from another marketplace that is not installed keeps the whole plugin from
+    # loading. That is how a cloud session lost every /conclave:* command (2026-12-25).
+    assert not m.get("dependencies"), "Conclave must load without any other plugin"
     uc = m.get("userConfig")
     assert uc, "userConfig must declare install-time prompts"
     for key, field in uc.items():
