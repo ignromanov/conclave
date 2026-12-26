@@ -12,6 +12,14 @@ from enginelib.board.live import BuiltinSource, parse_result
 from enginelib.board.live_cache import LiveCache, next_due, source_key
 from enginelib.board.store import BoardStore
 
+
+def _nested(depth: int) -> list:
+    data: list = []
+    for _ in range(depth):
+        data = [data]
+    return data
+
+
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 MINUTE, HOUR = timedelta(minutes=1), timedelta(hours=1)
 
@@ -156,10 +164,13 @@ def test_damaged_cache_reads_as_empty(cache, tmp_path, garbage):
         {"reason": "\udcff"},
         {"reason_code": "\udcff"},
         {"result": {"show": "number", "value": 1, "extra": "\udcff"}},
+        {"result": {"show": "number", "value": 1, "extra": _nested(300)}},
+        {"result": {"show": "number", "value": 1, "extra": _nested(600)}},
     ],
     ids=[
         "tried-at", "as-of", "result", "nan-point", "status", "point-time",
         "point-surrogate", "reason", "reason-code", "result-extra",
+        "deep-300", "deep-600",
     ],
 )
 def test_a_damaged_entry_fails_alone(cache, tmp_path, damage):

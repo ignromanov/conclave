@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, BaseModel, Field, FiniteFloat
 
 from enginelib.board.duration import format_iso, parse_iso
-from enginelib.board.files import atomic_write_json
+from enginelib.board.files import atomic_write_text
 from enginelib.board.live import Result, Source, every_seconds, parse_result, result_numeric
 from enginelib.board.store import BoardStore
 
@@ -76,6 +76,18 @@ def next_due(entry: LiveEntry | None, source: Source, now: datetime) -> datetime
     return tried + wait
 
 
+def _serialized(entries: dict[str, LiveEntry]) -> str:
+    """The file's text, or `ValueError` (too deep, not valid text).
+
+    `load` checks each entry with this too: one it let through and `_write` could not put back
+    would stop every later write.
+    """
+    items = {i: e.model_dump(mode="json") for i, e in entries.items()}
+    text = json.dumps({"items": items}, indent=2, ensure_ascii=False) + "\n"
+    text.encode("utf-8")
+    return text
+
+
 class LiveCache:
     """One board's results.
 
@@ -110,8 +122,7 @@ class LiveCache:
         for item_id, data in items:
             try:
                 entry = LiveEntry.model_validate(data)
-                # One that cannot be written back would stop every later write.
-                json.dumps({item_id: entry.model_dump()}, ensure_ascii=False).encode("utf-8")
+                _serialized({item_id: entry})
             except (ValueError, RecursionError):
                 continue
             entries[item_id] = entry
@@ -175,5 +186,4 @@ class LiveCache:
 
     def _write(self, entries: dict[str, LiveEntry]) -> None:
         self.store.ensure_runtime_gitignore()
-        items = {i: e.model_dump(mode="json") for i, e in entries.items()}
-        atomic_write_json(self.path, {"items": items})
+        atomic_write_text(self.path, _serialized(entries))
