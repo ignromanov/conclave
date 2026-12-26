@@ -271,7 +271,7 @@ The boards and the local page that shows them. What the operator can do with it 
 | Page | `web/`, built into `engine/assets/room_ui/` | The React page; results are drawn as plain text |
 
 One server serves several projects, so a source takes its roots from the board it hangs on and
-never from the process's own project. The refresher holds no lock across a run, a broadcast or a
+never from the process's own project; a code folder nobody recorded is unknown, not guessed. The refresher holds no lock across a run, a broadcast or a
 cache call.
 
 ---

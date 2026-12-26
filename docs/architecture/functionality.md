@@ -433,13 +433,13 @@ The nine built-ins, with the interval each starts with:
 |------|-------|-------|-------|
 | `hot` | Newest live entries of `hot.md` | list | 5m |
 | `queue` | Open issues by priority, from the GitHub snapshot | number | 15m |
-| `context` | Size of the last session's context | number | 5m |
+| `context` | Size of the context in the newest session that has a transcript here | number | 5m |
 | `rhythm` | Sessions per week, last 8 weeks | series | 6h |
 | `unfinished` | Handoffs and sessions never closed | list | 1h |
 | `feedback` | Feedback items resolved | progress | 1h |
 | `specs` | Specs by status | table | 6h |
 | `audits` | Failing engine checks | list | 6h |
-| `ci` | Latest runs on the default branch (needs `gh`) | list | 15m |
+| `ci` | Latest runs on the default branch (needs `gh`); red when the newest finished run of any workflow failed | list | 15m |
 
 A result has one of six shapes: number, progress, series, list, table, or `absent` with a
 reason. What could not be measured is `absent`, never zero.
@@ -448,9 +448,23 @@ reason. What could not be measured is `absent`, never zero.
 
 - The room server refreshes what is due, two at a time, and only while a page is open. The
   interval is `1m` to `24h`; after three failures in a row it stretches to at least an hour.
+- `audits` runs at most every hour and `ci` every five minutes, whatever a board file asks; the
+  page shows the interval in force and `data add` refuses a shorter one.
+- The event stream that says a page is open refuses requests from another site.
 - The **Refresh** button of an opened sticker runs it at once.
-- A failed run keeps the last good value and says why. A value older than two intervals is
-  marked as out of date.
+- A failed run keeps the last good value, dimmed, and says why. A value older than two intervals
+  is marked as out of date. A value is as old as what it was read from: the context size carries
+  the time of the transcript entry that gave it.
+- `unfinished` leaves out the sessions that are running now.
+- An audit that could not look (skipped, unrunnable, crashed or over its 10 seconds) is listed as
+  "not measured", a warning at most, and the sticker does not say that all checks pass. These
+  runs write no run-log rows.
+- The page says the built-ins' own words (units, headings, fixed reasons, ages) in its language;
+  stored results and what an agent reads stay in English.
+
+**Which code folder is measured:** the one the registry recorded (session start records
+`CLAUDE_PROJECT_DIR`), else the parent of a DATA folder named `.conclave`. Otherwise it is
+unknown: `audits` is absent with that reason, and `unfinished` reads the DATA folder alone.
 - A result that looks like it holds a secret is refused.
 
 **Where results live:** `agent-memory/advisors/boards/.runtime/live/`, one file per board, outside
@@ -463,7 +477,8 @@ file in git holds only the sticker and its source.
 - Session start prints one `own-data:` line when the advisor has data stickers: how many, and how
   many are bad, failed, blocked or unreadable.
 - A comment made in the page keeps the value the sticker showed at that moment.
-- `engine board pin` suggests a data sticker when a note carries typed numbers.
+- `engine board pin` suggests a data sticker when a note carries two or more typed numbers
+  (dates and times of day do not count); never on `pin --project`.
 
 **Scripts of an agent's own cannot be run yet.** A `script` source is read and shown as blocked
 until there is a sandbox to run it in.

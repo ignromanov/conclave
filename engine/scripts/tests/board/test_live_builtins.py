@@ -414,8 +414,8 @@ def test_audits_lists_the_failing_checks_of_the_subject(tree, monkeypatch, tmp_p
     monkeypatch.setattr(subprocess, "run", fake)
     r = run("audits", tree)
     assert {i.text: (i.note, i.level) for i in r.items} == {
-        "bloat": ("=== Summary: 1 CRIT, 0 WARN ===", "bad"),
-        "records": ("=== Summary: 0 CRIT, 3 WARN ===", "warn"),
+        "bloat": ("1 CRIT", "bad"),
+        "records": ("3 WARN", "warn"),
         "versions": ("not measured", "warn"),  # it crashed, so it found nothing
     }
     env = seen[0]["env"]
@@ -454,7 +454,7 @@ def test_audits_run_the_real_engine_over_the_subject(tree, monkeypatch):
     tree.write("ops/specs/REGISTRY.md", "# Registry\n")
     r = run("audits", tree)
     assert [i.text for i in r.items] == ["specs-registry"]
-    assert r.items[0].note.startswith("=== Summary:")
+    assert r.items[0].note.endswith(("CRIT", "WARN"))
 
 
 _SKIP = (
@@ -501,7 +501,7 @@ def test_an_audit_over_its_time_keeps_the_other_results(tree, monkeypatch):
     monkeypatch.setattr(builtins, "_audit_names", lambda: ["slow", "fine", "big"])
     monkeypatch.setattr(subprocess, "run", fake)
     assert [(i.text, i.note, i.level) for i in run("audits", tree).items] == [
-        ("big", "=== Summary: 1 CRIT, 0 WARN ===", "bad"),
+        ("big", "1 CRIT", "bad"),
         ("slow", "not measured: timed out after 10 s", "warn"),
     ]
 
@@ -511,7 +511,7 @@ def test_an_audit_over_its_time_keeps_the_other_results(tree, monkeypatch):
     [
         ("WARN: a: references phantom skill: x\nWARN: b: references phantom skill: y\n", "2 warnings"),
         ("WARN: one\n", "1 warning"),
-        ("=== Summary: 0 CRIT, 2 WARN ===\n", "=== Summary: 0 CRIT, 2 WARN ===\n".strip()),
+        ("=== Summary: 0 CRIT, 2 WARN ===\n", "2 WARN"),
     ],
 )
 def test_warnings_of_an_audit_that_exits_0_are_counted(tree, monkeypatch, out, note):

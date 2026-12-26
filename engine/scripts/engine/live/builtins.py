@@ -498,6 +498,11 @@ def _measured_nothing(done: subprocess.CompletedProcess[str]) -> bool:
 def _audit_row(name: str, done: subprocess.CompletedProcess[str]) -> ListItem | None:
     """The row of one audit, `None` when it found nothing."""
     summary = _SUMMARY.search(done.stdout)
+    # The frame of the Summary line and its zeros would take the row from the audit's name.
+    counts = ""
+    if summary:
+        found = zip(summary.groups(), ("CRIT", "WARN"), strict=True)
+        counts = ", ".join(f"{n} {word}" for n, word in found if int(n))
     if done.returncode == 0:
         # Some audits exit 0 whatever they warn about.
         warned = (
@@ -507,14 +512,14 @@ def _audit_row(name: str, done: subprocess.CompletedProcess[str]) -> ListItem | 
         )
         if not warned:
             return None
-        said = summary[0] if summary else f"{warned} warning{'s' if warned > 1 else ''}"
+        said = counts or f"{warned} warning{'s' if warned > 1 else ''}"
         return _item(name, said, "warn")
     if _measured_nothing(done):
         return _item(name, "not measured", "warn")
     # Without a Summary, only `versions` uses exit 2 for "warnings only"; for
     # advisor-labels and stale-refs it means nothing was measured.
     warnings_only = summary[1] == "0" if summary else (name, done.returncode) == ("versions", 2)
-    note = summary[0] if summary else _last_line(done.stderr, done.stdout)
+    note = counts or _last_line(done.stderr, done.stdout)
     return _item(name, note or f"exit {done.returncode}", "warn" if warnings_only else "bad")
 
 

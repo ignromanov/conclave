@@ -338,7 +338,7 @@ describe('the words of a built-in in the language of the page', () => {
   });
   it('leaves free text, unknown words and other sources as they are', () => {
     expect(ru('unfinished', list([{ text: 'open sessions 3d', note: 'fresh' }]))).toContain('open sessions 3d fresh');
-    expect(ru('audits', list([{ text: 'x', note: '=== Summary: 1 CRIT, 0 WARN ===' }]))).toContain('=== Summary: 1 CRIT, 0 WARN ===');
+    expect(ru('audits', list([{ text: 'x', note: '1 CRIT, 2 WARN' }]))).toContain('1 CRIT, 2 WARN');
     expect(ru('queue', number(2, { unit: 'bananas' }))).toContain('2 bananas');
     expect(ru(undefined, number(2, { unit: 'open', note: 'snapshot truncated' }))).toMatch(/2 open snapshot truncated/);
   });
