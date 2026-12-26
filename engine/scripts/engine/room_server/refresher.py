@@ -1,0 +1,378 @@
+"""engine.room_server.refresher — run what is due on the boards of an open room (Spec 126).
+
+One ticker finds the due data stickers and two workers run them. Nothing runs while no page is
+open, except a refresh somebody pressed for. A sticker is queued once until its run is over and
+waits its turn behind what was queued before it, so a slow one cannot crowd out the others.
+The boards are read without their locks: a run takes minutes at worst, and the cache takes the
+lock itself.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from engine.live.builtins import Subject
+from engine.live.runner import run_item
+from engine.room_server.watcher import FileChangeWatcher
+from enginelib.board import BoardItem, BoardStore, utc_now
+from enginelib.board.live import Source, every_seconds, read_source
+from enginelib.board.live_cache import LiveCache, LiveEntry, current_entry, next_due, source_key
+from enginelib.board.project_store import ProjectBoardStore
+from enginelib.board.registry import ProjectEntry
+from enginelib.board.validators import validate_advisor_slug
+
+_log = logging.getLogger(__name__)
+
+_STOP_WAIT_S = 1.0
+_NO_ADVISOR = "nothing says which advisor hung this sticker, so there is nobody to run it for"
+#: What the shared board records when it does not know who hung a note.
+_NOBODY = frozenset({"user", "unknown"})
+
+#: project id, board key (an advisor id, or the project id), item id
+_Job = tuple[str, str, str]
+
+
+@dataclass
+class _Attempt:
+    """The last run of an item as this process remembers it: not every outcome reaches the
+    cache, and without this such an item would run again on every tick."""
+
+    source_key: str
+    at: datetime
+    unstored: LiveEntry | None = None  # a result the cache could not take
+
+
+@dataclass(frozen=True)
+class _Board:
+    project: ProjectEntry
+    store: BoardStore
+    key: str
+
+    def items(self) -> list[BoardItem]:
+        """What hangs for good: a source is allowed on nothing else."""
+        board = self.store._read_durable(self.key)
+        return list(board.items) if board else []
+
+    def item(self, item_id: str) -> BoardItem | None:
+        return next((it for it in self.items() if it.id == item_id), None)
+
+
+def _advisor(store: BoardStore, key: str, item: BoardItem) -> str | None:
+    """Whom the sticker runs for: the board's advisor, on the shared board whoever hung it."""
+    if not isinstance(store, ProjectBoardStore):
+        return key
+    if item.by in _NOBODY:
+        return None
+    try:
+        return validate_advisor_slug(item.by)
+    except ValueError:
+        return None
+
+
+def _runnable(store: BoardStore, key: str, item: BoardItem) -> tuple[Source, str] | str | None:
+    """The source and whom it runs for, why it cannot run, or `None` for a plain item."""
+    try:
+        source = read_source(item)
+    except Exception as exc:
+        return str(exc)
+    if source is None:
+        return None
+    advisor = _advisor(store, key, item)
+    return (source, advisor) if advisor else _NO_ADVISOR
+
+
+def _view(
+    status: str,
+    entry: LiveEntry | None = None,
+    every_s: int | None = None,
+    reason: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "status": status,
+        "result": entry.result if entry else None,
+        "as_of": entry.as_of if entry else None,
+        "tried_at": entry.tried_at if entry else None,
+        "every_s": every_s,
+        "reason": reason,
+        "points": [{"at": at, "value": v} for at, v in entry.points] if entry else [],
+    }
+
+
+class LiveRefresher:
+    def __init__(
+        self,
+        projects: Callable[[], list[ProjectEntry]],
+        watcher: FileChangeWatcher,
+        *,
+        run: Callable[..., LiveEntry] = run_item,
+        clock: Callable[[], datetime] = utc_now,
+        tick_s: float = 2.0,
+        workers: int = 2,
+    ) -> None:
+        self.projects = projects
+        self.watcher = watcher
+        self.run = run
+        self.clock = clock
+        self.tick_s = tick_s
+        self.workers = workers
+        # Guards the four below; notified when a job is queued or done, and on stop.
+        self._changed = threading.Condition()
+        self._queue: deque[_Job] = deque()
+        self._pending: dict[_Job, bool] = {}  # queued or running; True when asked for by hand
+        self._attempts: dict[_Job, _Attempt] = {}
+        self._stopped = threading.Event()
+        self._threads: list[threading.Thread] = []
+
+    # ── life ──────────────────────────────────────────────────────────────
+
+    def start(self) -> None:
+        if self._threads:
+            return
+        self._stopped.clear()
+        targets = [self._tick_forever, *[self._work] * self.workers]
+        self._threads = [
+            threading.Thread(target=target, name=f"conclave-room-live-{n}", daemon=True)
+            for n, target in enumerate(targets)
+        ]
+        for thread in self._threads:
+            thread.start()
+
+    def stop(self) -> None:
+        """Returns soon. A worker inside a run is left behind, and its result is dropped."""
+        self._stopped.set()
+        with self._changed:
+            self._queue.clear()
+            self._pending.clear()
+            self._changed.notify_all()
+        deadline = time.monotonic() + _STOP_WAIT_S
+        for thread in self._threads:
+            thread.join(timeout=max(deadline - time.monotonic(), 0))
+        self._threads = []
+
+    def wait_idle(self, timeout: float) -> bool:
+        """Whether everything queued is done within `timeout` seconds."""
+        with self._changed:
+            return self._changed.wait_for(lambda: not self._pending, timeout)
+
+    # ── finding work ──────────────────────────────────────────────────────
+
+    def tick(self) -> int:
+        """Queue what is due. Returns how many runs it queued."""
+        if not self.watcher.subscriber_count():
+            return 0
+        queued = 0
+        for project in self.projects():
+            try:
+                boards = self._boards(project)
+            except Exception:
+                _log.exception("data stickers: cannot list the boards of %s", project.data_root)
+                continue
+            for board in boards:
+                try:
+                    queued += self._queue_due(board)
+                except (OSError, ValueError):
+                    continue  # a damaged board: the page says so itself
+                except Exception:
+                    _log.exception("data stickers: board %s of %s", board.key, project.data_root)
+        return queued
+
+    def _boards(self, project: ProjectEntry) -> list[_Board]:
+        root = Path(project.data_root)
+        if not root.is_dir():
+            return []
+        personal = BoardStore(root)
+        shared = ProjectBoardStore(root, project.project_id)
+        return [
+            *(_Board(project, personal, key) for key in personal.list_boards()),
+            _Board(project, shared, project.project_id),
+        ]
+
+    def _queue_due(self, board: _Board) -> int:
+        items = [it for it in board.items() if it.source is not None]
+        if not items:
+            return 0
+        entries = LiveCache(board.store, board.key).load()
+        now = self.clock()
+        queued = 0
+        for item in items:
+            found = _runnable(board.store, board.key, item)
+            if not isinstance(found, tuple):
+                continue
+            source, _ = found
+            if next_due(current_entry(entries, item.id, source), source, now) > now:
+                continue
+            job = (board.project.project_id, board.key, item.id)
+            with self._changed:
+                if job in self._pending or self._stopped.is_set():
+                    continue
+                last = self._attempts.get(job)
+                wait = timedelta(seconds=every_seconds(source.every))
+                # A time ahead of the clock means the clock went back: do not wait for it.
+                if last and last.source_key == source_key(source) and last.at <= now < last.at + wait:
+                    continue
+                self._pending[job] = False
+                self._queue.append(job)
+                self._changed.notify_all()
+            queued += 1
+        return queued
+
+    def request(self, project_id: str, key: str, item_id: str) -> bool:
+        """A refresh by hand: whether there is such a data sticker. It does not ask if due."""
+        board = self._board(project_id, key)
+        item = board.item(item_id) if board else None
+        if board is None or item is None or item.source is None:
+            return False
+        found = _runnable(board.store, board.key, item)
+        if isinstance(found, str):  # nothing to run: answer the page with why
+            self._send(board, item_id, _view("blocked", reason=_bad(found)))
+            return True
+        job = (project_id, key, item_id)
+        with self._changed:
+            if job not in self._pending:
+                self._queue.appendleft(job)
+            elif job in self._queue:
+                self._queue.remove(job)
+                self._queue.appendleft(job)
+            self._pending[job] = True
+            self._changed.notify_all()
+        return True
+
+    def _board(self, project_id: str, key: str) -> _Board | None:
+        project = next((p for p in self.projects() if p.project_id == project_id), None)
+        if project is None:
+            return None
+        root = Path(project.data_root)
+        store = ProjectBoardStore(root, project_id) if key == project_id else BoardStore(root)
+        return _Board(project, store, key)
+
+    # ── doing it ──────────────────────────────────────────────────────────
+
+    def _tick_forever(self) -> None:
+        while not self._stopped.wait(self.tick_s):
+            try:
+                self.tick()
+            except Exception:
+                _log.exception("data stickers: a tick failed")
+
+    def _work(self) -> None:
+        while True:
+            with self._changed:
+                self._changed.wait_for(lambda: bool(self._queue) or self._stopped.is_set())
+                if self._stopped.is_set():
+                    return
+                job = self._queue.popleft()
+            try:
+                self._run_job(job)
+            except Exception:
+                _log.exception("data stickers: running %s", job)
+            finally:
+                with self._changed:
+                    self._pending.pop(job, None)
+                    self._changed.notify_all()
+
+    def _run_job(self, job: _Job) -> None:
+        """Run the item as the board has it now; it may have waited long in the queue."""
+        project_id, key, item_id = job
+        with self._changed:
+            by_hand = self._pending.get(job, False)
+        if not by_hand and not self.watcher.subscriber_count():
+            return
+        board = self._board(project_id, key)
+        item = board.item(item_id) if board else None
+        if board is None or item is None:
+            return
+        found = _runnable(board.store, key, item)
+        if not isinstance(found, tuple):
+            return
+        source, advisor = found
+
+        now = self.clock()
+        attempt = _Attempt(source_key(source), now)
+        with self._changed:
+            last = self._attempts.get(job)
+            if last and last.source_key == attempt.source_key:
+                attempt.unstored = last.unstored  # shown until this run says otherwise
+            self._attempts[job] = attempt
+
+        def still_there() -> bool:
+            if self._stopped.is_set():
+                return False
+            try:
+                current = board.item(item_id)
+            except (OSError, ValueError):
+                return False
+            return current is not None and (current.source, current.by) == (item.source, item.by)
+
+        root = Path(board.project.data_root).resolve()
+        code = board.project.code_root
+        subject = Subject(
+            project_id=project_id,
+            data_root=root,
+            code_root=Path(code) if code else root.parent,
+            advisor=advisor,
+        )
+        entry = self.run(board.store, key, item, subject, now, still_there=still_there)
+        if self._stopped.is_set() or entry.reason_code == "discarded":
+            return
+        attempt.unstored = entry if entry.reason_code == "cache" else None
+        entries = LiveCache(board.store, key).load()
+        self._send(board, item_id, self._view_of(job, source, entries))
+
+    def _send(self, board: _Board, item_id: str, live: dict[str, Any]) -> None:
+        self.watcher.broadcast(
+            "data_updated",
+            project_id=board.project.project_id,
+            board=board.key,
+            item_id=item_id,
+            live=live,
+        )
+
+    # ── what the page is told ─────────────────────────────────────────────
+
+    def live_views(
+        self, project_id: str, store: BoardStore, key: str, items: Sequence[BoardItem]
+    ) -> dict[str, dict[str, Any]]:
+        """`item_id -> LiveView` for the items of one board that have a source."""
+        sources = [it for it in items if it.source is not None]
+        entries = LiveCache(store, key).load() if sources else {}
+        views: dict[str, dict[str, Any]] = {}
+        for item in sources:
+            found = _runnable(store, key, item)
+            if isinstance(found, tuple):
+                views[item.id] = self._view_of((project_id, key, item.id), found[0], entries)
+            elif found is not None:
+                views[item.id] = _view("blocked", reason=_bad(found))
+        return views
+
+    def _view_of(
+        self, job: _Job, source: Source, entries: dict[str, LiveEntry]
+    ) -> dict[str, Any]:
+        entry = current_entry(entries, job[2], source)
+        every_s = every_seconds(source.every)
+        with self._changed:
+            last = self._attempts.get(job)
+        lost = last.unstored if last and last.source_key == source_key(source) else None
+        if lost and (entry is None or entry.tried_at <= lost.tried_at):
+            # The last good result still stands; only the newest run is missing from the cache.
+            view = _view(lost.status, entry, every_s, _reason(lost))
+            return {**view, "tried_at": lost.tried_at}
+        if entry is None:
+            return _view("pending", every_s=every_s)
+        return _view(entry.status, entry, every_s, _reason(entry))
+
+
+def _bad(detail: str) -> dict[str, str]:
+    return {"code": "bad_source", "detail": detail}
+
+
+def _reason(entry: LiveEntry) -> dict[str, str] | None:
+    if entry.status == "ok":
+        return None
+    return {"code": entry.reason_code, "detail": entry.reason}

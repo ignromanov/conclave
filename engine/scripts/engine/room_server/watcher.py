@@ -77,16 +77,20 @@ class FileChangeWatcher:
             if q in self._subscribers:
                 self._subscribers.remove(q)
 
-    def _broadcast(self, event_name: str, changed: list[str]) -> None:
-        self._seq += 1
-        payload = {"id": str(self._seq), "event": event_name, "paths": changed}
+    def subscriber_count(self) -> int:
         with self._lock:
-            subs = list(self._subscribers)
-        for q in subs:
-            try:
-                q.put_nowait(payload)
-            except queue.Full:
-                pass
+            return len(self._subscribers)
+
+    def broadcast(self, event: str, **payload: Any) -> None:
+        """Send one event to every open page. Safe to call from any thread."""
+        with self._lock:  # held over the puts, so the ids arrive in order
+            self._seq += 1
+            message = {"id": str(self._seq), "event": event, **payload}
+            for q in self._subscribers:
+                try:
+                    q.put_nowait(message)
+                except queue.Full:
+                    pass
 
     def poll_once(self) -> list[str]:
         current = _scan_files(self.registry, project_only=self.project_only)
@@ -102,9 +106,9 @@ class FileChangeWatcher:
             reg_changed = any(p == str(self.registry.path) for p in changed)
             board_changed = any(p != str(self.registry.path) for p in changed)
             if reg_changed:
-                self._broadcast("registry_updated", changed)
+                self.broadcast("registry_updated", paths=changed)
             if board_changed:
-                self._broadcast("board_updated", changed)
+                self.broadcast("board_updated", paths=changed)
         return changed
 
     def _run(self) -> None:

@@ -14,10 +14,12 @@ from urllib.parse import quote
 
 import pytest
 
+from engine.live.builtins import BUILTINS, Builtin
 from engine.room_server import create_server
 from engine.room_server.security import resolve_jailed_asset
 from engine.room_server.watcher import FileChangeWatcher
 from enginelib.board import BoardItem, BoardStore, format_iso, utc_now
+from enginelib.board.live import NumberResult
 from enginelib.board.personality_avatar import find_avatar_yaml_path
 from enginelib.board.project_store import ProjectBoardStore
 from enginelib.board.registry import RoomRegistry
@@ -419,3 +421,79 @@ def test_browser_resetting_an_unused_connection_is_not_an_error(room, monkeypatc
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
     assert released.wait(5)
     assert errors == []
+
+
+def _data_sticker(data_root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    fake = Builtin(
+        "fake", "Fake", "fake", "15m", lambda subject, args: NumberResult(show="number", value=7)
+    )
+    monkeypatch.setitem(BUILTINS, "fake", fake)
+    ts = format_iso(utc_now())
+    item = BoardItem(
+        id="", scope="permanent", kind="card", title="t",
+        source={"type": "builtin", "name": "fake"}, created_at=ts, updated_at=ts,
+    )
+    stored, _ = BoardStore(data_root).pin_item("kai-cto", item)
+    return stored.id
+
+
+def test_room_carries_live_and_refresh_sends_an_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv, t, port, pid, root, _home = _start(tmp_path)
+    try:
+        item_id = _data_sticker(root, monkeypatch)
+        base = f"http://127.0.0.1:{port}"
+        board = f"{base}/api/projects/{pid}/boards/kai-cto"
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+
+        code, body = _req(f"{base}/api/room")
+        assert code == 200
+        room = json.loads(body)
+        assert room["stations"][0]["live"][item_id]["status"] == "pending"
+        assert room["teams"][0]["project_board"]["live"] == {}
+
+        refresh = f"{board}/items/{item_id}/refresh"
+        assert _req(refresh, method="POST", headers={"Origin": base})[0] == 403
+        assert _req(f"{board}/items/itm_none/refresh", method="POST", headers=auth)[0] == 404
+
+        with urllib.request.urlopen(f"{base}/api/events", timeout=5) as events:
+            assert events.readline() == b": connected\n"
+            code, body = _req(refresh, method="POST", headers=auth)
+            assert (code, json.loads(body)) == (202, {"queued": True})
+            while (line := events.readline()) != b"event: data_updated\n":
+                assert line, "the event stream closed"
+            event = json.loads(events.readline().removeprefix(b"data: "))
+
+        assert (event["project_id"], event["board"], event["item_id"]) == (pid, "kai-cto", item_id)
+        assert event["live"]["result"]["value"] == 7
+        code, body = _req(board)
+        assert json.loads(body)["live"][item_id] == event["live"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
+def test_the_browser_cannot_set_a_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    srv, t, port, pid, root, _home = _start(tmp_path)
+    try:
+        item_id = _data_sticker(root, monkeypatch)
+        base = f"http://127.0.0.1:{port}"
+        items = f"{base}/api/projects/{pid}/boards/kai-cto/items"
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+        source = {"type": "builtin", "name": "ci"}
+
+        code, body = _req(items, method="POST", headers=auth, data={"body": "x", "source": source})
+        assert (code, json.loads(body)["source"]) == (201, None)
+
+        code, _ = _req(
+            f"{items}/{item_id}", method="PATCH", headers=auth, data={"source": source}
+        )
+        assert code == 400
+        kept = next(it for it in BoardStore(root).list_items("kai-cto") if it.id == item_id)
+        assert kept.source == {"type": "builtin", "name": "fake"}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)

@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import yaml
 
 from engine.avatar_render import SHIPPED_KIT, render_advisor_svg
+from engine.room_server.refresher import LiveRefresher
 from engine.room_server.security import (
     LOOPBACK_HOSTS,
     is_valid_host,
@@ -118,9 +119,13 @@ class RoomServer(ThreadingHTTPServer):
         self.project_only = project_only
         self.ui_dir = ui_dir
         self.svg1_kit_dir = svg1_kit_dir
+        # Before the bind: a failed one calls `server_close`.
+        self.refresher = LiveRefresher(lambda: _projects_for_server(self), watcher)
         super().__init__(server_address, handler_cls)
+        self.refresher.start()
 
     def server_close(self) -> None:
+        self.refresher.stop()
         self.watcher.stop()
         super().server_close()
 
@@ -241,10 +246,13 @@ def _load_pruned(store: BoardStore, key: str) -> Any:
     return store.load_merged(key)
 
 
-def _station_payload(proj: ProjectEntry, advisor: str, sessions: list[Any]) -> dict[str, Any]:
+def _station_payload(
+    proj: ProjectEntry, advisor: str, sessions: list[Any], refresher: LiveRefresher
+) -> dict[str, Any]:
     root = Path(proj.data_root)
     avatar, card = resolve_advisor_avatar_readonly(advisor, root)
-    view = _load_pruned(BoardStore(root), advisor)
+    store = BoardStore(root)
+    view = _load_pruned(store, advisor)
     resolved = resolve_station_state(
         [s for s in sessions if s.project_id == proj.project_id and s.advisor == advisor],
         view.state,
@@ -272,14 +280,17 @@ def _station_payload(proj: ProjectEntry, advisor: str, sessions: list[Any]) -> d
             "ended": resolved.ended,
         },
         **_items_payload(view),
+        "live": refresher.live_views(proj.project_id, store, advisor, view.items),
         **_serialize_avatar(advisor, root, avatar),
         "error": None,
     }
 
 
-def _project_board_payload(proj: ProjectEntry) -> dict[str, Any]:
+def _project_board_payload(proj: ProjectEntry, refresher: LiveRefresher) -> dict[str, Any]:
     store = ProjectBoardStore(Path(proj.data_root), proj.project_id)
-    payload = _items_payload(_load_pruned(store, store.project_id))
+    view = _load_pruned(store, store.project_id)
+    payload = _items_payload(view)
+    payload["live"] = refresher.live_views(proj.project_id, store, store.project_id, view.items)
     payload["summary"] = (
         {"body": "", "by": "", "updated_at": None}
         if payload["damaged"]
@@ -307,7 +318,7 @@ def _build_room_payload(server: RoomServer) -> dict[str, Any]:
             continue
         # One at a time: whatever is wrong with one board stays on that board.
         try:
-            team["project_board"] = _project_board_payload(proj)
+            team["project_board"] = _project_board_payload(proj, server.refresher)
         except (OSError, ValueError) as exc:
             team["project_board"] = {
                 "project_id": proj.project_id,
@@ -315,7 +326,7 @@ def _build_room_payload(server: RoomServer) -> dict[str, Any]:
             }
         for adv in _station_ids(root):
             try:
-                stations.append(_station_payload(proj, adv, sessions))
+                stations.append(_station_payload(proj, adv, sessions, server.refresher))
             except (OSError, ValueError) as exc:
                 stations.append(
                     {
@@ -535,9 +546,9 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             sessions = self.server.registry.load().sessions
             self._send_json(
                 200,
-                _station_payload(r.project, r.advisor, sessions)
+                _station_payload(r.project, r.advisor, sessions, self.server.refresher)
                 if r.advisor
-                else _project_board_payload(r.project),
+                else _project_board_payload(r.project, self.server.refresher),
             )
 
     def _serve_spa(self, route: str) -> None:
@@ -632,6 +643,10 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             emoji = str(self._read_json().get("emoji") or "")
             reacted = r.store.react(r.key, r.rest[1], emoji, by="user", actor="user")
             self._send_json(201, reacted.model_dump(mode="json"))
+        elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "refresh":
+            if not self.server.refresher.request(r.project.project_id, r.key, r.rest[1]):
+                raise _HttpError(404, "data sticker not found")
+            self._send_json(202, {"queued": True})
         else:
             raise _HttpError(404, "not found")
 
