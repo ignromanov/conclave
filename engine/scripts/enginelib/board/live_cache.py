@@ -36,6 +36,11 @@ def _checked_result(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _text(raw: str) -> str:
+    """A script's bytes need not be valid text, and the file is written as UTF-8."""
+    return raw.encode("utf-8", "replace").decode("utf-8")
+
+
 Time = Annotated[str, AfterValidator(_checked_time)]
 
 
@@ -49,7 +54,7 @@ class LiveEntry(BaseModel):
     reason_code: str = ""
     reason: str = ""
     failures: int = 0
-    points: list[tuple[str, FiniteFloat]] = Field(default_factory=list)
+    points: list[tuple[Time, FiniteFloat]] = Field(default_factory=list)
 
 
 def source_key(source: Source) -> str:
@@ -72,6 +77,12 @@ def next_due(entry: LiveEntry | None, source: Source, now: datetime) -> datetime
 
 
 class LiveCache:
+    """One board's results.
+
+    `good`, `bad` and `drop_missing` take the board's own lock, which is not re-entrant: a
+    caller must not hold it.
+    """
+
     def __init__(self, store: BoardStore, key: str) -> None:
         self.store = store
         self.key = store._key(key)
@@ -80,15 +91,30 @@ class LiveCache:
     def load(self) -> dict[str, LiveEntry]:
         """Entries by item id. An unreadable file or entry is left out."""
         try:
+            return self._read()
+        except OSError:
+            return {}
+
+    def _read(self) -> dict[str, LiveEntry]:
+        """As `load`, but an `OSError` other than a missing file is raised.
+
+        A write starts here: taking a passing fault for an empty file would lose every result.
+        """
+        try:
             items = json.loads(self.path.read_text(encoding="utf-8"))["items"].items()
-        except (OSError, ValueError, RecursionError, LookupError, TypeError, AttributeError):
+        except FileNotFoundError:
+            return {}
+        except (ValueError, RecursionError, LookupError, TypeError, AttributeError):
             return {}
         entries: dict[str, LiveEntry] = {}
         for item_id, data in items:
             try:
-                entries[item_id] = LiveEntry.model_validate(data)
+                entry = LiveEntry.model_validate(data)
+                # One that cannot be written back would stop every later write.
+                json.dumps({item_id: entry.model_dump()}, ensure_ascii=False).encode("utf-8")
             except (ValueError, RecursionError):
                 continue
+            entries[item_id] = entry
         return entries
 
     def good(self, item_id: str, source: Source, result: Result, now: datetime) -> LiveEntry:
@@ -96,7 +122,7 @@ class LiveCache:
         as_of = result.as_of or format_iso(now)
         number = result_numeric(result)
         with self.store._lock(self.key):
-            entries = self.load()
+            entries = self._read()
             old = entries.get(item_id)
             points = old.points if old and old.source_key == key else []
             if number is not None:
@@ -118,7 +144,7 @@ class LiveCache:
         """A run that gave nothing: `failed` counts toward slowing down, `blocked` does not."""
         key = source_key(source)
         with self.store._lock(self.key):
-            entries = self.load()
+            entries = self._read()
             old = entries.get(item_id)
             if old and old.source_key != key:
                 old = None
@@ -130,9 +156,8 @@ class LiveCache:
                     "result": old.result if old else None,
                     "as_of": old.as_of if old else None,
                     "tried_at": format_iso(now),
-                    "reason_code": code,
-                    # It may quote a script's bytes, which need not be valid text.
-                    "reason": reason.encode("utf-8", "replace").decode("utf-8"),
+                    "reason_code": _text(code),
+                    "reason": _text(reason),
                     "failures": failures + (status == "failed"),
                     "points": old.points if old else [],
                 }
@@ -143,7 +168,7 @@ class LiveCache:
     def drop_missing(self, item_ids: set[str]) -> None:
         """Forget the results of items that are no longer on the board."""
         with self.store._lock(self.key):
-            entries = self.load()
+            entries = self._read()
             kept = {i: e for i, e in entries.items() if i in item_ids}
             if len(kept) != len(entries):
                 self._write(kept)

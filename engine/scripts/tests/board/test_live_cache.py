@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -149,8 +151,16 @@ def test_damaged_cache_reads_as_empty(cache, tmp_path, garbage):
         {"result": {"show": "number", "value": "74"}},
         {"points": [["2026-12-26T12:00:00Z", float("nan")]]},
         {"status": "fine"},
+        {"points": [["yesterday", 1.0]]},
+        {"points": [["\udcff", 1.0]]},
+        {"reason": "\udcff"},
+        {"reason_code": "\udcff"},
+        {"result": {"show": "number", "value": 1, "extra": "\udcff"}},
     ],
-    ids=["tried-at", "as-of", "result", "nan-point", "status"],
+    ids=[
+        "tried-at", "as-of", "result", "nan-point", "status", "point-time",
+        "point-surrogate", "reason", "reason-code", "result-extra",
+    ],
 )
 def test_a_damaged_entry_fails_alone(cache, tmp_path, damage):
     cache.good("a", _source(), _number(1), NOW)
@@ -159,6 +169,63 @@ def test_a_damaged_entry_fails_alone(cache, tmp_path, damage):
     data["items"]["a"].update(damage)
     _file(tmp_path).write_text(json.dumps(data), encoding="utf-8")
     assert set(cache.load()) == {"b"}
+    cache.good("b", _source(), _number(3), NOW)
+    assert set(cache.load()) == {"b"}
+
+
+def test_an_item_id_that_is_not_valid_text_is_left_out(cache, tmp_path):
+    cache.good("a", _source(), _number(1), NOW)
+    data = json.loads(_file(tmp_path).read_text(encoding="utf-8"))
+    data["items"]["\udcff"] = data["items"]["a"]
+    _file(tmp_path).write_text(json.dumps(data), encoding="utf-8")
+    assert set(cache.load()) == {"a"}
+    cache.good("b", _source(), _number(2), NOW)
+    assert set(cache.load()) == {"a", "b"}
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda cache: cache.good("b", _source(), _number(2), NOW),
+        lambda cache: _fail(cache, _source()),
+        lambda cache: cache.drop_missing(set()),
+    ],
+    ids=["good", "bad", "drop-missing"],
+)
+def test_a_read_that_fails_stops_the_write(cache, tmp_path, monkeypatch, write):
+    cache.good("a", _source(), _number(1), NOW)
+    before = _file(tmp_path).read_bytes()
+    real = Path.read_text
+
+    def flaky(path, *args, **kwargs):
+        if path == cache.path:
+            raise OSError("try again")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+    assert cache.load() == {}
+    with pytest.raises(OSError, match="try again"):
+        write(cache)
+    assert _file(tmp_path).read_bytes() == before
+
+
+def test_a_code_that_is_not_valid_text_is_still_stored(cache):
+    cache.bad("a", _source(), "failed", "exit \udcff", "it broke", NOW)
+    assert cache.load()["a"].reason_code == "exit ?"
+
+
+def test_concurrent_writers_lose_nothing(tmp_path):
+    ids = [f"item-{i}" for i in range(8)]
+
+    def write(item_id: str) -> None:
+        cache = LiveCache(BoardStore(tmp_path), "vera-cto")
+        for n in range(10):
+            cache.good(item_id, _source(), _number(n), NOW + n * MINUTE)
+
+    with ThreadPoolExecutor(len(ids)) as pool:
+        list(pool.map(write, ids))
+    entries = LiveCache(BoardStore(tmp_path), "vera-cto").load()
+    assert {i: len(e.points) for i, e in entries.items()} == dict.fromkeys(ids, 10)
 
 
 def test_a_reason_that_is_not_valid_text_is_still_stored(cache):
