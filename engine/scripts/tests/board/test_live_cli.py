@@ -411,6 +411,43 @@ def test_the_code_root_comes_from_the_registry_else_from_the_data_root(
     assert subject_for(root, "kai-cto").code_root == code.resolve()
 
 
+def test_a_data_folder_of_another_name_has_no_code_root_until_one_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.cmd.board_data import subject_for
+
+    root = tmp_path / "several-projects" / "widgets-data"
+    root.mkdir(parents=True)
+    (root / "roster.yaml").write_text("project:\n  name: Demo\n", encoding="utf-8")
+    monkeypatch.setenv("CONCLAVE_ROOM_HOME", str(tmp_path / "room"))
+    assert subject_for(root, "kai-cto").code_root is None
+    code = tmp_path / "widgets"
+    code.mkdir()
+    reg = RoomRegistry()
+    reg.register_project(root, code_root=code)
+    # A later registration that knows no code root keeps the recorded one.
+    assert reg.register_project(root).code_root == str(code.resolve())
+    assert subject_for(root, "kai-cto").code_root == code.resolve()
+
+
+@pytest.mark.parametrize(
+    ("named", "recorded"), [("code", True), ("data", False), ("gone", False), ("", False)]
+)
+def test_session_start_records_the_code_root_it_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: str, recorded: bool
+) -> None:
+    root = tmp_path / "widgets-data"
+    root.mkdir()
+    (root / "roster.yaml").write_text("project:\n  name: Demo\n", encoding="utf-8")
+    (tmp_path / "code").mkdir()
+    monkeypatch.setenv("CONCLAVE_ROOM_HOME", str(tmp_path / "room"))
+    path = {"code": tmp_path / "code", "data": root, "gone": tmp_path / "gone", "": ""}[named]
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(path))
+    session_init._sync_board_on_start("kai-cto", root, 0)
+    [entry] = RoomRegistry().load().projects
+    assert entry.code_root == (str((tmp_path / "code").resolve()) if recorded else None)
+
+
 # ── board read ────────────────────────────────────────────────────────────
 
 
@@ -564,3 +601,56 @@ def test_pin_on_the_shared_board_gives_no_hint(tmp_path: Path) -> None:
     r = _engine(_project(tmp_path), "pin", "--project", "--as", "kai-cto", "--body", "74 and 6")
     assert r.returncode == 0, r.stderr
     assert "board data" not in r.stderr
+
+
+# ── the pin hint and times ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("body", "hinted"),
+    [
+        ("p1:74, p2:12", True),
+        ("open p0:10 p1:25", True),
+        ("standup 09:30, review 17:45:10", False),
+        ("from 9:00 to 18:00", False),
+    ],
+)
+def test_the_hint_takes_a_time_for_no_number_and_a_priority_count_for_one(body, hinted):
+    from engine.cmd.board import _number_hint
+
+    now = format_iso(datetime(2026, 12, 26, tzinfo=UTC))
+    item = BoardItem(
+        id="", scope="permanent", kind="card", title="t", body=body,
+        created_at=now, updated_at=now,
+    )
+    assert bool(_number_hint(item)) is hinted
+
+
+# ── the shortest interval ─────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("name", "every", "floor"), [("audits", "30m", "1h"), ("ci", "4m", "5m")])
+def test_data_add_refuses_an_interval_below_the_built_ins_shortest(tmp_path, name, every, floor):
+    root = _project(tmp_path)
+    r = _add(root, name, "--every", every)
+    assert r.returncode != 0
+    assert floor in r.stderr
+    assert BoardStore(root).list_items("kai-cto") == []
+
+
+def test_board_read_judges_staleness_by_the_interval_the_room_enforces(tmp_path):
+    root = _project(tmp_path)
+    store = BoardStore(root)
+    now = format_iso(datetime.now(UTC))
+    source = {"type": "builtin", "name": "audits", "every": "1m"}
+    item, _ = store.pin_item(
+        "kai-cto",
+        BoardItem(id="", scope="permanent", kind="card", title="A", source=source,
+                  created_at=now, updated_at=now),
+    )
+    ran = datetime.now(UTC) - timedelta(minutes=30)
+    result = NumberResult(show="number", value=1)
+    LiveCache(store, "kai-cto").good(item.id, read_source(item), result, ran)
+    out = _read(root)
+    assert "30m old" in out
+    assert "out of date" not in out

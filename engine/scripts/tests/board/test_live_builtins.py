@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -12,6 +12,7 @@ import pytest
 
 from engine.live import builtins
 from engine.live.builtins import BUILTINS, Subject
+from enginelib.board.duration import parse_iso
 from enginelib.board.registry import RoomRegistry, ensure_project_meta
 
 ADVISOR = "sage-cto"
@@ -183,6 +184,10 @@ def test_context_reads_the_last_usage(tree):
     tree.write(f"agent-memory/advisors/briefings/{ADVISOR}.md", "x" * 3072)
     r = run("context", tree)
     assert (r.value, r.unit, r.note) == (297000, "tokens", "briefing 3 KB")
+    # A transcript without times: the file says when it was last written.
+    written = tree.root.parent / "claude" / "projects" / "-x" / "new.jsonl"
+    stamp = datetime.fromtimestamp(written.stat().st_mtime, UTC)
+    assert parse_iso(r.as_of) == stamp.replace(microsecond=0)
 
 
 def test_context_ignores_other_advisors_and_projects(tree):
@@ -209,6 +214,31 @@ def test_context_without_a_transcript_is_absent(tree):
     RoomRegistry().record_session(tree.subject.project_id, ADVISOR, "gone")
     r = run("context", tree)
     assert (r.show, r.reason) == ("absent", "no transcript on this machine")
+
+
+def test_context_is_as_old_as_the_entry_that_gave_the_number(tree):
+    RoomRegistry().record_session(tree.subject.project_id, ADVISOR, "s")
+    _transcript(
+        tree,
+        "s",
+        [
+            _assistant(1, 1, 1, timestamp="2026-12-05T10:00:00.123Z"),
+            _assistant(0, 0, 0, timestamp="2026-12-26T10:00:00Z"),
+        ],
+    )
+    assert run("context", tree).as_of == "2026-12-05T10:00:00Z"
+
+
+def test_context_falls_back_to_the_newest_session_that_has_a_transcript(tree):
+    registry = RoomRegistry()
+    then = datetime(2026, 12, 1, tzinfo=UTC)
+    mine = tree.subject.project_id
+    for days, session in enumerate(("older", "old", "empty", "here-not-yet")):
+        registry.record_session(mine, ADVISOR, session, now=then + timedelta(days=days))
+    _transcript(tree, "older", [_assistant(1, 1, 1)])
+    _transcript(tree, "old", [_assistant(2, 2, 2)])
+    _transcript(tree, "empty", ['{"type": "user"}'])
+    assert run("context", tree).value == 6
 
 
 # ── rhythm ────────────────────────────────────────────────────────────────
@@ -258,6 +288,32 @@ def test_unfinished_lists_my_handoffs_and_checkpoints(tree, monkeypatch, tmp_pat
         ("draw the chart", "2d", "ok"),
         ("Old ask", "40d", "warn"),
     ]
+
+
+def test_unfinished_leaves_out_the_sessions_that_are_running(tree):
+    registry = RoomRegistry()
+    registry.record_session(tree.subject.project_id, ADVISOR, "running1-abcdef")
+    registry.record_session(tree.subject.project_id, ADVISOR, "")
+    registry.record_session(tree.subject.project_id, ADVISOR, "closed11-abcdef", status="closed")
+    for token in ("running1", "unfenced", "closed11"):
+        tree.write(
+            f"agent-memory/advisors/checkpoints/2026-12-20-{ADVISOR}-{token}.md",
+            f"---\nowner: {ADVISOR}\n---\n\n- [2026-12-20T09:37-0300] intent: {token} ¶\n",
+        )
+    assert [i.text for i in run("unfinished", tree).items] == ["closed11"]
+
+
+def test_unknown_code_root_is_absent_for_audits_and_partial_elsewhere(tree, monkeypatch):
+    alone = replace(tree.subject, code_root=None)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("nothing to run"))
+    r = BUILTINS["audits"].run(alone, {})
+    assert (r.show, r.reason) == ("absent", "the code folder of this project is not known")
+    tree.write("ops/handoffs/2026-12-20-x.md", f"# Ask\n\n**To**: {ADVISOR}\n")
+    (tree.data / ".claude" / "agents").mkdir(parents=True)
+    (tree.data / ".claude" / "agents" / f"{ADVISOR}.md").write_text("", encoding="utf-8")
+    assert [i.text for i in BUILTINS["unfinished"].run(alone, {}).items] == ["Ask"]
+    _snapshot(tree, [_issue(1, "p1")])
+    assert BUILTINS["queue"].run(alone, {}).value == 1
 
 
 def test_unfinished_with_nothing_open_is_an_empty_list(tree):
@@ -360,7 +416,7 @@ def test_audits_lists_the_failing_checks_of_the_subject(tree, monkeypatch, tmp_p
     assert {i.text: (i.note, i.level) for i in r.items} == {
         "bloat": ("=== Summary: 1 CRIT, 0 WARN ===", "bad"),
         "records": ("=== Summary: 0 CRIT, 3 WARN ===", "warn"),
-        "versions": ("KeyError: 'x'", "bad"),
+        "versions": ("not measured", "warn"),  # it crashed, so it found nothing
     }
     env = seen[0]["env"]
     assert env["CONCLAVE_AI_ROOT"] == str(tree.data)
@@ -374,7 +430,7 @@ def test_audits_lists_the_failing_checks_of_the_subject(tree, monkeypatch, tmp_p
     [
         ("versions", 2, "warn"),
         ("versions", 1, "bad"),
-        ("advisor-labels", 2, "bad"),  # skipped: it measured nothing
+        ("advisor-labels", 2, "bad"),
         ("scope-collision", 3, "bad"),
     ],
 )
@@ -401,13 +457,75 @@ def test_audits_run_the_real_engine_over_the_subject(tree, monkeypatch):
     assert r.items[0].note.startswith("=== Summary:")
 
 
-def test_audits_timeout_is_a_readable_failure(tree, monkeypatch):
-    def slow(args, **kw):
-        raise subprocess.TimeoutExpired(args, kw["timeout"])
+_SKIP = (
+    "SKIP: no repo scope — declare github.ai_repo/github.main_repo in roster.yaml "
+    "or pass --repo. This audit measured nothing.\n"
+)
 
-    monkeypatch.setattr(subprocess, "run", slow)
-    with pytest.raises(ValueError, match=r"python -m engine audit \S+: timed out after 10 s"):
-        run("audits", tree)
+
+@pytest.mark.parametrize(
+    ("name", "code", "out", "err"),
+    [
+        ("advisor-labels", 2, "", _SKIP),
+        ("scope-collision", 1, "", "ERROR: no agents dirs found\n"),
+        (
+            "output-discipline",
+            1,
+            "CRIT: unrunnable: no transcripts found to measure\n=== Summary: 1 CRIT, 0 WARN ===\n",
+            "",
+        ),
+        (
+            "stale-refs",
+            2,
+            "WARN: a/b: gh unavailable, stale refs NOT measured — x\n=== Summary: 0 CRIT, 1 WARN ===\n",
+            "",
+        ),
+        ("records", 1, "", "engine audit: roster is missing\n"),
+    ],
+)
+def test_audits_that_could_not_run_are_not_measured(tree, monkeypatch, name, code, out, err):
+    monkeypatch.setattr(builtins, "_audit_names", lambda: [name])
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: _done(args, code, out, err))
+    [row] = run("audits", tree).items
+    assert (row.text, row.note, row.level) == (name, "not measured", "warn")
+
+
+def test_an_audit_over_its_time_keeps_the_other_results(tree, monkeypatch):
+    def fake(args, **kw):
+        if args[-1] == "slow":
+            raise subprocess.TimeoutExpired(args, kw["timeout"])
+        if args[-1] == "big":
+            return _done(args, 1, "=== Summary: 1 CRIT, 0 WARN ===\n")
+        return _done(args, 0)
+
+    monkeypatch.setattr(builtins, "_audit_names", lambda: ["slow", "fine", "big"])
+    monkeypatch.setattr(subprocess, "run", fake)
+    assert [(i.text, i.note, i.level) for i in run("audits", tree).items] == [
+        ("big", "=== Summary: 1 CRIT, 0 WARN ===", "bad"),
+        ("slow", "not measured: timed out after 10 s", "warn"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("out", "note"),
+    [
+        ("WARN: a: references phantom skill: x\nWARN: b: references phantom skill: y\n", "2 warnings"),
+        ("WARN: one\n", "1 warning"),
+        ("=== Summary: 0 CRIT, 2 WARN ===\n", "=== Summary: 0 CRIT, 2 WARN ===\n".strip()),
+    ],
+)
+def test_warnings_of_an_audit_that_exits_0_are_counted(tree, monkeypatch, out, note):
+    monkeypatch.setattr(builtins, "_audit_names", lambda: ["phantom-skills"])
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: _done(args, 0, out))
+    assert [(i.note, i.level) for i in run("audits", tree).items] == [(note, "warn")]
+
+
+def test_audit_children_write_no_run_log(tree, monkeypatch):
+    monkeypatch.setattr(builtins, "_audit_names", lambda: ["specs-registry"])
+    monkeypatch.delenv("CONCLAVE_RUN_LOG_DIR", raising=False)
+    tree.write("ops/specs/REGISTRY.md", "# Registry\n")
+    run("audits", tree)
+    assert not (tree.data / "agent-memory" / "run-log").exists()
 
 
 # ── ci ────────────────────────────────────────────────────────────────────
@@ -434,7 +552,7 @@ def test_ci_is_bad_when_the_newest_finished_run_failed(tree, monkeypatch, tmp_pa
     ]})
     _gh(tmp_path, monkeypatch, f"""case "$2" in
   repos/acme/widgets) echo '{{"default_branch": "trunk"}}';;
-  'repos/acme/widgets/actions/runs?branch=trunk&per_page=5') echo '{runs}';;
+  'repos/acme/widgets/actions/runs?branch=trunk&per_page=20') echo '{runs}';;
   *) echo "unexpected $2" >&2; exit 1;;
 esac
 """)
@@ -445,6 +563,36 @@ esac
         ("tests #2: failure", "2026-12-25", "bad"),
         ("tests #1: success", "2026-12-25", "ok"),
     ]
+
+
+def test_ci_a_red_workflow_does_not_hide_behind_newer_green_ones(tree, monkeypatch, tmp_path):
+    lint = [{**_run(n, "completed", "success"), "name": "lint", "workflow_id": 1} for n in range(9, 2, -1)]
+    deploy = [
+        {**_run(2, "completed", "failure"), "name": "deploy", "workflow_id": 2},
+        {**_run(1, "completed", "success"), "name": "deploy", "workflow_id": 2},
+    ]
+    runs = json.dumps({"workflow_runs": lint + deploy})
+    _gh(tmp_path, monkeypatch, f"""case "$2" in
+  repos/acme/widgets) echo '{{"default_branch": "trunk"}}';;
+  *) echo '{runs}';;
+esac
+""")
+    r = run("ci", tree)
+    assert r.level == "bad"
+    assert [i.text for i in r.items] == [
+        "lint #9: success", "lint #8: success", "lint #7: success", "lint #6: success",
+        "deploy #2: failure",
+    ]
+
+
+def test_ci_an_old_failure_of_a_workflow_that_passed_since_is_not_red(tree, monkeypatch, tmp_path):
+    runs = json.dumps({"workflow_runs": [_run(2, "completed", "success"), _run(1, "completed", "failure")]})
+    _gh(tmp_path, monkeypatch, f"""case "$2" in
+  repos/acme/widgets) echo '{{"default_branch": "trunk"}}';;
+  *) echo '{runs}';;
+esac
+""")
+    assert run("ci", tree).level == "ok"
 
 
 def test_ci_failure_names_the_command_and_hides_tokens(tree, monkeypatch, tmp_path):

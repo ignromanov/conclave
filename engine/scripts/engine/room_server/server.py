@@ -134,12 +134,17 @@ class RoomServer(ThreadingHTTPServer):
 def _projects_for_server(server: RoomServer) -> list[ProjectEntry]:
     if server.project_only is not None:
         meta = ensure_project_meta(server.project_only)
+        data_root = str(server.project_only.resolve())
+        recorded = next(
+            (p.code_root for p in server.registry.list_projects() if p.data_root == data_root),
+            None,
+        )
         return [
             ProjectEntry(
                 project_id=meta.project_id,
                 name=server.project_only.parent.name,
                 data_root=str(server.project_only.resolve()),
-                code_root=str(server.project_only.resolve().parent),
+                code_root=recorded,
                 registered_at=format_iso(utc_now()),
                 last_seen_at=format_iso(utc_now()),
             )
@@ -388,6 +393,14 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _check_same_origin(self) -> None:
+        """A GET of our own page sends no Origin; a foreign page sends its own, or says so."""
+        origin = self.headers.get("Origin")
+        if origin is not None and not is_valid_origin(origin, self._bound_port()):
+            raise _HttpError(403, "mismatched Origin header")
+        if self.headers.get("Sec-Fetch-Site") == "cross-site":
+            raise _HttpError(403, "cross-site request")
+
     def _read_json(self) -> dict[str, Any]:
         try:
             length = int(self.headers.get("Content-Length") or "0")
@@ -486,6 +499,8 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, _build_room_payload(self.server))
             return
         if route == "/api/events":
+            # An open stream is an open page, and an open page makes sources run.
+            self._check_same_origin()
             self._handle_sse()
             return
 

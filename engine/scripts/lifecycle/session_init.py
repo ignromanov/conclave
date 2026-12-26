@@ -1107,6 +1107,15 @@ def _step_own_data(advisor: str, root: Path) -> str | None:
         return None
 
 
+def _session_code_root(data_root: Path) -> Path | None:
+    """The code folder the harness opened this session on, when it says so."""
+    named = os.environ.get("CLAUDE_PROJECT_DIR", "").strip()
+    if not named:
+        return None
+    code = Path(named).resolve()
+    return code if code.is_dir() and code != data_root.resolve() else None
+
+
 def _sync_board_on_start(advisor: str, root: Path, step1_code: int) -> str | None:
     """Best-effort Spec 123 board sync strictly inside main() (never _advisor_summary()).
 
@@ -1125,7 +1134,7 @@ def _sync_board_on_start(advisor: str, root: Path, step1_code: int) -> str | Non
         others: set[str] = set()
         if meta.room_visible and (root / "roster.yaml").is_file():
             reg = RoomRegistry()
-            entry = reg.register_project(root)
+            entry = reg.register_project(root, code_root=_session_code_root(root))
             reg.record_session(
                 entry.project_id, advisor, session_id,
                 auto_state="error" if step1_code == 1 else "working",

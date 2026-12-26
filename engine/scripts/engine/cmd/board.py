@@ -27,7 +27,6 @@ from enginelib.board import (
     utc_now,
 )
 from enginelib.board.live import (
-    every_seconds,
     is_stale,
     parse_json_result,
     plain_text,
@@ -208,7 +207,9 @@ def _render_value(it: Any, live: dict[str, LiveEntry], now: datetime) -> list[st
     if entry.result is not None and entry.as_of is not None:
         value = result_text(parse_json_result(entry.result)).split("\n")
         marks.append(f"{_age(entry.as_of, now)} old")
-        if is_stale(entry.as_of, every_seconds(source.every), now):
+        from engine.live.builtins import interval_s  # this command loads for every noun
+
+        if is_stale(entry.as_of, interval_s(source), now):
             marks.append("out of date")
     if entry.status != "ok":
         marks.append(f"last run {entry.status}: {plain_text(entry.reason)}")
@@ -325,7 +326,7 @@ _NUMBER = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*(?!\w)")
 
 
 #: An ISO date or a time of day is one mark on a calendar, not numbers that go stale.
-_WHEN = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?|(?<!\d)\d{1,2}:\d{2}(?::\d{2})?")
+_WHEN = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?|(?<![\w:])\d{1,2}:[0-5]\d(?::[0-5]\d)?")
 
 
 def _number_hint(item: BoardItem) -> list[str]:

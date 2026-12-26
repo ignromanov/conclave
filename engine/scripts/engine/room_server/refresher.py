@@ -19,14 +19,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from engine.live.builtins import Subject
+from engine.live.builtins import Subject, interval_s
 from engine.live.runner import run_item
 from engine.room_server.watcher import FileChangeWatcher
 from enginelib.board import BoardItem, BoardStore, utc_now
-from enginelib.board.live import Source, every_seconds, read_source
+from enginelib.board.live import Source, read_source
 from enginelib.board.live_cache import LiveCache, LiveEntry, current_entry, next_due, source_key
 from enginelib.board.project_store import ProjectBoardStore
-from enginelib.board.registry import ProjectEntry
+from enginelib.board.registry import ProjectEntry, code_root_of
 from enginelib.board.validators import validate_advisor_slug
 
 _log = logging.getLogger(__name__)
@@ -209,11 +209,15 @@ class LiveRefresher:
 
     def _queue_due(self, board: _Board) -> int:
         cache = LiveCache(board.store, board.key)
+        # A board file that is not there (a checkout of another branch) says nothing about
+        # which stickers are gone, and the history cannot be rebuilt.
+        durable = board.store.durable_path(board.key)
+        present = durable.is_file()
         # Read before the items: a result stored in between must not look like a leftover.
         entries = cache.load()
         items = [it for it in board.items() if it.source is not None]
         kept = {it.id for it in items}
-        if not entries.keys() <= kept:
+        if not entries.keys() <= kept and present and durable.is_file():
             # A cache that cannot be written now is tidied later; what is due still runs.
             with contextlib.suppress(OSError, ValueError):
                 cache.drop_missing(kept)
@@ -224,14 +228,15 @@ class LiveRefresher:
             if not isinstance(found, tuple):
                 continue
             source, advisor = found
-            if next_due(current_entry(entries, item.id, source), source, now) > now:
+            every_s = interval_s(source)
+            if next_due(current_entry(entries, item.id, source), source, now, every_s) > now:
                 continue
             job = (board.project.project_id, board.key, item.id)
             with self._changed:
                 if job in self._pending or self._stopped.is_set():
                     continue
                 last = self._attempts.get(job)
-                wait = timedelta(seconds=every_seconds(source.every))
+                wait = timedelta(seconds=every_s)
                 # A time ahead of the clock means the clock went back: do not wait for it.
                 if last and last.of(source, advisor) and last.at <= now < last.at + wait:
                     continue
@@ -335,11 +340,10 @@ class LiveRefresher:
             return current is not None and (current.source, current.by) == (item.source, item.by)
 
         root = Path(board.project.data_root).resolve()
-        code = board.project.code_root
         subject = Subject(
             project_id=project_id,
             data_root=root,
-            code_root=Path(code) if code else root.parent,
+            code_root=code_root_of(root, board.project.code_root),
             advisor=advisor,
         )
         entry = self.run(board.store, key, item, subject, now, still_there=still_there)
@@ -380,7 +384,7 @@ class LiveRefresher:
         self, job: _Job, source: Source, advisor: str, entries: dict[str, LiveEntry]
     ) -> dict[str, Any]:
         entry = current_entry(entries, job[2], source)
-        every_s = every_seconds(source.every)
+        every_s = interval_s(source)
         with self._changed:
             last = self._attempts.get(job)
             lost = last.unstored if last and last.of(source, advisor) else None

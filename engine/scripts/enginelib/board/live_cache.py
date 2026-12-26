@@ -81,14 +81,17 @@ def current_entry(
     return entry if entry and entry.source_key == source_key(source) else None
 
 
-def next_due(entry: LiveEntry | None, source: Source, now: datetime) -> datetime:
-    """When the source should run again: `now` or earlier means at once."""
+def next_due(
+    entry: LiveEntry | None, source: Source, now: datetime, every_s: int | None = None
+) -> datetime:
+    """When the source should run again: `now` or earlier means at once. `every_s` is the
+    interval to keep when it is not the one the source states."""
     if entry is None or entry.source_key != source_key(source):
         return now
     tried = parse_iso(entry.tried_at)
     if tried > now:  # the clock went back: waiting for it could take any time
         return now
-    wait = timedelta(seconds=every_seconds(source.every))
+    wait = timedelta(seconds=every_s or every_seconds(source.every))
     if entry.status == "failed" and entry.failures >= _FAILURES_TO_SLOW:
         wait = max(wait, _SLOW)
     return tried + wait
@@ -156,7 +159,9 @@ class LiveCache:
             old = entries.get(item_id)
             points = old.points if old and old.source_key == key else []
             if number is not None:
-                points = [*points, (as_of, number)][-_HISTORY:]
+                # A source read again may still be as of the same moment: one point, not two.
+                earlier = [p for p in points if p[0] != as_of]
+                points = [*earlier, (as_of, number)][-_HISTORY:]
             entry = entries[item_id] = LiveEntry(
                 source_key=key,
                 status="ok",

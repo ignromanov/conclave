@@ -97,6 +97,14 @@ def _read_project_name(data_root: Path) -> str:
     return parent.name if data_root.name == ".conclave" else data_root.resolve().name
 
 
+def code_root_of(data_root: Path, recorded: str | None = None) -> Path | None:
+    """The code folder of a project: the recorded one, else the parent of a DATA folder named
+    `.conclave`, else unknown. The parent of any other folder may hold other projects."""
+    if recorded:
+        return Path(recorded)
+    return data_root.parent if data_root.name == ".conclave" else None
+
+
 def ensure_project_meta(data_root: Path) -> ProjectMeta:
     """Return or create a stable `project_id` inside DATA so moving folders keeps team identity."""
     resolved = Path(data_root).resolve()
@@ -207,14 +215,16 @@ class RoomRegistry:
             )
         ts = format_iso(now or utc_now())
         display_name = name or _read_project_name(resolved)
-        code_str = str(code_root.resolve()) if code_root is not None else (
-            str(resolved.parent) if resolved.name == ".conclave" else None
-        )
+        given = str(code_root.resolve()) if code_root is not None else None
 
         with with_lock(lock_path_for(self.path)):
             data = self._load_unlocked()
             for idx, entry in enumerate(data.projects):
                 if entry.project_id == meta.project_id or entry.data_root == str(resolved):
+                    # A caller that knows no code root keeps the one recorded for this folder.
+                    known = entry.code_root if entry.data_root == str(resolved) else None
+                    found = code_root_of(resolved, given or known)
+                    code_str = str(found) if found else None
                     updated = entry.model_copy(
                         update={
                             "project_id": meta.project_id,
@@ -228,6 +238,8 @@ class RoomRegistry:
                     self._save_unlocked(data)
                     return updated
 
+            found = code_root_of(resolved, given)
+            code_str = str(found) if found else None
             new_entry = ProjectEntry(
                 project_id=meta.project_id,
                 name=display_name,
@@ -250,9 +262,10 @@ class RoomRegistry:
     ) -> ProjectEntry:
         resolved = _validate_conclave_data_root(new_data_root)
         ts = format_iso(now or utc_now())
-        code_str = str(code_root.resolve()) if code_root is not None else (
-            str(resolved.parent) if resolved.name == ".conclave" else None
+        found = code_root_of(
+            resolved, str(code_root.resolve()) if code_root is not None else None
         )
+        code_str = str(found) if found else None
         with with_lock(lock_path_for(self.path)):
             data = self._load_unlocked()
             for idx, entry in enumerate(data.projects):

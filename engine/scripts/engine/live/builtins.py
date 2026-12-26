@@ -15,7 +15,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import frontmatter
@@ -33,6 +33,7 @@ from enginelib.age import written_at
 from enginelib.board.duration import format_iso, parse_iso
 from enginelib.board.live import (
     AbsentResult,
+    BuiltinSource,
     Level,
     ListItem,
     ListResult,
@@ -41,10 +42,13 @@ from enginelib.board.live import (
     Result,
     SeriesPoint,
     SeriesResult,
+    Source,
     TableResult,
+    every_seconds,
 )
 from enginelib.board.registry import RoomRegistry, transcripts_home
 from enginelib.checkpoint import record
+from enginelib.checkpoint.store import UNFENCED, token_for
 from feedback.census import read_intake
 
 _TEXT_MAX = 200
@@ -66,7 +70,7 @@ class Subject:
 
     project_id: str
     data_root: Path
-    code_root: Path
+    code_root: Path | None  # `None`: nothing says where this project's code is
     advisor: str
 
 
@@ -77,6 +81,14 @@ class Builtin:
     about: str
     every: str
     run: Callable[[Subject, Mapping[str, str]], Result]
+    min_every: str = "1m"  # the room runs it no more often, whatever a board file asks
+
+
+def interval_s(source: Source) -> int:
+    """How often the room runs a source: what it asks, never below its built-in's shortest."""
+    builtin = BUILTINS.get(source.name) if isinstance(source, BuiltinSource) else None
+    asked = every_seconds(source.every)
+    return max(asked, every_seconds(builtin.min_every)) if builtin else asked
 
 
 def _cut(text: str) -> str:
@@ -104,6 +116,7 @@ def _json(raw: str) -> object:
 
 
 _NO_ADVISOR = "this sticker needs an advisor's board"
+_NO_CODE_ROOT = "the code folder of this project is not known"
 
 
 # ── hot ───────────────────────────────────────────────────────────────────
@@ -187,8 +200,8 @@ def _scan_ctx(subject: Subject) -> ScanCtx:
         mentions_dir=memory / "advisors" / "mentions",
         gh_cache_dir=memory / "gh-cache",
         personality_path=Path(os.devnull),
-        project_root=subject.code_root,
-        plans_dir=subject.code_root / ".claude" / "plans",
+        project_root=subject.code_root or Path(os.devnull),
+        plans_dir=(subject.code_root or Path(os.devnull)) / ".claude" / "plans",
     )
 
 
@@ -203,26 +216,29 @@ def _context(subject: Subject, args: Mapping[str, str]) -> Result:
         for s in RoomRegistry().load().sessions
         if s.project_id == subject.project_id and s.advisor == subject.advisor
     ]
-    newest = max(sessions, key=lambda s: parse_iso(s.started_at), default=None)
-    tokens = _last_context_size(newest.session_id) if newest else None
-    if tokens is None:
+    # A session that has just started has no transcript here yet: the one before it has.
+    newest_first = sorted(sessions, key=lambda s: parse_iso(s.started_at), reverse=True)
+    found = next(filter(None, (_last_context(s.session_id) for s in newest_first)), None)
+    if found is None:
         return _absent("no transcript on this machine")
+    tokens, as_of = found
     briefing = (
         subject.data_root / "agent-memory" / "advisors" / "briefings" / f"{subject.advisor}.md"
     )
     note = f"briefing {round(briefing.stat().st_size / 1024)} KB" if briefing.is_file() else ""
-    return NumberResult(show="number", value=tokens, unit="tokens", note=note)
+    return NumberResult(show="number", value=tokens, unit="tokens", note=note, as_of=as_of)
 
 
-def _last_context_size(session_id: str) -> int | None:
-    """What the model was given on the last turn of the session's own thread."""
+def _last_context(session_id: str) -> tuple[int, str] | None:
+    """What the model was given on the last turn of the session's own thread, and when."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
         return None  # it becomes part of a glob
     paths = list(transcripts_home().glob(f"*/{session_id}.jsonl"))
     if not paths:
         return None
+    path = max(paths, key=lambda p: p.stat().st_mtime)
     last = None
-    with max(paths, key=lambda p: p.stat().st_mtime).open(encoding="utf-8", errors="replace") as fh:
+    with path.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
             if '"usage"' not in line:
                 continue
@@ -249,8 +265,14 @@ def _last_context_size(session_id: str) -> int | None:
             ):
                 continue  # a line cut mid-write, or one of another shape
             if size > 0:  # the harness writes zeros for messages no model produced
-                last = size
-    return last
+                last = size, entry.get("timestamp")
+    if last is None:
+        return None
+    try:
+        as_of = format_iso(parse_iso(last[1]))
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        as_of = format_iso(datetime.fromtimestamp(path.stat().st_mtime, UTC))
+    return last[0], as_of
 
 
 # ── rhythm ────────────────────────────────────────────────────────────────
@@ -302,7 +324,7 @@ def _unfinished(subject: Subject, args: Mapping[str, str]) -> Result:
 
     # Not `known_advisors`: it follows CLAUDE_PROJECT_DIR, which names the server's project.
     roster: set[str] = set()
-    for root in (subject.data_root, subject.code_root):
+    for root in filter(None, (subject.data_root, subject.code_root)):
         roster |= registry_advisors(root / ".claude" / "skills")
         roster |= {
             p.stem
@@ -313,7 +335,14 @@ def _unfinished(subject: Subject, args: Mapping[str, str]) -> Result:
     found: list[tuple[date, str]] = []
     for path, _, _ in interrupted.mine(_scan_ctx(subject), with_meta(roster)):
         found.append((_started(path), _title(path)))
+    # The record of a session that is running now is not one that was never closed.
+    running = tuple(
+        f"-{subject.advisor}-{UNFENCED if sid == 'default' else token_for(sid)}.md"
+        for sid in RoomRegistry().active_sessions(subject.project_id, subject.advisor)
+    )
     for path in files_for_advisor(checkpoints, subject.advisor, field="owner"):
+        if path.name.endswith(running):
+            continue
         reading = record.read(_read(path))
         # An empty record is a session that did nothing, as at session start.
         if reading.entries or reading.discarded:
@@ -401,6 +430,10 @@ def _last_line(*streams: str) -> str:
     return ""
 
 
+class _TimedOut(ValueError):
+    pass
+
+
 def _child(
     label: str, args: list[str], cwd: Path, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -416,7 +449,7 @@ def _child(
             timeout=_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
-        raise ValueError(f"{label}: timed out after {_TIMEOUT_S} s") from None
+        raise _TimedOut(f"{label}: timed out after {_TIMEOUT_S} s") from None
     except OSError as exc:
         raise ValueError(f"{label}: could not start ({exc.strerror})") from None
 
@@ -435,6 +468,7 @@ def _audit_env(subject: Subject) -> dict[str, str]:
     env = dict(os.environ)
     for name in ("ROSTER_FILE", "VOIDPAY_AI_ROOT", "CONCLAVE_GIT_REMOTE_CWD"):
         env.pop(name, None)
+    env["CONCLAVE_NO_RUN_LOG"] = "1"  # a sticker's checks are not work done on the project
     env["CONCLAVE_AI_ROOT"] = str(subject.data_root)
     env["CLAUDE_PROJECT_DIR"] = str(subject.code_root)
     env["CONCLAVE_ENGINE_ROOT"] = str(_SCRIPTS_DIR.parent)
@@ -442,35 +476,76 @@ def _audit_env(subject: Subject) -> dict[str, str]:
     return env
 
 
+_SUMMARY = re.compile(r"=== Summary: (\d+) CRIT, (\d+) WARN ===")
+
+
+def _measured_nothing(done: subprocess.CompletedProcess[str]) -> bool:
+    """Whether a failed audit says it could not look, as opposed to having found something."""
+    errors = done.stderr.splitlines()
+    if any(
+        "This audit measured nothing" in line
+        or line.startswith(("ERROR: no ", "engine audit: ", "Traceback"))
+        for line in errors
+    ):
+        return True
+    crit = [line for line in done.stdout.splitlines() if line.startswith("CRIT: ")]
+    warn = [line for line in done.stdout.splitlines() if line.startswith("WARN: ")]
+    if crit:
+        return all(line.startswith("CRIT: unrunnable:") for line in crit)
+    return bool(warn) and all("NOT measured" in line for line in warn)
+
+
+def _audit_row(name: str, done: subprocess.CompletedProcess[str]) -> ListItem | None:
+    """The row of one audit, `None` when it found nothing."""
+    summary = _SUMMARY.search(done.stdout)
+    if done.returncode == 0:
+        # Some audits exit 0 whatever they warn about.
+        warned = (
+            int(summary[2])
+            if summary
+            else sum(line.startswith("WARN: ") for line in done.stdout.splitlines())
+        )
+        if not warned:
+            return None
+        said = summary[0] if summary else f"{warned} warning{'s' if warned > 1 else ''}"
+        return _item(name, said, "warn")
+    if _measured_nothing(done):
+        return _item(name, "not measured", "warn")
+    # Without a Summary, only `versions` uses exit 2 for "warnings only"; for
+    # advisor-labels and stale-refs it means nothing was measured.
+    warnings_only = summary[1] == "0" if summary else (name, done.returncode) == ("versions", 2)
+    note = summary[0] if summary else _last_line(done.stderr, done.stdout)
+    return _item(name, note or f"exit {done.returncode}", "warn" if warnings_only else "bad")
+
+
 def _audits(subject: Subject, args: Mapping[str, str]) -> Result:
+    if subject.code_root is None:
+        return _absent(_NO_CODE_ROOT)
     if not subject.code_root.is_dir():
         return _absent("no code checkout on this machine")
     env = _audit_env(subject)
     names = _audit_names()
-    failing: list[ListItem] = []
+    rows: list[ListItem] = []
     for name in names:
         # -P: the project's own folder must not shadow the engine on the import path.
-        done = _child(
-            f"python -m engine audit {name}",
-            [sys.executable, "-P", "-m", "engine", "audit", name],
-            subject.code_root,
-            env,
-        )
-        if done.returncode == 0:
+        try:
+            done = _child(
+                f"python -m engine audit {name}",
+                [sys.executable, "-P", "-m", "engine", "audit", name],
+                subject.code_root,
+                env,
+            )
+        except _TimedOut:
+            said = f"not measured: timed out after {_TIMEOUT_S} s"
+            rows.append(_item(name, said, "warn"))
             continue
-        summary = next(
-            (line for line in done.stdout.splitlines() if line.startswith("=== Summary:")), ""
-        )
-        crit = re.search(r"(\d+) CRIT", summary)
-        # Without a Summary, only `versions` uses exit 2 for "warnings only"; for
-        # advisor-labels and stale-refs it means nothing was measured.
-        warnings_only = crit[1] == "0" if crit else (name, done.returncode) == ("versions", 2)
-        level: Level = "warn" if warnings_only else "bad"
-        note = summary or _last_line(done.stderr, done.stdout) or f"exit {done.returncode}"
-        failing.append(_item(name, note, level))
+        if row := _audit_row(name, done):
+            rows.append(row)
+    # A folded sticker shows three rows: what failed, then what warns, then what did not look.
+    rows.sort(key=lambda row: (row.level != "bad", row.note.startswith("not measured")))
     return ListResult(
         show="list",
-        items=failing[:_LIST_MAX] or [_item(f"all {len(names)} checks pass")],
+        items=rows[:_LIST_MAX] or [_item(f"all {len(names)} checks pass")],
     )
 
 
@@ -517,19 +592,25 @@ def _ci(subject: Subject, args: Mapping[str, str]) -> Result:
     branch = str(_gh_api(subject, f"repos/{repo}").get("default_branch") or "")
     if not re.fullmatch(r"[A-Za-z0-9_./-]+", branch):
         raise ValueError(f"gh api repos/{repo}: no default branch in the answer")
-    answer = _gh_api(subject, f"repos/{repo}/actions/runs?branch={branch}&per_page=5")
+    answer = _gh_api(subject, f"repos/{repo}/actions/runs?branch={branch}&per_page=20")
     runs = answer.get("workflow_runs")
     if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
         raise ValueError(f"gh api repos/{repo}/actions/runs: unexpected answer")
     if not runs:
         return _absent(f"no CI runs on {branch}")
-    items = []
-    newest_finished = None
-    for run_ in runs[:5]:
+    states: list[str] = []
+    deciding: dict[object, int] = {}  # workflow -> its newest finished run
+    for index, run_ in enumerate(runs):
         finished = run_.get("status") == "completed"
-        state = str((run_.get("conclusion") if finished else run_.get("status")) or "unknown")
-        if finished and newest_finished is None:
-            newest_finished = state
+        states.append(str((run_.get("conclusion") if finished else run_.get("status")) or "unknown"))
+        if finished:
+            deciding.setdefault(str(run_.get("workflow_id") or run_.get("name")), index)
+    red = [i for i in deciding.values() if states[i] in _CI_FAILED]
+    # What made the sticker red is shown, however many newer green runs there are.
+    others = [i for i in range(len(runs)) if i not in red]
+    items = []
+    for index in sorted(red[:5] + others[: max(5 - len(red), 0)]):
+        run_, state = runs[index], states[index]
         level: Level = "bad" if state in _CI_FAILED else "warn" if state == "cancelled" else "ok"
         items.append(
             _item(
@@ -538,9 +619,7 @@ def _ci(subject: Subject, args: Mapping[str, str]) -> Result:
                 level,
             )
         )
-    return ListResult(
-        show="list", items=items, level="bad" if newest_finished in _CI_FAILED else "ok"
-    )
+    return ListResult(show="list", items=items, level="bad" if red else "ok")
 
 
 # ── registry ──────────────────────────────────────────────────────────────
@@ -562,16 +641,16 @@ def _readable(
 
 
 BUILTINS: dict[str, Builtin] = {
-    name: Builtin(name, title, about, every, _readable(run))
-    for name, title, about, every, run in (
-        ("hot", "Hot memory", "The newest live entries of hot.md", "5m", _hot),
-        ("queue", "Queue", "Open issues by priority, from the GitHub snapshot", "15m", _queue),
-        ("context", "Context", "Size of the last session's context", "5m", _context),
-        ("rhythm", "Rhythm", "Sessions per week, last 8 weeks", "6h", _rhythm),
-        ("unfinished", "Unfinished", "Handoffs and sessions never closed", "1h", _unfinished),
-        ("feedback", "Feedback", "Feedback items resolved", "1h", _feedback),
-        ("specs", "Specs", "Specs by status", "6h", _specs),
-        ("audits", "Audits", "Failing engine checks", "6h", _audits),
-        ("ci", "CI", "Latest runs on the default branch", "15m", _ci),
+    name: Builtin(name, title, about, every, _readable(run), min_every)
+    for name, title, about, every, min_every, run in (
+        ("hot", "Hot memory", "The newest live entries of hot.md", "5m", "1m", _hot),
+        ("queue", "Queue", "Open issues by priority, from the GitHub snapshot", "15m", "1m", _queue),
+        ("context", "Context", "Size of the last session's context", "5m", "1m", _context),
+        ("rhythm", "Rhythm", "Sessions per week, last 8 weeks", "6h", "1m", _rhythm),
+        ("unfinished", "Unfinished", "Handoffs and sessions never closed", "1h", "1m", _unfinished),
+        ("feedback", "Feedback", "Feedback items resolved", "1h", "1m", _feedback),
+        ("specs", "Specs", "Specs by status", "6h", "1m", _specs),
+        ("audits", "Audits", "Failing engine checks", "6h", "1h", _audits),
+        ("ci", "CI", "Latest runs on the default branch", "15m", "5m", _ci),
     )
 }

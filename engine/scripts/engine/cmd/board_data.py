@@ -10,12 +10,17 @@ from engine.live.builtins import BUILTINS, Subject
 from engine.live.runner import run_item
 from engine.live.suggest import ROLE_IDEAS, STARTER
 from enginelib.board import BoardItem, format_iso, utc_now
-from enginelib.board.live import parse_json_result, read_source, result_text
-from enginelib.board.registry import RoomRegistry, project_id_for, read_project_meta
+from enginelib.board.live import every_seconds, parse_json_result, read_source, result_text
+from enginelib.board.registry import (
+    RoomRegistry,
+    code_root_of,
+    project_id_for,
+    read_project_meta,
+)
 
 
 def subject_for(data_root: Path, advisor: str) -> Subject:
-    """`advisor` must be a validated id. The code root is the registry's, else the parent."""
+    """`advisor` must be a validated id."""
     root = Path(data_root).resolve()
     meta = read_project_meta(root)
     project_id = meta.project_id if meta else project_id_for(root)
@@ -30,7 +35,7 @@ def subject_for(data_root: Path, advisor: str) -> Subject:
     return Subject(
         project_id=project_id,
         data_root=root,
-        code_root=Path(code) if code else root.parent,
+        code_root=code_root_of(root, code),
         advisor=advisor,
     )
 
@@ -60,6 +65,8 @@ def _add(args: Any) -> int:
     builtin = BUILTINS.get(args.builtin)
     if builtin is None:
         raise ValueError(f"no built-in {args.builtin!r} (there are: {', '.join(BUILTINS)})")
+    if args.every and every_seconds(args.every) < every_seconds(builtin.min_every):
+        raise ValueError(f"{builtin.name} runs at most every {builtin.min_every}: {args.every} is too short")
     now = format_iso(utc_now())
     item = BoardItem(
         id="",

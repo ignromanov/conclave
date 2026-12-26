@@ -591,3 +591,33 @@ def _measure(store: BoardStore, item_id: str) -> None:
         as_of="20261226T044112+00:00",
     )
     LiveCache(store, "kai-cto").good(item_id, read_source(item), result, utc_now())
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({}, 200),
+        ({"Origin": "own", "Sec-Fetch-Site": "same-origin"}, 200),
+        ({"Origin": "http://evil.invalid"}, 403),
+        ({"Origin": "null"}, 403),
+        ({"Sec-Fetch-Site": "cross-site"}, 403),
+    ],
+)
+def test_a_foreign_page_cannot_open_the_event_stream(tmp_path: Path, headers, status) -> None:
+    srv, t, port, _pid, _root, _home = _start(tmp_path)
+    try:
+        base = f"http://127.0.0.1:{port}"
+        sent = {k: base if v == "own" else v for k, v in headers.items()}
+        request = urllib.request.Request(f"{base}/api/events", headers=sent)
+        try:
+            with urllib.request.urlopen(request, timeout=5) as resp:
+                got = resp.status
+                assert resp.readline() == b": connected\n"
+        except urllib.error.HTTPError as exc:
+            got = exc.code
+        assert got == status
+        assert srv.watcher.subscriber_count() == (1 if status == 200 else 0)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)

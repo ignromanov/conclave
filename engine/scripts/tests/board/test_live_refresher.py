@@ -441,3 +441,56 @@ def test_stop_does_not_wait_for_a_run_and_drops_its_result(room, source):
         assert not thread.is_alive()
     assert room.cached() == {}
     assert room.events() == []
+
+
+def test_a_board_file_that_is_missing_keeps_the_history(room):
+    shared = ProjectBoardStore(room.root, "prj_test")
+    room.pin("prj_test", store=shared, by="vera-cto")
+    room.live.tick()
+    room.settle()
+    cache = LiveCache(shared, "prj_test")
+    assert cache.load()
+    board = shared.durable_path("prj_test")
+    kept = board.read_text(encoding="utf-8")
+    board.unlink()  # a checkout of a branch without it
+
+    room.live.tick()
+
+    assert cache.load()
+    board.write_text(kept, encoding="utf-8")
+    [item] = shared.list_items("prj_test")
+    shared.unpin_item("prj_test", item.id, by="vera-cto")
+    room.live.tick()
+    assert cache.load() == {}
+
+
+def test_the_built_ins_shortest_interval_is_enforced(room, source, monkeypatch):
+    monkeypatch.setitem(BUILTINS, "slow", Builtin("slow", "Slow", "slow", "6h", source, "1h"))
+    item = room.pin(name="slow", every="1m")
+    room.live.tick()
+    room.settle()
+    assert room.views()[item]["every_s"] == 3600
+
+    room.now = NOW + timedelta(minutes=59)
+    assert room.live.tick() == 0
+    room.now = NOW + timedelta(minutes=60)
+    assert room.live.tick() == 1
+    room.settle()
+
+
+def test_the_shortest_intervals():
+    assert {name: b.min_every for name, b in BUILTINS.items()} == {
+        "hot": "1m", "queue": "1m", "context": "1m", "rhythm": "1m", "unfinished": "1m",
+        "feedback": "1m", "specs": "1m", "audits": "1h", "ci": "5m",
+    }
+
+
+def test_a_project_without_a_known_code_root_has_none_in_its_subject(room, source):
+    plain = room.root.parent / "data-of-another-name"
+    plain.mkdir()
+    room.project = room.project.model_copy(update={"data_root": str(plain)})
+    room.store = BoardStore(plain)
+    room.pin()
+    room.live.tick()
+    room.settle()
+    assert [s.code_root for s in source.subjects] == [None]

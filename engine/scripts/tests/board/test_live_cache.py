@@ -264,3 +264,10 @@ def test_the_time_of_a_value_is_written_one_way(cache, typed, stored):
 
     assert (entry.as_of, entry.points) == (stored, [(stored, 1.0)])
     assert cache.load()["a"].as_of == stored
+
+
+def test_a_value_read_again_is_one_point_of_the_history(cache):
+    same = parse_result('{"show": "number", "value": 1, "as_of": "2026-12-20T00:00:00Z"}')
+    cache.good("a", _source(), same, NOW)
+    newer = parse_result('{"show": "number", "value": 2, "as_of": "2026-12-20T00:00:00Z"}')
+    assert cache.good("a", _source(), newer, NOW + MINUTE).points == [("2026-12-20T00:00:00Z", 2.0)]
