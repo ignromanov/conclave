@@ -251,8 +251,6 @@ try {
   step('a figure at work moves the parts it names; a question plays once; Motion turns it all off');
   await page.keyboard.press('Escape');
   await kai(alpha).waitFor();
-
-  await kai(alpha).waitFor();
   await page.locator('main [data-open="' + beta.pid + '/sage-cto"]').click();
   const sticker = (title) => page.locator('.live .item', { has: page.getByText(title, { exact: true }) });
   const queued = sticker('Queue').locator('.lf-hero b');

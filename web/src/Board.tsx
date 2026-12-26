@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { renderModularSvg } from '@kit';
 import { call } from './api';
+import { builtinName } from './builtins';
 import { LiveFace } from './Live';
 import { actorClass, useMotion } from './motion';
 import { hasNews, inkOf, nameOf, quietClass, sharedOwner, shownItems, stationKey, stationOwner, stationsOf, useWorld, wholeBoard } from './room';
@@ -90,7 +91,7 @@ function Rows({ rows }: { rows: { text: string; done: boolean }[] }) {
     A data sticker shows its value in place of the text. */
 function Folded({ item, live }: { item: Item; live?: LiveView }) {
   const { title, text } = fold(item), rows = item.checklist ?? [];
-  if (live) return <>{title && <h2>{title}</h2>}<LiveFace view={live} /></>;
+  if (live) return <>{title && <h2>{title}</h2>}<LiveFace view={live} from={builtinName(item)} /></>;
   return <>
     {title && <h2>{title}</h2>}
     {item.kind === 'sketch_svg' ? <Drawing svg={item.body} /> : text && <p className={rows.length ? 'words two' : 'words'}>{text}</p>}

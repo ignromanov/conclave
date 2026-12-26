@@ -296,3 +296,62 @@ describe('the opened data sticker', () => {
     expect(html.textContent).not.toContain('fallback body');
   });
 });
+
+describe('the words of a built-in in the language of the page', () => {
+  const ru = (name: string | undefined, result: Partial<LiveResult>, part: Partial<World> = {}) =>
+    renderToStaticMarkup(<WorldProvider value={world({ t: translator('ru'), ...part })}><LiveFace view={view(result)} from={name} /></WorldProvider>)
+      .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  const list = (items: { text: string; note?: string }[], note = '') => ({ show: 'list' as const, note, items: items.map((i) => ({ note: '', level: 'ok' as const, ...i })) });
+
+  it('takes the plural form of each unit', () => {
+    expect(ru('queue', number(74, { unit: 'open' }))).toContain('74 открыто');
+    expect(ru('context', number(21, { unit: 'tokens' }))).toContain('21 токен ');
+    expect(ru('context', number(297000, { unit: 'tokens' }))).toContain('токенов');
+    expect(ru('context', number(21001, { unit: 'tokens' }))).toContain('токенов');
+    expect(ru('rhythm', { show: 'series', unit: 'sessions', points: [{ at: '2026-12-01', value: 3 }] })).toContain('3 сессии');
+    expect(ru('feedback', { show: 'progress', done: 3, total: 8, unit: 'resolved' })).toContain('3 из 8 решено');
+  });
+  it('translates the whole phrases of the notes', () => {
+    expect(ru('queue', number(4, { note: '1 p0, 2 without a priority, snapshot truncated' }))).toContain('1 p0, 2 без приоритета, снимок обрезан');
+    expect(ru('context', number(4, { unit: 'tokens', note: 'briefing 3 KB' }))).toContain('брифинг 3 КБ');
+    expect(ru('unfinished', list([{ text: 'x', note: '3d' }, { text: 'y', note: '21d' }], '4 more not shown'))).toMatch(/x 3 дня.*y 21 день.*ещё 4 не показано/);
+    expect(ru('audits', list([{ text: 'all 19 checks pass' }]))).toContain('все 19 проверок проходят');
+    expect(ru('audits', list([{ text: 'bloat', note: 'not measured' }, { text: 'a', note: 'not measured: timed out after 10 s' }, { text: 'b', note: '2 warnings' }])))
+      .toMatch(/bloat не измерено.*a не измерено: не уложилось в 10 с.*b 2 предупреждения/);
+    expect(ru('ci', list([{ text: 'tests #3: success' }, { text: 'tests #2: failure' }]))).toMatch(/tests #3: успешно.*tests #2: сбой/);
+  });
+  it('writes the newest stamp as the reader writes a time', () => {
+    const html = ru('hot', list([{ text: 'a' }], 'newest 2026-12-23T13:00:00Z'));
+    expect(html).toContain('свежая запись: ');
+    expect(html).not.toContain('2026-12-23T13:00:00Z');
+  });
+  it('translates the headings and the fixed cells of a table', () => {
+    const html = ru('specs', { show: 'table', columns: ['status', 'count'], rows: [['no status', '1'], ['done', '2'], ['other', '3']] });
+    expect(html).toMatch(/статус.*число.*без статуса 1.*done 2.*прочие 3/);
+  });
+  it('translates the fixed reasons for an absent value', () => {
+    const why = (reason: string) => ru('context', { show: 'absent', reason });
+    expect(why('no transcript on this machine')).toContain('на этой машине нет записи разговора');
+    expect(why('the code folder of this project is not known')).toContain('неизвестна папка с кодом');
+    expect(why('no CI runs on main')).toContain('на ветке main не было запусков CI');
+    expect(why('something new')).toContain('something new');
+  });
+  it('leaves free text, unknown words and other sources as they are', () => {
+    expect(ru('unfinished', list([{ text: 'open sessions 3d', note: 'fresh' }]))).toContain('open sessions 3d fresh');
+    expect(ru('audits', list([{ text: 'x', note: '=== Summary: 1 CRIT, 0 WARN ===' }]))).toContain('=== Summary: 1 CRIT, 0 WARN ===');
+    expect(ru('queue', number(2, { unit: 'bananas' }))).toContain('2 bananas');
+    expect(ru(undefined, number(2, { unit: 'open', note: 'snapshot truncated' }))).toMatch(/2 open snapshot truncated/);
+  });
+  it('is the same words in English', () => {
+    const html = show(view(number(74, { note: '2 without a priority' })));
+    expect(html).toContain('2 without a priority');
+  });
+});
+
+describe('the old value of a run that failed', () => {
+  const failed = { status: 'failed' as const, reason: { code: 'error', detail: 'boom' } };
+  it('is dimmed', () => {
+    expect(show(view(number(74), failed))).toContain('lf-old');
+    expect(show(view(number(74)))).not.toContain('lf-old');
+  });
+});

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import { asProblem, call } from './api';
+import { builtinName, inWords, unitWord } from './builtins';
 import { onPushed, useWorld } from './room';
 import type { Owner } from './room';
 import type { Item, Level, LiveResult, LiveView, Problem } from './types';
@@ -72,7 +73,7 @@ export function moment(t: T, at: string): string {
 
 /** The course of a number with its lowest, highest, first and last written out. The pointer or the
     arrow keys read one point; the table under it has them all. `timed` spaces points by their time. */
-function History({ points, unit, timed }: { points: { at: string; value: number }[]; unit: string; timed?: boolean }) {
+function History({ points, unit, from, timed }: { points: { at: string; value: number }[]; unit: string; from?: string; timed?: boolean }) {
   const { t } = useWorld(), [picked, setPicked] = useState<number | null>(null), [heard, setHeard] = useState('');
   const n = points.length, at = Math.min(picked ?? n - 1, n - 1);
   const values = points.map((p) => p.value), low = Math.min(...values), high = Math.max(...values);
@@ -81,7 +82,7 @@ function History({ points, unit, timed }: { points: { at: string; value: number 
   const byTime = timed && length > 0 && times.every((ms) => ms >= start && ms - start <= length);
   const x = (i: number) => (n < 2 ? 50 : (byTime ? (times[i] - start) / length : i / (n - 1)) * 100);
   const y = (v: number) => (high > low ? 100 - ((v - low) / (high - low)) * 100 : 50);
-  const said = (value: number) => (whole(t, value) + ' ' + unit).trim();
+  const said = (value: number) => (whole(t, value) + ' ' + unitWord(t, from, unit, value)).trim();
   // Two different ends must not be written alike.
   const end = figure(t, high) === figure(t, low) ? whole : figure;
   const label = (p: { at: string }) => (timed ? moment(t, p.at) : p.at);
@@ -119,12 +120,13 @@ function History({ points, unit, timed }: { points: { at: string; value: number 
 
 /** The value in its shape; `rows` is how many entries of a list or a table there is room for.
     `full` is the opened note: every figure whole and a series as a chart to read. */
-export function LiveValue({ result, rows = ROWS, full }: { result: LiveResult; rows?: number; full?: boolean }) {
+export function LiveValue({ result, from, rows = ROWS, full }: { result: LiveResult; from?: string; rows?: number; full?: boolean }) {
   const { t } = useWorld();
   // A long figure is set smaller so that it is never the part that gets cut; a unit that does not fit beside it takes its own line.
   const hero = (text: string, unit: string, title?: string) => <p className={text.length > 7 ? 'lf-hero long' : 'lf-hero'} title={title}><b>{text}</b> <span>{unit}</span></p>;
   const number = full ? whole : figure;
-  const big = (value: number, unit: string) => hero(number(t, value), unit, whole(t, value));
+  const word = (value: number, unit: string) => unitWord(t, from, unit, full || Math.abs(value) < 10000 ? value : 0);
+  const big = (value: number, unit: string) => hero(number(t, value), word(value, unit), whole(t, value));
   const nothing = (key: string) => <p className="lf-none">{t(key)}</p>;
   const more = (n: number) => n > rows && <p className="lf-more">{t('live.more', { n: n - rows })}</p>;
   switch (result.show) {
@@ -133,7 +135,7 @@ export function LiveValue({ result, rows = ROWS, full }: { result: LiveResult; r
     case 'progress': {
       const share = result.total > 0 ? Math.max(0, Math.min(1, result.done / result.total)) : 0;
       return <>
-        {hero(t('live.of', { done: number(t, result.done), total: number(t, result.total) }), result.unit)}
+        {hero(t('live.of', { done: number(t, result.done), total: number(t, result.total) }), word(result.done, result.unit))}
         <div className="lf-bar" aria-hidden="true"><i style={{ width: share * 100 + '%' }} /></div>
       </>;
     }
@@ -142,8 +144,8 @@ export function LiveValue({ result, rows = ROWS, full }: { result: LiveResult; r
       if (last === undefined) return nothing('live.nopoints');
       return <>
         {big(last, result.unit)}
-        {full ? <History points={result.points} unit={result.unit} />
-          : <Sparkline values={values} label={t('live.series', { n: values.length, value: (whole(t, last) + ' ' + result.unit).trim() })} />}
+        {full ? <History points={result.points} unit={result.unit} from={from} />
+          : <Sparkline values={values} label={t('live.series', { n: values.length, value: (whole(t, last) + ' ' + unitWord(t, from, result.unit, last)).trim() })} />}
       </>;
     }
     case 'list':
@@ -171,11 +173,14 @@ export function LiveValue({ result, rows = ROWS, full }: { result: LiveResult; r
 }
 
 /** A data sticker as it hangs: the value, one line of note, what went wrong, the age. */
-export function LiveFace({ view }: { view: LiveView }) {
-  const { t, now } = useWorld(), { result, status } = view, age = ageWord(t, view, now);
+export function LiveFace({ view, from }: { view: LiveView; from?: string }) {
+  const { t, now } = useWorld(), { status } = view, age = ageWord(t, view, now);
+  const result = view.result && inWords(t, from, view.result);
   return <div className="lf">
-    {result && <LiveValue result={result} />}
-    {result && (result.note || result.level !== 'ok') && <p className="lf-note"><LevelMark level={result.level} />{result.note}</p>}
+    {result && <div className={status === 'failed' || status === 'blocked' ? 'lf-old' : undefined}>
+      <LiveValue result={result} from={from} />
+      {(result.note || result.level !== 'ok') && <p className="lf-note"><LevelMark level={result.level} />{result.note}</p>}
+    </div>}
     {status === 'pending' && <p className="lf-none">{t('live.pending')}</p>}
     {(status === 'failed' || status === 'blocked') && <p className={'lf-state ' + status}><span aria-hidden="true">{status === 'failed' ? '✗' : '⊘'}</span> {reasonText(t, view)}</p>}
     {age.text && <p className={age.stale ? 'lf-age stale' : 'lf-age'}>{age.stale && <span aria-hidden="true">◷ </span>}{age.text}</p>}
@@ -202,7 +207,8 @@ function useRefresh(owner: Owner, id: string, triedAt: string | null) {
 
 /** A data sticker taken off the board: what it measures now, its history, and how it is made. */
 export function LiveOpen({ owner, item, view }: { owner: Owner; item: Item; view: LiveView }) {
-  const { t, now } = useWorld(), { result, status } = view, age = ageWord(t, view, now);
+  const { t, now } = useWorld(), { status } = view, age = ageWord(t, view, now), from = builtinName(item);
+  const result = view.result && inWords(t, from, view.result);
   const [query, setQuery] = useState(''), [inHistory, setInHistory] = useState(false), { waiting, problem, refresh } = useRefresh(owner, item.id, view.tried_at);
   const lang = t.lang, wanted = query.toLocaleLowerCase(lang), has = (text: string) => text.toLocaleLowerCase(lang).includes(wanted);
   let shown = result, rows = 0, matched = 0;
@@ -225,14 +231,16 @@ export function LiveOpen({ owner, item, view }: { owner: Owner; item: Item; view
     {history && <div className="lf-tabs" role="group" aria-label={t('live.view')}>
       {[false, true].map((tab) => <button key={String(tab)} type="button" aria-pressed={inHistory === tab} onClick={() => setInHistory(tab)}>{t(tab ? 'live.history' : 'live.value')}</button>)}
     </div>}
-    {history && inHistory ? <History points={view.points} unit={unit} timed /> : <>
+    <div className={failed ? 'lf-old' : undefined}>
+    {history && inHistory ? <History points={view.points} unit={unit} from={from} timed /> : <>
       {rows > FILTER_OVER && <div className="lf-filter">
         <input type="search" aria-label={t('live.filter')} placeholder={t('live.filter')} value={query} onChange={(e) => setQuery(e.target.value)} />
         <p className="lf-count" aria-live="polite">{filtered && t('live.matches', { n: matched, total: rows })}</p>
       </div>}
-      {shown && !(filtered && !matched) && <LiveValue result={shown} rows={Infinity} full />}
+      {shown && !(filtered && !matched) && <LiveValue result={shown} from={from} rows={Infinity} full />}
     </>}
     {result && (result.note || result.level !== 'ok') && <p className="lf-note"><LevelMark level={result.level} />{result.note}</p>}
+    </div>
     {status === 'pending' && <p className="lf-none">{t('live.pending')}</p>}
     {failed && !result && <p className="lf-none">{t('live.' + status)}</p>}
     {age.text && <p className={age.stale ? 'lf-age stale' : 'lf-age'}>{age.stale && <span aria-hidden="true">◷ </span>}{age.text}</p>}

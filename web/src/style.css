@@ -140,6 +140,9 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 .lf-state.failed{color:#a3341f}
 .lf .lf-age{margin-top:calc(4*var(--u))}
 .lf .lf-age.stale{font-weight:700;color:#231c15}
+/* The value of an earlier run, after one that gave nothing: greyer, and still over 4.5:1 on every paper. */
+.lf .lf-old :is(p,b,span,td,th,li):not(.lf-level,.lf-level span){color:#5a4d3e}
+.lf-old :is(svg,.lf-bar,.lf-dot){opacity:.55}
 .live .lf :is(.lf-why,.lf-more,.lf-note,.lf-age,.lf-state){font-size:max(12px,calc(17*var(--u)))}
 
 /* The opened sticker: the same pieces at reading size, and nothing is cut. */
