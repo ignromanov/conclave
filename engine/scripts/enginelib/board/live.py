@@ -276,3 +276,20 @@ def result_text(result: Result) -> str:
         lines = [f"{plain_text(p.at)}: {_with_unit(p.value, result.unit)}" for p in result.points]
         lines = lines or ["no points"]
     return "\n".join([*lines, tail.lstrip()] if tail else lines)
+
+
+def value_summary(result: Result) -> str:
+    """The result on one line, to say which value a comment was written about."""
+    if isinstance(result, NumberResult):
+        return result_text(result.model_copy(update={"was": None}))
+    if isinstance(result, ProgressResult | AbsentResult):
+        return result_text(result)
+    if isinstance(result, ListResult):
+        said = "; ".join(plain_text(it.text) for it in result.items) or "nothing listed"
+    elif isinstance(result, TableResult):
+        said = "; ".join(" | ".join(map(plain_text, r)) for r in (result.columns, *result.rows))
+    elif result.points:
+        said = _with_unit(result.points[-1].value, result.unit)
+    else:
+        said = "no points"
+    return said + _tail(result.note, result.level)

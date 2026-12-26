@@ -248,3 +248,19 @@ def test_cache_is_ignored_by_git(cache, tmp_path):
     cache.good("a", _source(), _number(1), NOW)
     ignore = tmp_path / "agent-memory/advisors/boards/.runtime/.gitignore"
     assert ignore.read_text(encoding="utf-8") == "*\n"
+
+
+@pytest.mark.parametrize(("typed", "stored"), [
+    ("20261226T100000Z", "2026-12-26T10:00:00Z"),
+    ("2026-12-26T10", "2026-12-26T10:00:00Z"),
+    ("2026-12-26T10:00:00+03", "2026-12-26T07:00:00Z"),
+    ("2026-12-26T10:00:00,5Z", "2026-12-26T10:00:00Z"),
+    ("2026-W52-6", "2026-12-26T00:00:00Z"),
+])
+def test_the_time_of_a_value_is_written_one_way(cache, typed, stored):
+    result = parse_result(json.dumps({"show": "number", "value": 1, "as_of": typed}))
+
+    entry = cache.good("a", _source(), result, NOW)
+
+    assert (entry.as_of, entry.points) == (stored, [(stored, 1.0)])
+    assert cache.load()["a"].as_of == stored

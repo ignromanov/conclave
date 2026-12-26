@@ -37,6 +37,14 @@ export function findOwner(room: Room, key: string): Owner | null {
 export const stationsOf = (room: Room, pid: string, only = false) =>
   room.stations.filter(isWhole).filter((s) => s.project_id === pid && (!only || s.state.effective_state !== 'offline'));
 
+/** Who wants to hear of each pushed value, beside the room itself: a sheet waiting for the one it asked for. */
+const listeners = new Set<(event: LiveEvent) => void>();
+export function onPushed(listener: (event: LiveEvent) => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+export const announce = (event: LiveEvent) => listeners.forEach((listener) => listener(event));
+
 /** The room with one data sticker's value replaced; the same room when it has no such sticker. */
 export function patchLive(room: Room, { project_id, board, item_id, live }: LiveEvent): Room {
   const patch = <B extends BoardData>(data: B): B => (data.items.some((it) => it.id === item_id) ? { ...data, live: { ...data.live, [item_id]: live } } : data);

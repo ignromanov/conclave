@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from enginelib.board import BoardStore, TerritoryError, format_iso
+from enginelib.board import BoardItem, BoardStore, TerritoryError, format_iso
+from enginelib.board.live import parse_result, read_source
+from enginelib.board.live_cache import LiveCache, about_value
+from enginelib.board.models import BoardComment
 from enginelib.board.project_store import ProjectBoardStore, new_comments
 from lifecycle import session_init
 from tests.board.test_board_safety import T0, _item, _pin, _project
@@ -162,3 +165,101 @@ def test_two_processes_pin_to_project_board_and_all_survive(shared: ProjectBoard
     assert [p.wait(timeout=60) for p in procs] == [0, 0]
     raw = json.loads(shared.session_path(shared.project_id).read_text())
     assert len(raw["items"]) == len(raw["positions"]) == 30
+
+
+def _sticker(store: BoardStore, key: str = "kai-cto", **pin) -> str:
+    item = BoardItem(
+        id="", scope="permanent", kind="card", title="Queue",
+        source={"type": "builtin", "name": "queue"},
+        created_at=format_iso(T0), updated_at=format_iso(T0),
+    )
+    return store.pin_item(key, item, **pin)[0].id
+
+
+def _cache(store: BoardStore, item_id: str, raw: str, key: str = "kai-cto") -> None:
+    item = next(it for it in store.list_items(key) if it.id == item_id)
+    LiveCache(store, key).good(item_id, read_source(item), parse_result(raw), T0)
+
+
+@pytest.mark.parametrize(("raw", "about"), [
+    ('{"show": "number", "value": 3, "level": "bad"}', "3 ✗ bad"),
+    ('{"show": "progress", "done": 3, "total": 8, "unit": "resolved"}', "3 of 8 resolved"),
+    ('{"show": "list", "items": [{"text": "one"}, {"text": "two"}]}', "one; two"),
+    ('{"show": "list", "items": []}', "nothing listed"),
+    ('{"show": "table", "columns": ["a", "b"], "rows": [["1", "2"]]}', "a | b; 1 | 2"),
+    ('{"show": "series", "points": [{"at": "x", "value": 2}, {"at": "y", "value": 5}], '
+     '"unit": "runs"}', "5 runs"),
+    ('{"show": "absent", "reason": "no log"}', "not measured: no log"),
+])
+def test_what_a_value_is_called_in_a_comment(tmp_path: Path, raw: str, about: str) -> None:
+    store = BoardStore(tmp_path)
+    item_id = _sticker(store)
+    _cache(store, item_id, raw)
+
+    assert about_value(store, "kai-cto", item_id) == f"{about}, 2026-12-22T12:00Z"
+
+
+def test_a_long_or_multiline_value_is_cut_to_one_plain_line(tmp_path: Path) -> None:
+    store = BoardStore(tmp_path)
+    item_id = _sticker(store)
+    rows = [{"text": "a\nb\u202e " + "x" * 190} for _ in range(5)]
+    _cache(store, item_id, json.dumps({"show": "list", "items": rows}))
+
+    about = about_value(store, "kai-cto", item_id)
+
+    assert len(about) <= 200 and about.endswith("…, 2026-12-22T12:00Z")
+    assert about.startswith("a b xx")
+
+
+def test_no_value_for_another_source_a_plain_note_or_nothing_run(tmp_path: Path) -> None:
+    store = BoardStore(tmp_path)
+    item_id, note = _sticker(store), _pin(store).id
+    assert about_value(store, "kai-cto", item_id) == ""
+    _cache(store, item_id, '{"show": "number", "value": 1}')
+    assert about_value(store, "kai-cto", note) == about_value(store, "kai-cto", "itm_no") == ""
+    path = store.durable_path("kai-cto")
+    path.write_text(path.read_text(encoding="utf-8").replace('"queue"', '"ci"'), encoding="utf-8")
+
+    assert about_value(store, "kai-cto", item_id) == ""
+
+
+def test_a_stored_about_is_plain_short_and_holds_no_secret(tmp_path: Path) -> None:
+    store = BoardStore(tmp_path)
+    item_id = _pin(store).id
+    long = store.add_comment(
+        "kai-cto", item_id, by="user", actor="user", body="x", about="a\n\x1bb " + "y" * 300
+    )
+    secret = store.add_comment(
+        "kai-cto", item_id, by="user", actor="user", body="x", about="ghp_" + "a1" * 18
+    )
+
+    assert long.about.startswith("a b yyy") and len(long.about) == 200
+    assert secret.about == ""
+    changed = store.edit_comment("kai-cto", item_id, long.id, by="user", actor="user", body="z")
+    assert changed.about == long.about
+
+
+def test_a_board_written_without_about_loads_and_an_unknown_field_stays() -> None:
+    old = {"id": "c", "author": "user", "by": "user", "body": "b", "created_at": "t"}
+    assert BoardComment.model_validate(old).about == ""
+    newer = BoardComment.model_validate({**old, "about": "74", "later": 1}).model_dump()
+    assert (newer["about"], newer["later"]) == ("74", 1)
+
+
+def test_board_read_prints_about_before_the_comment_and_the_cli_sets_it(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path, "kai-cto", "lumen-cro")
+    store = BoardStore(root)
+    item_id = _sticker(store)
+    _cache(store, item_id, '{"show": "number", "value": 74, "unit": "tasks"}')
+    env = {"CONCLAVE_AI_ROOT": str(root), "CONCLAVE_ROOM_HOME": str(tmp_path / "room")}
+
+    made = run_engine(
+        "board", "comment", item_id, "--advisor", "kai-cto", "--as", "lumen-cro", "--body", "so many",
+        env=env,
+    )
+    assert made.returncode == 0, made.stderr
+    read = run_engine("board", "read", "--advisor", "kai-cto", env=env)
+
+    assert "about 74 tasks, 2026-12-22T12:00Z: so many" in read.stdout

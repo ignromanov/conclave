@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { asProblem, call } from './api';
 import { Personal, Shared } from './Board';
 import { Dialogs, ProblemText } from './Dialogs';
-import { findOwner, isWhole, patchLive, stationKey, stationsOf, wholeBoard, WorldProvider } from './room';
+import { announce, findOwner, isWhole, patchLive, stationKey, stationsOf, wholeBoard, WorldProvider } from './room';
 import type { Dialog, Owner, World } from './room';
 import { measure, tidy } from './tidy';
 import type { LiveEvent, Problem, Room } from './types';
@@ -66,6 +66,7 @@ function useRoom() {
       const event: LiveEvent = JSON.parse((e as MessageEvent<string>).data);
       for (const pushed of flights.current) pushed.push(event);
       if (shown.current) put(patchLive(shown.current, event));
+      announce(event);
     });
     const minute = setInterval(reload, 60000);
     reload();

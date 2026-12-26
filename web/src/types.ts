@@ -6,7 +6,7 @@ export interface Theme {
   surface: string; tint: string; frame: string; fastener: string; lettering: string; accent: string;
   motto: string; backdrop_svg: string; figure: Placement; speech: Placement;
 }
-export interface Comment { id: string; author: 'agent' | 'user'; by: string; body: string; created_at: string; edited_at?: string | null }
+export interface Comment { id: string; author: 'agent' | 'user'; by: string; body: string; created_at: string; edited_at?: string | null; /** The value a data sticker showed when this was written. */ about?: string }
 export interface Reaction { emoji: string; author: 'agent' | 'user'; by: string; created_at: string }
 export interface Item {
   id: string; scope: 'permanent' | 'session'; author: 'agent' | 'user'; by: string;

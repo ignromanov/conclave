@@ -321,8 +321,10 @@ def test_a_shared_sticker_without_an_advisor_is_blocked(room):
 
     assert room.live.tick() == 0
     view = room.views("prj_test", shared)[item_id]
-    assert (view["status"], view["reason"]["code"]) == ("blocked", "bad_source")
+    assert (view["status"], view["reason"]["code"]) == ("blocked", "no_advisor")
     assert "which advisor" in view["reason"]["detail"]
+    assert room.live.request("prj_test", "prj_test", item_id)
+    assert room.events()[0]["live"] == view
 
 
 def test_one_damaged_board_does_not_stop_the_others(room):

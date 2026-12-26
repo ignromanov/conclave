@@ -36,6 +36,7 @@ from enginelib.board import (
 )
 from enginelib.board.avatar import load_manifest, resolve_pose
 from enginelib.board.files import explain, validated
+from enginelib.board.live_cache import about_value
 from enginelib.board.personality_avatar import (
     find_personality_path,
     resolve_advisor_avatar_readonly,
@@ -637,7 +638,11 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             text = self._read_json().get("body")
             if not isinstance(text, str):
                 raise _HttpError(400, "body must be a string")
-            comment = r.store.add_comment(r.key, r.rest[1], by="user", body=text, actor="user")
+            # From this server's cache, never from the request.
+            about = about_value(r.store, r.key, r.rest[1])
+            comment = r.store.add_comment(
+                r.key, r.rest[1], by="user", body=text, actor="user", about=about
+            )
             self._send_json(201, comment.model_dump(mode="json"))
         elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "reactions":
             emoji = str(self._read_json().get("emoji") or "")

@@ -142,6 +142,49 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 .lf .lf-age.stale{font-weight:700;color:#231c15}
 .live .lf :is(.lf-why,.lf-more,.lf-note,.lf-age,.lf-state){font-size:max(12px,calc(17*var(--u)))}
 
+/* The opened sticker: the same pieces at reading size, and nothing is cut. */
+.lf.whole{margin-top:6px;font-size:16px;line-height:1.35}
+.lf.whole :is(p,th,td,.lf-text,.lf-side){white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.lf.whole .lf-hero{column-gap:8px;font-size:22px}
+.lf.whole .lf-hero b{font-size:52px}
+.lf.whole .lf-hero.long b{font-size:38px}
+.lf.whole .lf-bar{height:10px;margin:4px 0;border-radius:5px}
+.lf.whole .lf-list{list-style:none;padding:0}
+.lf.whole .lf-list li{display:flex;gap:8px;align-items:baseline;padding:3px 0;font-size:17px;border-bottom:1px solid var(--rule)}
+.lf.whole .lf-side{max-width:40%}
+.lf.whole .lf-table{font-size:16px}
+.lf.whole .lf-table :is(th,td){padding:3px 10px 3px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+.lf.whole .lf-none{font:700 24px/1.2 var(--sign)}
+.lf.whole :is(.lf-why,.lf-note,.lf-age){font-size:15px;margin-top:4px}
+.lf.whole .lf-state{display:block;margin:0;font-size:15px}
+.lf-state small{display:block;font-weight:400;color:#54483a;font-size:14px}
+.lf-tabs{display:flex;gap:6px;margin-bottom:10px}
+.lf-tabs button{min-height:34px;padding:4px 14px;border:1px solid rgba(35,28,21,.3);border-radius:2px;background:none;font-size:15px}
+.lf-tabs button[aria-pressed=true]{background:#231c15;color:#fffdf8;border-color:#231c15}
+dialog .lf-filter input{margin:6px 0 2px;padding:8px 12px;background:#efe8da;font:16px/1.4 var(--body)}
+.lf .lf-count{min-height:1.35em;font-size:14px;color:#54483a}
+.lf-chart{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;margin-top:8px;font-size:14px;color:#54483a}
+.lf-scale{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;height:132px;margin-top:6px;line-height:1}
+.lf-scale span:first-child{transform:translateY(-50%)}
+.lf-scale span:last-child{transform:translateY(50%)}
+.lf-scale .mid{margin-block:auto;transform:none}
+.lf-plot{position:relative;height:132px;margin:6px 6px 0 0;border-block:1px solid var(--rule);touch-action:pan-y;cursor:crosshair}
+.lf-plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.lf-plot path{fill:none;stroke:#2a78d6;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.lf-dot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#2a78d6;box-shadow:0 0 0 2px var(--paper)}
+.lf-hair{position:absolute;top:0;bottom:0;border-left:1px solid #54483a}
+.lf-ends{grid-column:2;display:flex;justify-content:space-between;gap:12px;margin-top:8px}
+.lf-ends span:only-child{margin-inline:auto}
+.lf-chart :is(.lf-read,details){grid-column:1/-1;margin-top:8px}
+.lf-read b{color:#231c15}
+.lf-chart summary{cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.lf-chart td{font-variant-numeric:tabular-nums}
+.lf-made{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:14px 0 12px;padding-top:12px;border-top:2px solid var(--rule);font-size:15px;overflow-wrap:anywhere}
+.lf-made dt{color:#54483a}
+.lf-made dd{margin:0}
+dialog .lf-refresh{font-size:15px}
+.about{color:#54483a;font-size:14px;overflow-wrap:break-word}
+
 /* project board */
 .brief{background:var(--paper);padding:calc(24*var(--u));box-shadow:0 calc(3*var(--u)) calc(7*var(--u)) rgba(35,20,5,.3)}
 .brief .name{margin:0;font:700 calc(46*var(--u))/1 var(--sign)}

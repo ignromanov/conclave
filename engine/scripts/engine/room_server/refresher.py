@@ -76,16 +76,18 @@ def _advisor(store: BoardStore, key: str, item: BoardItem) -> str | None:
         return None
 
 
-def _runnable(store: BoardStore, key: str, item: BoardItem) -> tuple[Source, str] | str | None:
-    """The source and whom it runs for, why it cannot run, or `None` for a plain item."""
+def _runnable(
+    store: BoardStore, key: str, item: BoardItem
+) -> tuple[Source, str] | dict[str, str] | None:
+    """The source and whom it runs for, the reason it cannot run, or `None` for a plain item."""
     try:
         source = read_source(item)
     except Exception as exc:
-        return str(exc)
+        return {"code": "bad_source", "detail": str(exc)}
     if source is None:
         return None
     advisor = _advisor(store, key, item)
-    return (source, advisor) if advisor else _NO_ADVISOR
+    return (source, advisor) if advisor else {"code": "no_advisor", "detail": _NO_ADVISOR}
 
 
 def _view(
@@ -230,8 +232,8 @@ class LiveRefresher:
         if board is None or item is None or item.source is None:
             return False
         found = _runnable(board.store, board.key, item)
-        if isinstance(found, str):  # nothing to run: answer the page with why
-            self._send(board, item_id, _view("blocked", reason=_bad(found)))
+        if isinstance(found, dict):  # nothing to run: answer the page with why
+            self._send(board, item_id, _view("blocked", reason=found))
             return True
         job = (project_id, key, item_id)
         with self._changed:
@@ -348,7 +350,7 @@ class LiveRefresher:
             if isinstance(found, tuple):
                 views[item.id] = self._view_of((project_id, key, item.id), found[0], entries)
             elif found is not None:
-                views[item.id] = _view("blocked", reason=_bad(found))
+                views[item.id] = _view("blocked", reason=found)
         return views
 
     def _view_of(
@@ -366,10 +368,6 @@ class LiveRefresher:
         if entry is None:
             return _view("pending", every_s=every_s)
         return _view(entry.status, entry, every_s, _reason(entry))
-
-
-def _bad(detail: str) -> dict[str, str]:
-    return {"code": "bad_source", "detail": detail}
 
 
 def _reason(entry: LiveEntry) -> dict[str, str] | None:

@@ -35,9 +35,10 @@ from enginelib.board.layout import (
     natural_size,
     overlap_area,
 )
-from enginelib.board.live import read_source
+from enginelib.board.live import plain_text, read_source
 from enginelib.board.models import (
     DEFAULT_SESSION_TTL_HOURS,
+    MAX_ABOUT_CHARS,
     REACTIONS,
     AvatarRef,
     BoardComment,
@@ -87,6 +88,16 @@ def _new_id(prefix: str) -> str:
 def _precise_now(now: datetime | None) -> str:
     """Comment times keep microseconds: "seen" and "written" can fall in one second."""
     return (now or datetime.now(UTC)).astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _kept_about(raw: str) -> str:
+    """One plain, short line. One that holds a secret is left out, and the comment still goes."""
+    text = plain_text(raw.encode("utf-8", "replace").decode("utf-8"))
+    return "" if check_no_secrets(text) else cut(text, MAX_ABOUT_CHARS)
 
 
 def refuse_secrets(*texts: str) -> None:
@@ -336,7 +347,9 @@ class BoardStore:
             if iid == skip or item is None:
                 continue
             if item.kind != "sketch_svg":
-                h = min(rect.h, natural_size(item, lettering=lettering)[1])
+                natural = natural_size(item, lettering=lettering)[1]
+                # A sticker's stored height says nothing about its value.
+                h = natural if item.source is not None else min(rect.h, natural)
                 rect = rect.model_copy(update={"h": h})
             out.append(rect)
         return out
@@ -931,8 +944,12 @@ class BoardStore:
         body: str,
         actor: str = "agent",
         now: datetime | None = None,
+        about: str = "",
     ) -> BoardComment:
-        """Anyone may answer under any item they can see. Leaves the item's own dates alone."""
+        """Anyone may answer under any item they can see. Leaves the item's own dates alone.
+
+        `about` is the value a data sticker showed, from `live_cache.about_value`.
+        """
         text = body.strip()
         refuse_secrets(text)
         key = self._key(advisor)
@@ -947,6 +964,7 @@ class BoardStore:
                 "by": name,
                 "body": text,
                 "created_at": _precise_now(now),
+                "about": _kept_about(about),
             },
         )
         with self._lock(key):

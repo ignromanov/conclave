@@ -35,6 +35,9 @@ _TITLE_LINES, _TEXT_LINES, _LIST_TEXT_LINES, _LIST_ROWS, _HEADING = 2, 3, 2, 2, 
 #: Average width of a letter on a card, by the lettering of the board, measured in the browser.
 _LETTER_W = {"serif": 9.6, "sans": 9.8, "mono": 12.0}
 
+#: A data sticker hangs 110 to 250 high by its value, which the layout does not see.
+DATA_STICKER_H = 260.0
+
 
 def natural_size(
     item: BoardItem, *, lettering: str = "serif", max_h: float = 420.0
@@ -44,6 +47,8 @@ def natural_size(
         w = 200.0 if item.frame == "sticker" else 380.0
         return w, min(420.0, max(80.0, drawing_height(item, w)))
     w = 290.0 if item.kind == "sticky" else 330.0
+    if item.source is not None:
+        return w, min(max_h, DATA_STICKER_H)
     letter = _LETTER_W.get(lettering, _LETTER_W["mono"])
     # The sheet of style.css: 18 of padding on each side, 25 more for the box of a checklist line.
     title, text = item.title, item.body

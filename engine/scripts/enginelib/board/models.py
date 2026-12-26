@@ -17,6 +17,8 @@ ITEM_COLORS: tuple[str, ...] = ("butter", "mint", "rose", "sky", "paper", "cream
 DEFAULT_SESSION_TTL_HOURS = 168  # 7 days
 MAX_SPEECH_CHARS = 140
 MAX_COMMENT_CHARS = 280
+#: A comment under a data sticker keeps the value it was written about, cut to this.
+MAX_ABOUT_CHARS = 200
 MAX_SUMMARY_CHARS = 1200
 #: A card hangs folded, so its heading has to carry the point. Longer ones get a warning.
 MAX_HEADING = 60
@@ -132,6 +134,8 @@ class BoardComment(BaseModel):
     body: str = Field(min_length=1, max_length=MAX_COMMENT_CHARS)
     created_at: str
     edited_at: str | None = None
+    #: The value a data sticker showed then. No limit here: a longer one must still load.
+    about: str = ""
 
 
 class BoardReaction(BaseModel):

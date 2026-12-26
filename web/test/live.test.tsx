@@ -1,8 +1,12 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Note } from '../src/Board';
-import { ageWord, LiveFace } from '../src/Live';
-import { patchLive, sharedOwner, stationOwner, WorldProvider } from '../src/room';
+import { Dialogs } from '../src/Dialogs';
+import { ageWord, LiveFace, LiveOpen } from '../src/Live';
+import { announce, patchLive, sharedOwner, stationOwner, WorldProvider } from '../src/room';
 import type { World } from '../src/room';
 import type { Item, LiveEvent, LiveResult, LiveView, ProjectBoard, Room, Station } from '../src/types';
 import { translator } from '../src/words';
@@ -116,5 +120,152 @@ describe('a pushed value', () => {
   });
   it('ignores what it does not know', () => {
     for (const part of [{ project_id: 'q' }, { board: 'nobody' }, { item_id: 'z' }]) expect(patchLive(room, event(part))).toBe(room);
+  });
+});
+
+describe('the face, in the shapes nobody tried', () => {
+  it('draws no share of a zero total', () => {
+    const html = show(view({ show: 'progress', done: 0, total: 0, unit: 'resolved' }));
+    expect(html).toContain('0 of 0');
+    expect(html).toContain('width:0%');
+    expect(html).not.toContain('NaN');
+  });
+  it('draws a series of one point', () => {
+    const html = show(view({ show: 'series', points: [{ at: '2026-12-01', value: 4 }], unit: 'runs' }));
+    expect(html).toContain('<circle');
+    expect(html).not.toContain('NaN');
+  });
+  it('keeps the note and the age of a shape from a newer server', () => {
+    const html = show(view({ show: 'gauge', note: 'from the future' } as never));
+    expect(html).toContain('from the future');
+    expect(html).toContain('4 min ago');
+  });
+  it('gives no age for a time it cannot read', () => {
+    expect(show(view(number(1), { as_of: '2026-W52-6' }))).not.toMatch(/NaN|ago/);
+  });
+  it('says that nobody is named to run a shared sticker', () => {
+    const html = show(view(null, { status: 'blocked', reason: { code: 'no_advisor', detail: 'x' } }));
+    expect(html).toContain('no advisor');
+    expect(html).not.toContain('written wrong');
+  });
+});
+
+describe('the opened data sticker', () => {
+  let root: Root | null = null, host: HTMLDivElement;
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  afterEach(() => { act(() => root?.unmount()); root = null; host?.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+  const owner = stationOwner(station);
+  const sheet = (v: LiveView, item: Item = card) => {
+    if (!root) root = createRoot(host = document.body.appendChild(document.createElement('div')));
+    act(() => root!.render(<WorldProvider value={world()}><LiveOpen owner={owner} item={item} view={v} /></WorldProvider>));
+    return host;
+  };
+  const press = (name: string) => act(() => void [...host.querySelectorAll('button')].find((b) => b.textContent === name)!.click());
+  const type = (text: string) => act(() => {
+    const input = host.querySelector('input')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const list = (n: number) => view({ show: 'list', items: Array.from({ length: n }, (_, i) => ({ text: i % 4 ? 'row-' + i : 'Billing ' + i, note: '', level: 'ok' as const })) });
+
+  it('shows all rows and how the sticker is made', () => {
+    const el = sheet({ ...list(20), status: 'failed', reason: { code: 'error', detail: 'exit 1' }, tried_at: at });
+    expect(el.querySelectorAll('li')).toHaveLength(20);
+    for (const text of ['queue', 'every 15 minutes', '4 min ago', 'the run failed: exit 1', 'Refresh']) expect(el.textContent).toContain(text);
+  });
+  it('says an interval in hours, and in Russian', () => {
+    const html = (lang: string, every_s: number) => renderToStaticMarkup(<WorldProvider value={world({ t: translator(lang) })}><LiveOpen owner={owner} item={card} view={view(number(1), { every_s })} /></WorldProvider>);
+    expect(html('en', 7200)).toContain('every 2 hours');
+    expect(html('ru', 60)).toContain('раз в 1 минуту');
+    expect(html('ru', 300)).toContain('раз в 5 минут');
+  });
+  it('gives the figure in full', () => {
+    const el = sheet(view(number(143217)));
+    expect(el.textContent).toContain('143,217');
+    expect(el.textContent).not.toContain('143.2K');
+  });
+  it('filters a list without case and says how many match', () => {
+    const el = sheet(list(20));
+    type('bILLing');
+    expect(el.querySelectorAll('li')).toHaveLength(5);
+    expect(el.textContent).toContain('5 of 20 rows match');
+    type('(.*');
+    expect(el.querySelectorAll('li')).toHaveLength(0);
+    expect(el.textContent).toContain('0 of 20 rows match');
+  });
+  it('filters a table by any cell', () => {
+    const rows = Array.from({ length: 6 }, (_, i) => ['name-' + i, i < 2 ? 'Open' : 'done']);
+    const el = sheet(view({ show: 'table', columns: ['name', 'status'], rows }));
+    type('open');
+    expect(el.querySelectorAll('tbody tr')).toHaveLength(2);
+  });
+  it('offers no filter for five rows', () => expect(sheet(list(5)).querySelector('input')).toBeNull());
+  it('offers history only from two points on', () => {
+    const points = (n: number) => Array.from({ length: n }, (_, i) => ({ at, value: 70 + i }));
+    expect(sheet(view(number(70), { points: points(1) })).textContent).not.toContain('History');
+    sheet(view(number(71), { points: points(2) }));
+    press('History');
+    const chart = host.querySelector('.lf-chart')!;
+    expect(chart.innerHTML).not.toContain('NaN');
+    expect([...host.querySelectorAll('table td')].map((td) => td.textContent)).toContain('71 open');
+  });
+  it('draws equal values at one time, and reads them by keyboard', () => {
+    sheet(view(number(5), { points: [{ at, value: 5 }, { at, value: 5 }] }));
+    press('History');
+    const plot = host.querySelector<HTMLElement>('.lf-plot')!;
+    expect(plot.tabIndex).toBe(0);
+    expect(host.innerHTML).not.toContain('NaN');
+    act(() => void plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
+    expect(host.querySelector('.lf-read')!.textContent).toContain('5 open');
+  });
+
+  const answer = (ok: boolean, body: object) => vi.fn(async () => ({ ok, status: ok ? 202 : 404, json: async () => body }));
+  const button = () => host.querySelector<HTMLButtonElement>('.lf-refresh')!;
+  const pushed = (item_id: string) => act(() => announce({ project_id: 'p', board: 'kai-cto', item_id, live: view(number(75)) }));
+  it('waits for the pushed value, then lets go', async () => {
+    const fetch = answer(true, { queued: true });
+    vi.stubGlobal('fetch', fetch);
+    sheet(view(number(74)));
+    await act(async () => button().click());
+    expect(fetch).toHaveBeenCalledWith('/api/projects/p/boards/kai-cto/items/a/refresh', expect.objectContaining({ method: 'POST' }));
+    expect([button().disabled, button().textContent]).toEqual([true, 'Refreshing…']);
+    pushed('z');
+    expect(button().disabled).toBe(true);
+    pushed('a');
+    expect([button().disabled, button().textContent]).toEqual([false, 'Refresh']);
+  });
+  it('stops waiting after 15 seconds', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', answer(true, { queued: true }));
+    sheet(view(number(74)));
+    await act(async () => button().click());
+    act(() => vi.advanceTimersByTime(14000));
+    expect(button().disabled).toBe(true);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(button().disabled).toBe(false);
+  });
+  it('says why a refresh was refused', async () => {
+    vi.stubGlobal('fetch', answer(false, { error: { code: 'not_found', detail: 'data sticker not found' } }));
+    sheet(view(number(74)));
+    await act(async () => button().click());
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('no longer on the board');
+    expect(button().disabled).toBe(false);
+  });
+  it('shows what each comment was about, as plain text', () => {
+    const talked: Item = { ...card, comments: [
+      { id: 'c1', author: 'user', by: 'user', body: 'why?', created_at: at, about: '<i>74</i> tasks, 2026-12-26T04:41Z' },
+      { id: 'c2', author: 'user', by: 'user', body: 'old', created_at: at },
+    ] };
+    const s = { ...station, items: [talked] } as Station;
+    HTMLDialogElement.prototype.showModal ??= function () {};
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const html = document.body.appendChild(document.createElement('div'));
+    host = html;
+    root = createRoot(html);
+    act(() => root!.render(<WorldProvider value={world({ room: { state_colors: {}, teams: [], stations: [s] } })}><Dialogs dialog={{ kind: 'item', key: 'p/kai-cto', id: 'a' }} onClose={() => {}} /></WorldProvider>));
+    const about = [...html.querySelectorAll('.thread .about')];
+    expect(about.map((p) => p.textContent)).toEqual(['About: <i>74</i> tasks, 2026-12-26T04:41Z']);
+    expect(html.querySelector('dialog .lf-refresh')).not.toBeNull();
+    expect(html.textContent).not.toContain('fallback body');
   });
 });

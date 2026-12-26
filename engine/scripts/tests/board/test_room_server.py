@@ -19,7 +19,8 @@ from engine.room_server import create_server
 from engine.room_server.security import resolve_jailed_asset
 from engine.room_server.watcher import FileChangeWatcher
 from enginelib.board import BoardItem, BoardStore, format_iso, utc_now
-from enginelib.board.live import NumberResult
+from enginelib.board.live import NumberResult, read_source
+from enginelib.board.live_cache import LiveCache
 from enginelib.board.personality_avatar import find_avatar_yaml_path
 from enginelib.board.project_store import ProjectBoardStore
 from enginelib.board.registry import RoomRegistry
@@ -497,3 +498,36 @@ def test_the_browser_cannot_set_a_source(tmp_path: Path, monkeypatch: pytest.Mon
         srv.shutdown()
         srv.server_close()
         t.join(timeout=2)
+
+
+def test_a_comment_keeps_what_the_sticker_showed_and_the_browser_cannot_say(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv, t, port, pid, root, _home = _start(tmp_path)
+    try:
+        item_id = _data_sticker(root, monkeypatch)
+        store = BoardStore(root)
+        _measure(store, item_id)
+        note = _pin(store)
+        base = f"http://127.0.0.1:{port}"
+        items = f"{base}/api/projects/{pid}/boards/kai-cto/items"
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+        said = {"body": "why so many?", "about": "made up by the page"}
+
+        code, body = _req(f"{items}/{item_id}/comments", method="POST", headers=auth, data=said)
+        assert (code, json.loads(body)["about"]) == (201, "74 tasks (6 p1), 2026-12-26T04:41Z")
+        code, body = _req(f"{items}/{note}/comments", method="POST", headers=auth, data=said)
+        assert (code, json.loads(body)["about"]) == (201, "")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
+def _measure(store: BoardStore, item_id: str) -> None:
+    item = next(it for it in store.list_items("kai-cto") if it.id == item_id)
+    result = NumberResult(
+        show="number", value=74, unit="tasks", was=70, note="6 p1",
+        as_of="20261226T044112+00:00",
+    )
+    LiveCache(store, "kai-cto").good(item_id, read_source(item), result, utc_now())

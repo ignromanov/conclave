@@ -15,8 +15,18 @@ from pydantic import AfterValidator, BaseModel, Field, FiniteFloat
 
 from enginelib.board.duration import format_iso, parse_iso
 from enginelib.board.files import atomic_write_text
-from enginelib.board.live import Result, Source, every_seconds, parse_result, result_numeric
-from enginelib.board.store import BoardStore
+from enginelib.board.live import (
+    Result,
+    Source,
+    every_seconds,
+    parse_json_result,
+    parse_result,
+    read_source,
+    result_numeric,
+    value_summary,
+)
+from enginelib.board.models import MAX_ABOUT_CHARS
+from enginelib.board.store import BoardStore, cut
 
 _HISTORY = 60
 _FAILURES_TO_SLOW = 3
@@ -138,7 +148,8 @@ class LiveCache:
 
     def good(self, item_id: str, source: Source, result: Result, now: datetime) -> LiveEntry:
         key = source_key(source)
-        as_of = result.as_of or format_iso(now)
+        # One way of writing a time: the page does not read every form Python accepts.
+        as_of = format_iso(parse_iso(result.as_of)) if result.as_of else format_iso(now)
         number = result_numeric(result)
         with self.store._lock(self.key):
             entries = self._read()
@@ -195,3 +206,25 @@ class LiveCache:
     def _write(self, entries: dict[str, LiveEntry]) -> None:
         self.store.ensure_runtime_gitignore()
         atomic_write_text(self.path, _serialized(entries))
+
+
+def about_value(store: BoardStore, key: str, item_id: str) -> str:
+    """What the sticker shows now, for a comment to keep: `74 tasks (6 p1), 2026-12-26T04:41Z`.
+
+    Empty for a plain note, for a sticker that has no value of its current source, and for a
+    board or a cache that cannot be read: a comment is never refused for want of this.
+    """
+    try:
+        board = store._read_durable(store._key(key))
+        item = next((it for it in board.items if it.id == item_id), None) if board else None
+        source = read_source(item) if item else None
+        if source is None:
+            return ""
+        entry = current_entry(LiveCache(store, key).load(), item_id, source)
+        if entry is None or entry.result is None or entry.as_of is None:
+            return ""
+        when = f", {format_iso(parse_iso(entry.as_of))[:16]}Z"
+        said = value_summary(parse_json_result(entry.result))
+    except (OSError, ValueError):
+        return ""
+    return cut(said, MAX_ABOUT_CHARS - len(when)) + when

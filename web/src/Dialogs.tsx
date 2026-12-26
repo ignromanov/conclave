@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { asProblem, call } from './api';
 import { Content } from './Board';
+import { LiveOpen, ProblemText } from './Live';
 import { findOwner, inkOf, markRead, nameOf, useWorld } from './room';
 import type { Dialog, Owner, World } from './room';
 import type { ArchiveEvent, Comment, Item, Problem, ProjectBoard } from './types';
@@ -12,10 +13,7 @@ const TITLE_MAX = 80, TEXT_MAX = 2000, COMMENT_MAX = 280, GAP = 12;
 const REACTIONS = ['👍', '❤️', '😄', '🎉', '🤔', '👀'];
 type Point = { x: number; y: number };
 
-export function ProblemText({ problem }: { problem: Problem }) {
-  const { t } = useWorld();
-  return <p className="problem" role="alert">{t('problem.' + problem.code)} <small>{problem.detail}</small></p>;
-}
+export { ProblemText };
 
 /** A sheet lifted off the board: it opens over the place it hangs and closes on Esc or a press beside it.
     `leave` runs first and can keep it open, so what was typed is never lost by closing. */
@@ -115,6 +113,12 @@ function Reactions({ owner, item, react }: { owner: Owner; item: Item; react(emo
   </div>;
 }
 
+/** The value a data sticker showed when the comment was written. */
+function About({ comment }: { comment: Comment }) {
+  const { t } = useWorld();
+  return comment.about ? <p className="about">{t('comment.about', { value: comment.about })}</p> : null;
+}
+
 function Said({ owner, comment: c, path, attempt }: { owner: Owner; comment: Comment; path: string; attempt(work: Promise<unknown>): Promise<unknown> }) {
   const world = useWorld(), { t, now, reload } = world, [editing, setEditing] = useState(false);
   return <li style={{ '--by': inkOf(world, owner.pid, c.by) } as CSSProperties}>
@@ -123,13 +127,14 @@ function Said({ owner, comment: c, path, attempt }: { owner: Owner; comment: Com
       ? <Reply focus start={c.body} label={t('comment')} submit={t('save')} send={async (body) => { await call('PATCH', path, { body }); await reload(); setEditing(false); }}>
         <button className="plain" type="button" onClick={() => setEditing(false)}>{t('cancel')}</button></Reply>
       : <>{c.author === 'user' && <><button type="button" className="plain" onClick={() => setEditing(true)}>{t('comment.edit')}</button>
-        <button type="button" className="plain" onClick={() => attempt(call('DELETE', path))}>{t('comment.remove')}</button></>}<p>{c.body}</p></>}
+        <button type="button" className="plain" onClick={() => attempt(call('DELETE', path))}>{t('comment.remove')}</button></>}<About comment={c} /><p>{c.body}</p></>}
   </li>;
 }
 
 function ItemSheet({ owner, item, from, onClose }: { owner: Owner; item: Item; from: Point | null; onClose(): void }) {
   const world = useWorld(), { t, now, reload } = world, path = owner.path + '/items/' + item.id;
   const [sure, setSure] = useState(false), [problem, setProblem] = useState<Problem | null>(null), draft = useAutosave(item, path, reload);
+  const value = owner.data.live?.[item.id];
   const own = item.author === 'user' && item.kind !== 'sketch_svg', last = item.comments.at(-1)?.id;
   useEffect(() => markRead(item), [last]);
   const attempt = (work: Promise<unknown>) => { setProblem(null); return work.then(reload, (e) => setProblem(asProblem(e))); };
@@ -140,7 +145,7 @@ function ItemSheet({ owner, item, from, onClose }: { owner: Owner; item: Item; f
       <p className="dim" aria-live="polite">{about}{draft.status && ', ' + t('note.' + draft.status)}</p>
       {own ? <><Fields {...draft.text} onTitle={(title) => draft.change({ title })} onBody={(body) => draft.change({ body })} onLeave={draft.save} onDone={close} />
           {item.checklist && <div className="text"><Content item={{ ...item, body: '' }} /></div>}</>
-        : <>{item.title && <h2>{item.title}</h2>}<div className="text"><Content item={item} /></div></>}
+        : <>{item.title && <h2>{item.title}</h2>}{value ? <LiveOpen owner={owner} item={item} view={value} /> : <div className="text"><Content item={item} /></div>}</>}
       {draft.problem && <ProblemText problem={draft.problem} />}
       <Reactions owner={owner} item={item} react={react} />
     </div>
@@ -193,7 +198,7 @@ function ArchiveSheet({ owner, onClose }: { owner: Owner; onClose(): void }) {
       <h3>{e.snapshot!.title || t('note')}</h3>
       <p className="dim">{nameOf(world, owner.pid, e.snapshot!.by)}, {t('archive.' + e.event, { date: day(t, e.ts, now) })}</p>
       <div className="text"><Content item={e.snapshot!} /></div>
-      {e.snapshot!.comments.map((c) => <p key={c.id} className="dim"><b>{nameOf(world, owner.pid, c.by)}:</b> {c.body}</p>)}
+      {e.snapshot!.comments.map((c) => <div key={c.id} className="dim"><About comment={c} /><p><b>{nameOf(world, owner.pid, c.by)}:</b> {c.body}</p></div>)}
     </li>)}</ul>
   </div>}</Sheet>;
 }
