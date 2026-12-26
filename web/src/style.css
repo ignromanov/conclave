@@ -143,7 +143,7 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 .live .lf :is(.lf-why,.lf-more,.lf-note,.lf-age,.lf-state){font-size:max(12px,calc(17*var(--u)))}
 
 /* The opened sticker: the same pieces at reading size, and nothing is cut. */
-.lf.whole{margin-top:6px;font-size:16px;line-height:1.35}
+.lf.whole{margin-top:14px;font-size:16px;line-height:1.35}
 .lf.whole :is(p,th,td,.lf-text,.lf-side){white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 .lf.whole .lf-hero{column-gap:8px;font-size:22px}
 .lf.whole .lf-hero b{font-size:52px}
@@ -158,10 +158,10 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 .lf.whole :is(.lf-why,.lf-note,.lf-age){font-size:15px;margin-top:4px}
 .lf.whole .lf-state{display:block;margin:0;font-size:15px}
 .lf-state small{display:block;font-weight:400;color:#54483a;font-size:14px}
-.lf-tabs{display:flex;gap:6px;margin-bottom:10px}
+.lf-tabs{display:flex;gap:6px;margin-bottom:16px}
 .lf-tabs button{min-height:34px;padding:4px 14px;border:1px solid rgba(35,28,21,.3);border-radius:2px;background:none;font-size:15px}
 .lf-tabs button[aria-pressed=true]{background:#231c15;color:#fffdf8;border-color:#231c15}
-dialog .lf-filter input{margin:6px 0 2px;padding:8px 12px;background:#efe8da;font:16px/1.4 var(--body)}
+dialog .lf-filter input{margin:4px 0 10px;padding:8px 12px;background:#efe8da;font:16px/1.4 var(--body)}
 .lf .lf-count{min-height:1.35em;font-size:14px;color:#54483a}
 .lf-chart{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;margin-top:8px;font-size:14px;color:#54483a}
 .lf-scale{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;height:132px;margin-top:6px;line-height:1}
@@ -177,6 +177,7 @@ dialog .lf-filter input{margin:6px 0 2px;padding:8px 12px;background:#efe8da;fon
 .lf-ends span:only-child{margin-inline:auto}
 .lf-chart :is(.lf-read,details){grid-column:1/-1;margin-top:8px}
 .lf-read b{color:#231c15}
+.lf-say{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .lf-chart summary{cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .lf-chart td{font-variant-numeric:tabular-nums}
 .lf-made{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:14px 0 12px;padding-top:12px;border-top:2px solid var(--rule);font-size:15px;overflow-wrap:anywhere}

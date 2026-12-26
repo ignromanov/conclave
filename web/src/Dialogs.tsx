@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { asProblem, call } from './api';
 import { Content } from './Board';
-import { LiveOpen, ProblemText } from './Live';
+import { LiveOpen, moment, ProblemText } from './Live';
 import { findOwner, inkOf, markRead, nameOf, useWorld } from './room';
 import type { Dialog, Owner, World } from './room';
 import type { ArchiveEvent, Comment, Item, Problem, ProjectBoard } from './types';
@@ -116,7 +116,10 @@ function Reactions({ owner, item, react }: { owner: Owner; item: Item; react(emo
 /** The value a data sticker showed when the comment was written. */
 function About({ comment }: { comment: Comment }) {
   const { t } = useWorld();
-  return comment.about ? <p className="about">{t('comment.about', { value: comment.about })}</p> : null;
+  if (!comment.about) return null;
+  // The server ends it with the time of the value, in UTC; here it is told in the reader's own zone.
+  const value = comment.about.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/, (at) => moment(t, at));
+  return <p className="about">{t('comment.about', { value })}</p>;
 }
 
 function Said({ owner, comment: c, path, attempt }: { owner: Owner; comment: Comment; path: string; attempt(work: Promise<unknown>): Promise<unknown> }) {

@@ -8,6 +8,7 @@ lock itself.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
@@ -39,14 +40,22 @@ _NOBODY = frozenset({"user", "unknown"})
 _Job = tuple[str, str, str]
 
 
+#: Runs whose outcome did not reach the cache, so only this process can tell the page.
+_UNSTORED = frozenset({"cache", "check"})
+
+
 @dataclass
 class _Attempt:
     """The last run of an item as this process remembers it: not every outcome reaches the
     cache, and without this such an item would run again on every tick."""
 
     source_key: str
+    advisor: str  # a sticker given to somebody else is a new source to this memory
     at: datetime
     unstored: LiveEntry | None = None  # a result the cache could not take
+
+    def of(self, source: Source, advisor: str) -> bool:
+        return (self.source_key, self.advisor) == (source_key(source), advisor)
 
 
 @dataclass(frozen=True)
@@ -124,10 +133,11 @@ class LiveRefresher:
         self.clock = clock
         self.tick_s = tick_s
         self.workers = workers
-        # Guards the four below; notified when a job is queued or done, and on stop.
+        # Guards the five below; notified when a job is queued or done, and on stop.
         self._changed = threading.Condition()
         self._queue: deque[_Job] = deque()
         self._pending: dict[_Job, bool] = {}  # queued or running; True when asked for by hand
+        self._again: set[_Job] = set()  # asked for by hand while running
         self._attempts: dict[_Job, _Attempt] = {}
         self._stopped = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -152,6 +162,7 @@ class LiveRefresher:
         with self._changed:
             self._queue.clear()
             self._pending.clear()
+            self._again.clear()
             self._changed.notify_all()
         deadline = time.monotonic() + _STOP_WAIT_S
         for thread in self._threads:
@@ -197,17 +208,22 @@ class LiveRefresher:
         ]
 
     def _queue_due(self, board: _Board) -> int:
+        cache = LiveCache(board.store, board.key)
+        # Read before the items: a result stored in between must not look like a leftover.
+        entries = cache.load()
         items = [it for it in board.items() if it.source is not None]
-        if not items:
-            return 0
-        entries = LiveCache(board.store, board.key).load()
+        kept = {it.id for it in items}
+        if not entries.keys() <= kept:
+            # A cache that cannot be written now is tidied later; what is due still runs.
+            with contextlib.suppress(OSError, ValueError):
+                cache.drop_missing(kept)
         now = self.clock()
         queued = 0
         for item in items:
             found = _runnable(board.store, board.key, item)
             if not isinstance(found, tuple):
                 continue
-            source, _ = found
+            source, advisor = found
             if next_due(current_entry(entries, item.id, source), source, now) > now:
                 continue
             job = (board.project.project_id, board.key, item.id)
@@ -217,7 +233,7 @@ class LiveRefresher:
                 last = self._attempts.get(job)
                 wait = timedelta(seconds=every_seconds(source.every))
                 # A time ahead of the clock means the clock went back: do not wait for it.
-                if last and last.source_key == source_key(source) and last.at <= now < last.at + wait:
+                if last and last.of(source, advisor) and last.at <= now < last.at + wait:
                     continue
                 self._pending[job] = False
                 self._queue.append(job)
@@ -242,6 +258,8 @@ class LiveRefresher:
             elif job in self._queue:
                 self._queue.remove(job)
                 self._queue.appendleft(job)
+            else:  # it is running, maybe on what was there before the press
+                self._again.add(job)
             self._pending[job] = True
             self._changed.notify_all()
         return True
@@ -276,7 +294,11 @@ class LiveRefresher:
                 _log.exception("data stickers: running %s", job)
             finally:
                 with self._changed:
-                    self._pending.pop(job, None)
+                    if job in self._again and not self._stopped.is_set():
+                        self._queue.appendleft(job)
+                    else:
+                        self._pending.pop(job, None)
+                    self._again.discard(job)
                     self._changed.notify_all()
 
     def _run_job(self, job: _Job) -> None:
@@ -296,10 +318,10 @@ class LiveRefresher:
         source, advisor = found
 
         now = self.clock()
-        attempt = _Attempt(source_key(source), now)
+        attempt = _Attempt(source_key(source), advisor, now)
         with self._changed:
             last = self._attempts.get(job)
-            if last and last.source_key == attempt.source_key:
+            if last and last.of(source, advisor):
                 attempt.unstored = last.unstored  # shown until this run says otherwise
             self._attempts[job] = attempt
 
@@ -323,9 +345,10 @@ class LiveRefresher:
         entry = self.run(board.store, key, item, subject, now, still_there=still_there)
         if self._stopped.is_set() or entry.reason_code == "discarded":
             return
-        attempt.unstored = entry if entry.reason_code == "cache" else None
+        with self._changed:
+            attempt.unstored = entry if entry.reason_code in _UNSTORED else None
         entries = LiveCache(board.store, key).load()
-        self._send(board, item_id, self._view_of(job, source, entries))
+        self._send(board, item_id, self._view_of(job, source, advisor, entries))
 
     def _send(self, board: _Board, item_id: str, live: dict[str, Any]) -> None:
         self.watcher.broadcast(
@@ -348,19 +371,19 @@ class LiveRefresher:
         for item in sources:
             found = _runnable(store, key, item)
             if isinstance(found, tuple):
-                views[item.id] = self._view_of((project_id, key, item.id), found[0], entries)
+                views[item.id] = self._view_of((project_id, key, item.id), *found, entries)
             elif found is not None:
                 views[item.id] = _view("blocked", reason=found)
         return views
 
     def _view_of(
-        self, job: _Job, source: Source, entries: dict[str, LiveEntry]
+        self, job: _Job, source: Source, advisor: str, entries: dict[str, LiveEntry]
     ) -> dict[str, Any]:
         entry = current_entry(entries, job[2], source)
         every_s = every_seconds(source.every)
         with self._changed:
             last = self._attempts.get(job)
-        lost = last.unstored if last and last.source_key == source_key(source) else None
+            lost = last.unstored if last and last.of(source, advisor) else None
         if lost and (entry is None or entry.tried_at <= lost.tried_at):
             # The last good result still stands; only the newest run is missing from the cache.
             view = _view(lost.status, entry, every_s, _reason(lost))

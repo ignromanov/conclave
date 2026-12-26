@@ -334,7 +334,7 @@ class BoardStore:
         for line in text.splitlines():
             try:
                 events.append(BoardEvent.model_validate(json.loads(line)))
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
         return events
 

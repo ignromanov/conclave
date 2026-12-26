@@ -124,10 +124,13 @@ def run_item(
         reason = said or type(exc).__name__
 
     try:
-        if still_there is not None and not still_there():
-            return _unstored(
-                now, "blocked", "discarded", "removed or changed while it ran", source
-            )
+        there = still_there is None or still_there()
+    except Exception as exc:
+        said = f"could not check that the sticker is still there: {type(exc).__name__}: {exc}"
+        return _unstored(now, "failed", "check", said, source)
+    if not there:
+        return _unstored(now, "blocked", "discarded", "removed or changed while it ran", source)
+    try:
         cache = LiveCache(store, key)
         if result is not None and not reason:
             return cache.good(item.id, source, result, now)

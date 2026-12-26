@@ -65,7 +65,7 @@ export function ProblemText({ problem }: { problem: Problem }) {
 }
 
 /** A moment as the reader writes it; what is not a time stays as it came. */
-function moment(t: T, at: string): string {
+export function moment(t: T, at: string): string {
   const ms = Date.parse(at);
   return Number.isNaN(ms) ? at : new Intl.DateTimeFormat(t.lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(ms);
 }
@@ -73,7 +73,7 @@ function moment(t: T, at: string): string {
 /** The course of a number with its lowest, highest, first and last written out. The pointer or the
     arrow keys read one point; the table under it has them all. `timed` spaces points by their time. */
 function History({ points, unit, timed }: { points: { at: string; value: number }[]; unit: string; timed?: boolean }) {
-  const { t } = useWorld(), [picked, setPicked] = useState<number | null>(null);
+  const { t } = useWorld(), [picked, setPicked] = useState<number | null>(null), [heard, setHeard] = useState('');
   const n = points.length, at = Math.min(picked ?? n - 1, n - 1);
   const values = points.map((p) => p.value), low = Math.min(...values), high = Math.max(...values);
   const times = points.map((p) => Date.parse(p.at)), start = times[0], length = times[n - 1] - start;
@@ -82,19 +82,24 @@ function History({ points, unit, timed }: { points: { at: string; value: number 
   const x = (i: number) => (n < 2 ? 50 : (byTime ? (times[i] - start) / length : i / (n - 1)) * 100);
   const y = (v: number) => (high > low ? 100 - ((v - low) / (high - low)) * 100 : 50);
   const said = (value: number) => (whole(t, value) + ' ' + unit).trim();
+  // Two different ends must not be written alike.
+  const end = figure(t, high) === figure(t, low) ? whole : figure;
   const label = (p: { at: string }) => (timed ? moment(t, p.at) : p.at);
   const point = (e: PointerEvent) => {
     const box = e.currentTarget.getBoundingClientRect(), share = ((e.clientX - box.left) / box.width) * 100;
+    setHeard('');
     setPicked(points.reduce((best, _, i) => (Math.abs(x(i) - share) < Math.abs(x(best) - share) ? i : best), 0));
   };
   const key = (e: KeyboardEvent) => {
     const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: n - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
-    setPicked(Math.max(0, Math.min(n - 1, to)));
+    const next = Math.max(0, Math.min(n - 1, to));
+    setPicked(next);
+    setHeard(label(points[next]) + ': ' + said(values[next]));
   };
   return <div className="lf-chart">
-    <div className="lf-scale" aria-hidden="true">{high > low ? <><span>{figure(t, high)}</span><span>{figure(t, low)}</span></> : <span className="mid">{figure(t, low)}</span>}</div>
+    <div className="lf-scale" aria-hidden="true">{high > low ? <><span>{end(t, high)}</span><span>{end(t, low)}</span></> : <span className="mid">{figure(t, low)}</span>}</div>
     <div className="lf-plot" tabIndex={0} role="group" aria-label={t('live.chart', { n, low: said(low), high: said(high) })} onPointerMove={point} onPointerLeave={() => setPicked(null)} onKeyDown={key}>
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <path d={points.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(2) + ' ' + y(p.value).toFixed(2)).join('')} />
@@ -103,7 +108,9 @@ function History({ points, unit, timed }: { points: { at: string; value: number 
       <i className="lf-dot" style={{ left: x(at) + '%', top: y(values[at]) + '%' }} />
     </div>
     <div className="lf-ends"><span>{label(points[0])}</span>{n > 1 && <span>{label(points[n - 1])}</span>}</div>
-    <p className="lf-read" aria-live="polite">{label(points[at])}: <b>{said(values[at])}</b></p>
+    <p className="lf-read">{label(points[at])}: <b>{said(values[at])}</b></p>
+    {/* The pointer moves too often to be read out, so only the keyboard speaks. */}
+    <span className="lf-say" aria-live="polite">{heard}</span>
     <details><summary>{t('live.points', { n })}</summary>
       <table className="lf-table"><tbody>{points.map((p, i) => <tr key={i}><td>{label(p)}</td><td>{said(p.value)}</td></tr>)}</tbody></table>
     </details>

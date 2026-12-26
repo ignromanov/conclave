@@ -135,6 +135,7 @@ def test_due_items_run_two_at_a_time(room, source):
 
     assert room.live.tick() == 6
     assert source.started.acquire(timeout=WAIT) and source.started.acquire(timeout=WAIT)
+    assert not source.started.acquire(timeout=0.2), "a third run started beside the two"
     source.release.set()
     room.settle()
 
@@ -190,18 +191,66 @@ def test_a_clock_that_went_back_does_not_stall(room):
 
 
 def test_same_item_is_not_queued_twice(room, source):
-    item_id = room.pin()
+    room.pin()
     source.release.clear()
 
     assert room.live.tick() == 1
     assert source.started.acquire(timeout=WAIT)
     room.now += timedelta(hours=1)
     assert room.live.tick() == 0
+    source.release.set()
+    room.settle()
+
+    assert len(room.runs) == 1
+
+
+def test_a_refresh_asked_while_it_runs_is_run_once_more(room, source):
+    item_id = room.pin()
+    source.release.clear()
+    room.live.tick()
+    assert source.started.acquire(timeout=WAIT)
+    room.watcher.unsubscribe(room.page)
+
+    assert room.live.request("prj_test", "kai-cto", item_id)
     assert room.live.request("prj_test", "kai-cto", item_id)
     source.release.set()
     room.settle()
 
-    assert room.runs == [item_id]
+    assert room.runs == [item_id, item_id]
+
+
+@pytest.mark.parametrize("others", [0, 1])
+def test_the_result_of_a_removed_sticker_leaves_the_cache(room, others):
+    gone = room.pin()
+    kept = [room.pin() for _ in range(others)]
+    room.live.tick()
+    room.settle()
+    assert set(room.cached()) == {gone, *kept}
+
+    room.store.unpin_item("kai-cto", gone)
+    room.live.tick()
+
+    assert set(room.cached()) == set(kept)
+
+
+def test_a_new_author_of_a_shared_sticker_does_not_wait_out_the_old_attempt(room, monkeypatch):
+    shared = ProjectBoardStore(room.root, "prj_test")
+    room.pin("prj_test", store=shared, by="vera-cto")
+
+    def full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(LiveCache, "good", full)
+    room.live.tick()
+    room.settle()
+    assert room.live.tick() == 0
+    path = shared.durable_path("prj_test")
+    path.write_text(
+        path.read_text(encoding="utf-8").replace('"vera-cto"', '"sage-cto"'), encoding="utf-8"
+    )
+
+    assert room.views("prj_test", shared).popitem()[1]["status"] == "pending"
+    assert room.live.tick() == 1
 
 
 def test_a_request_does_not_wait_until_due(room):

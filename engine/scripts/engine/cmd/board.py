@@ -324,11 +324,15 @@ def _items(args: Any) -> int:
 _NUMBER = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*(?!\w)")
 
 
+#: An ISO date or a time of day is one mark on a calendar, not numbers that go stale.
+_WHEN = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?|(?<!\d)\d{1,2}:\d{2}(?::\d{2})?")
+
+
 def _number_hint(item: BoardItem) -> list[str]:
     if item.kind == "sketch_svg":
         return []
     text = "\n".join([item.body, *(entry.text for entry in item.checklist or [])])
-    if len(_NUMBER.findall(text)) < 2:
+    if len(_NUMBER.findall(_WHEN.sub(" ", text))) < 2:
         return []
     return [
         "numbers typed into a note go stale: a `board data` sticker keeps them fresh "
@@ -374,7 +378,8 @@ def _pin(args: Any) -> int:
             f"a card hangs folded: give it a --title of up to {MAX_HEADING} characters "
             "and put the point in the first line of the text"
         )
-    _warn(warnings + _number_hint(stored))
+    # `data add` has no shared board form, so there is nothing to suggest there.
+    _warn(warnings + ([] if args.project else _number_hint(stored)))
     print(stored.id)
     return 0
 

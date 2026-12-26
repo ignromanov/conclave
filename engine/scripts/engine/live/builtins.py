@@ -29,6 +29,7 @@ from enginelib.advisors import (
     registry_advisors,
     with_meta,
 )
+from enginelib.age import written_at
 from enginelib.board.duration import format_iso, parse_iso
 from enginelib.board.live import (
     AbsentResult,
@@ -330,8 +331,8 @@ def _unfinished(subject: Subject, args: Mapping[str, str]) -> Result:
 
 
 def _started(path: Path) -> date:
-    """The date in the name; the mtime of a fresh clone says nothing about age."""
-    return _date_in(path.name) or date.fromtimestamp(path.stat().st_mtime)
+    """The day the record was written: its name says so, a fresh clone's mtime does not."""
+    return date.fromtimestamp(written_at(path))
 
 
 def _title(path: Path) -> str:

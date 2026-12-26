@@ -1082,7 +1082,7 @@ def _step_own_data(advisor: str, root: Path) -> str | None:
         if view.damaged or not stickers:
             return None  # a damaged board is reported by `own-board`
         live = LiveCache(store, advisor).load()
-        bad = failed = unreadable = 0
+        bad = failed = blocked = unreadable = 0
         for item in stickers:
             try:
                 source = read_source(item)
@@ -1093,11 +1093,12 @@ def _step_own_data(advisor: str, root: Path) -> str | None:
             if entry is None:
                 continue
             failed += entry.status == "failed"
+            blocked += entry.status == "blocked"
             result = entry.result or {}
             levels = [result.get("level"), *(row.get("level") for row in result.get("items", []))]
             bad += "bad" in levels
         parts = [f"{len(stickers)} sticker{'s' if len(stickers) > 1 else ''}"]
-        for count, word in ((bad, "bad"), (failed, "failed"), (unreadable, "unreadable")):
+        for count, word in ((bad, "bad"), (failed, "failed"), (blocked, "blocked"), (unreadable, "unreadable")):
             if count:
                 parts.append(f"{count} {word}")
         return f"  own-data: {' · '.join(parts)}"

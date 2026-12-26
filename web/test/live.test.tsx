@@ -219,6 +219,31 @@ describe('the opened data sticker', () => {
     expect(host.querySelector('.lf-read')!.textContent).toContain('5 open');
   });
 
+  it('counts one point as one point', () => {
+    const t = translator('en');
+    expect(t('live.chart', { n: 1, low: '4', high: '4' })).toContain('1 point,');
+    expect(t('live.series', { n: 1, value: '4' })).toContain('1 point');
+    expect(t('live.series', { n: 1, value: '4' })).not.toContain('points');
+  });
+  it('announces a point only when the keyboard moved to it', () => {
+    sheet(view(number(5), { points: [{ at, value: 4 }, { at: '2026-12-23T10:00:00Z', value: 5 }] }));
+    press('History');
+    const plot = host.querySelector<HTMLElement>('.lf-plot')!, said = () => host.querySelector('[aria-live]')!;
+    expect([said().textContent, host.querySelector('.lf-read')!.getAttribute('aria-live')]).toEqual(['', null]);
+    plot.getBoundingClientRect = () => ({ left: 0, width: 100 } as DOMRect);
+    act(() => void plot.dispatchEvent(new MouseEvent('pointermove', { clientX: 1, bubbles: true })));
+    expect(said().textContent).toBe('');
+    act(() => void plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+    expect(said().textContent).toContain('5 open');
+    act(() => void plot.dispatchEvent(new MouseEvent('pointermove', { clientX: 1, bubbles: true })));
+    expect(said().textContent).toBe('');
+  });
+  it('writes the ends of the scale in full when shortened they look alike', () => {
+    sheet(view(number(5), { points: [{ at, value: 12310 }, { at, value: 12340 }] }));
+    press('History');
+    expect([...host.querySelectorAll('.lf-scale span')].map((s) => s.textContent)).toEqual(['12,340', '12,310']);
+  });
+
   const answer = (ok: boolean, body: object) => vi.fn(async () => ({ ok, status: ok ? 202 : 404, json: async () => body }));
   const button = () => host.querySelector<HTMLButtonElement>('.lf-refresh')!;
   const pushed = (item_id: string) => act(() => announce({ project_id: 'p', board: 'kai-cto', item_id, live: view(number(75)) }));
@@ -255,6 +280,7 @@ describe('the opened data sticker', () => {
     const talked: Item = { ...card, comments: [
       { id: 'c1', author: 'user', by: 'user', body: 'why?', created_at: at, about: '<i>74</i> tasks, 2026-12-26T04:41Z' },
       { id: 'c2', author: 'user', by: 'user', body: 'old', created_at: at },
+      { id: 'c3', author: 'user', by: 'user', body: 'odd', created_at: at, about: '3, soon' },
     ] };
     const s = { ...station, items: [talked] } as Station;
     HTMLDialogElement.prototype.showModal ??= function () {};
@@ -264,7 +290,8 @@ describe('the opened data sticker', () => {
     root = createRoot(html);
     act(() => root!.render(<WorldProvider value={world({ room: { state_colors: {}, teams: [], stations: [s] } })}><Dialogs dialog={{ kind: 'item', key: 'p/kai-cto', id: 'a' }} onClose={() => {}} /></WorldProvider>));
     const about = [...html.querySelectorAll('.thread .about')];
-    expect(about.map((p) => p.textContent)).toEqual(['About: <i>74</i> tasks, 2026-12-26T04:41Z']);
+    const when = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(Date.parse('2026-12-26T04:41Z'));
+    expect(about.map((p) => p.textContent)).toEqual(['About: <i>74</i> tasks, ' + when, 'About: 3, soon']);
     expect(html.querySelector('dialog .lf-refresh')).not.toBeNull();
     expect(html.textContent).not.toContain('fallback body');
   });

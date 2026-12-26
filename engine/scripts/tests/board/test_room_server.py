@@ -476,6 +476,66 @@ def test_room_carries_live_and_refresh_sends_an_event(
         t.join(timeout=2)
 
 
+def test_refresh_of_the_shared_board_and_of_another_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv, t, port, pid, root, _home = _start(tmp_path)
+    try:
+        mine = _data_sticker(root, monkeypatch)
+        shared = ProjectBoardStore(root, pid)
+        ts = format_iso(utc_now())
+        item = BoardItem(
+            id="", scope="permanent", kind="card", title="t",
+            source={"type": "builtin", "name": "fake"}, created_at=ts, updated_at=ts,
+        )
+        ours, _ = shared.pin_item(pid, item, by="kai-cto")
+        other_root, _other_home = _make_project(tmp_path / "other")
+        other = srv.registry.register_project(other_root)
+        base = f"http://127.0.0.1:{port}"
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+
+        def refresh(project: str, board: str, item_id: str) -> int:
+            url = f"{base}/api/projects/{project}/{board}/items/{item_id}/refresh"
+            return _req(url, method="POST", headers=auth)[0]
+
+        assert refresh(pid, "board", ours.id) == 202
+        assert refresh(pid, "board", mine) == 404
+        assert refresh(other.project_id, "board", ours.id) == 404
+        assert refresh(other.project_id, "boards/kai-cto", mine) == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
+def test_a_comment_on_the_shared_board_keeps_the_value_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv, t, port, pid, root, _home = _start(tmp_path)
+    try:
+        _data_sticker(root, monkeypatch)
+        shared = ProjectBoardStore(root, pid)
+        ts = format_iso(utc_now())
+        item = BoardItem(
+            id="", scope="permanent", kind="card", title="t",
+            source={"type": "builtin", "name": "fake"}, created_at=ts, updated_at=ts,
+        )
+        stored, _ = shared.pin_item(pid, item, by="kai-cto")
+        result = NumberResult(show="number", value=5, as_of="2026-12-26T04:41:12+00:00")
+        LiveCache(shared, pid).good(stored.id, read_source(stored), result, utc_now())
+        base = f"http://127.0.0.1:{port}"
+        url = f"{base}/api/projects/{pid}/board/items/{stored.id}/comments"
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+
+        code, body = _req(url, method="POST", headers=auth, data={"body": "five?"})
+
+        assert (code, json.loads(body)["about"]) == (201, "5, 2026-12-26T04:41Z")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
 def test_the_browser_cannot_set_a_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     srv, t, port, pid, root, _home = _start(tmp_path)
     try:

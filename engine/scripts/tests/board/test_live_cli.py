@@ -326,6 +326,25 @@ def test_a_result_nobody_waits_for_is_not_written(
     assert not LiveCache(store, "kai-cto").path.exists()
 
 
+def test_a_check_that_raises_is_not_called_a_storage_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = BoardStore(_project(tmp_path))
+    item = _sticker(store)
+    _returns(monkeypatch, _number())
+
+    def still_there() -> bool:
+        raise RuntimeError("board gone")
+
+    entry = runner.run_item(
+        store, "kai-cto", item, _subject(store.data_root), datetime.now(UTC),
+        still_there=still_there,
+    )
+    assert (entry.status, entry.reason_code) == ("failed", "check")
+    assert "board gone" in entry.reason and "stored" not in entry.reason
+    assert not LiveCache(store, "kai-cto").path.exists()
+
+
 def test_run_item_does_not_raise_when_the_cache_cannot_be_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -477,6 +496,10 @@ def test_session_start_counts_the_data_stickers_and_runs_nothing(
         "  own-data: 5 stickers · 1 bad · 1 failed"
     )
     assert cache.path.read_bytes() == before
+    cache.bad(stickers[2].id, _source(stickers[2]), "blocked", "needs_grant", "no", now)
+    assert session_init._step_own_data("kai-cto", root) == (
+        "  own-data: 5 stickers · 1 bad · 1 failed · 1 blocked"
+    )
 
 
 def test_session_start_survives_a_damaged_cache_or_board(tmp_path: Path) -> None:
@@ -514,6 +537,9 @@ def test_session_start_prints_the_data_line(
         (("--body", "Open: 74, p1: 6"), True),
         (("--kind", "checklist", "--item", "74 open", "--item", "6 urgent"), True),
         (("--body", "Ship v2 by p1, one of 3"), False),
+        (("--body", "Call on 2026-12-26"), False),
+        (("--body", "Call at 14:30, moved to 2026-12-27T09:00Z"), False),
+        (("--body", "On 2026-12-26 at 14:30: 74 open, 6 urgent"), True),
         (
             (
                 "--kind",
@@ -532,3 +558,9 @@ def test_pin_suggests_a_data_sticker_for_numbers(
     r = _engine(_project(tmp_path), "pin", "--advisor", "kai-cto", *args)
     assert r.returncode == 0, r.stderr
     assert ("board data" in r.stderr) is hinted
+
+
+def test_pin_on_the_shared_board_gives_no_hint(tmp_path: Path) -> None:
+    r = _engine(_project(tmp_path), "pin", "--project", "--as", "kai-cto", "--body", "74 and 6")
+    assert r.returncode == 0, r.stderr
+    assert "board data" not in r.stderr

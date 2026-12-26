@@ -114,6 +114,8 @@ def _not_blank(raw: str) -> str:
 
 
 Text = Annotated[str, Field(max_length=200)]
+
+
 def _exact_in_the_page(value: float) -> float:
     if not -(2**53) <= value <= 2**53:  # false for NaN and infinity too
         raise ValueError("number out of range")
