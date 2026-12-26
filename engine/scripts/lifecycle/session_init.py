@@ -1061,9 +1061,49 @@ def main(argv: list[str] | None = None) -> int:
     board_line = _sync_board_on_start(advisor, root, step1_code)
     if board_line:
         print(board_line)
+    data_line = _step_own_data(advisor, root)
+    if data_line:
+        print(data_line)
     for line in _step_project_board(root, [advisor]):
         print(line)
     return step1_code
+
+
+def _step_own_data(advisor: str, root: Path) -> str | None:
+    """One line on the advisor's data stickers (spec 126). Reads the cache and runs nothing."""
+    try:
+        from enginelib.board import BoardStore
+        from enginelib.board.live import read_source
+        from enginelib.board.live_cache import LiveCache, current_entry
+
+        store = BoardStore(root)
+        view = store.load_merged(advisor)
+        stickers = [it for it in view.items if it.source is not None]
+        if view.damaged or not stickers:
+            return None  # a damaged board is reported by `own-board`
+        live = LiveCache(store, advisor).load()
+        bad = failed = unreadable = 0
+        for item in stickers:
+            try:
+                source = read_source(item)
+            except ValueError:
+                unreadable += 1
+                continue
+            entry = current_entry(live, item.id, source) if source else None
+            if entry is None:
+                continue
+            failed += entry.status == "failed"
+            result = entry.result or {}
+            levels = [result.get("level"), *(row.get("level") for row in result.get("items", []))]
+            bad += "bad" in levels
+        parts = [f"{len(stickers)} sticker{'s' if len(stickers) > 1 else ''}"]
+        for count, word in ((bad, "bad"), (failed, "failed"), (unreadable, "unreadable")):
+            if count:
+                parts.append(f"{count} {word}")
+        return f"  own-data: {' · '.join(parts)}"
+    except Exception as exc:  # advisory: no board or cache may stop a session from starting
+        print(f"  degraded: data-stickers-unreadable ({type(exc).__name__})", file=sys.stderr)
+        return None
 
 
 def _sync_board_on_start(advisor: str, root: Path, step1_code: int) -> str | None:

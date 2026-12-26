@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -222,6 +222,11 @@ def parse_result(raw: str) -> Result:
     return validated(model, data)
 
 
+def parse_json_result(data: dict[str, Any]) -> Result:
+    """A result already read from JSON, as the cache keeps it."""
+    return parse_result(json.dumps(data))
+
+
 def result_numeric(result: Result) -> float | None:
     """The one number worth keeping as history."""
     if isinstance(result, NumberResult):
@@ -235,7 +240,7 @@ def is_stale(as_of: str, every_s: int, now: datetime) -> bool:
     return (now - parse_iso(as_of)).total_seconds() > 2 * every_s
 
 
-def _plain(text: str) -> str:
+def plain_text(text: str) -> str:
     """A script's text on one line, so it cannot forge lines or drive the terminal.
 
     Controls and direction overrides are not printable and go. The two joiners are not
@@ -245,11 +250,11 @@ def _plain(text: str) -> str:
 
 
 def _with_unit(value: float, unit: str) -> str:
-    return f"{value} {_plain(unit)}".rstrip()
+    return f"{value} {plain_text(unit)}".rstrip()
 
 
 def _tail(note: str, level: Level) -> str:
-    return (f" ({_plain(note)})" if note else "") + _LEVEL_MARKS[level]
+    return (f" ({plain_text(note)})" if note else "") + _LEVEL_MARKS[level]
 
 
 def result_text(result: Result) -> str:
@@ -261,13 +266,13 @@ def result_text(result: Result) -> str:
     if isinstance(result, ProgressResult):
         return f"{result.done} of {_with_unit(result.total, result.unit)}{tail}"
     if isinstance(result, AbsentResult):
-        return f"not measured: {_plain(result.reason)}{tail}"
+        return f"not measured: {plain_text(result.reason)}{tail}"
     if isinstance(result, ListResult):
-        lines = [f"- {_plain(it.text)}{_tail(it.note, it.level)}" for it in result.items]
+        lines = [f"- {plain_text(it.text)}{_tail(it.note, it.level)}" for it in result.items]
         lines = lines or ["nothing listed"]
     elif isinstance(result, TableResult):
-        lines = [" | ".join(map(_plain, row)) for row in (result.columns, *result.rows)]
+        lines = [" | ".join(map(plain_text, row)) for row in (result.columns, *result.rows)]
     else:
-        lines = [f"{_plain(p.at)}: {_with_unit(p.value, result.unit)}" for p in result.points]
+        lines = [f"{plain_text(p.at)}: {_with_unit(p.value, result.unit)}" for p in result.points]
         lines = lines or ["no points"]
     return "\n".join([*lines, tail.lstrip()] if tail else lines)

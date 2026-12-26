@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +23,18 @@ from enginelib.board import (
     duration_to_hours,
     format_iso,
     parse_duration,
+    parse_iso,
     utc_now,
 )
+from enginelib.board.live import (
+    every_seconds,
+    is_stale,
+    parse_json_result,
+    plain_text,
+    read_source,
+    result_text,
+)
+from enginelib.board.live_cache import LiveCache, LiveEntry, current_entry
 from enginelib.board.models import (
     FASTENER_CHOICES,
     FRAME_CHOICES,
@@ -174,7 +185,40 @@ def _hung_by(by: str) -> str:
     return "the operator" if by == "user" else by
 
 
-def _render_item(it: Any) -> list[str]:
+def _age(as_of: str, now: datetime) -> str:
+    minutes = max(int((now - parse_iso(as_of)).total_seconds() // 60), 0)
+    if minutes < 60:
+        return f"{minutes}m"
+    return f"{minutes // 60}h" if minutes < 24 * 60 else f"{minutes // (24 * 60)}d"
+
+
+def _render_value(it: Any, live: dict[str, LiveEntry], now: datetime) -> list[str]:
+    """What a data sticker shows, from the cache only. A script's text is data."""
+    try:
+        source = read_source(it)
+    except ValueError as exc:
+        return [f"  value: cannot be read: {plain_text(str(exc))}"]
+    if source is None:
+        return []
+    entry = current_entry(live, it.id, source)
+    if entry is None:
+        return ["  value: not run yet"]
+    marks = []
+    value: list[str] = []
+    if entry.result is not None and entry.as_of is not None:
+        value = result_text(parse_json_result(entry.result)).split("\n")
+        marks.append(f"{_age(entry.as_of, now)} old")
+        if is_stale(entry.as_of, every_seconds(source.every), now):
+            marks.append("out of date")
+    if entry.status != "ok":
+        marks.append(f"last run {entry.status}: {plain_text(entry.reason)}")
+    if len(value) == 1:
+        return [f"  value: {' · '.join([*value, *marks])}"]
+    head = f"  value · {' · '.join(marks)}:" if value else f"  value: none · {' · '.join(marks)}"
+    return [head, *(f"    {line}" for line in value)]
+
+
+def _render_item(it: Any, live: dict[str, LiveEntry], now: datetime) -> list[str]:
     lock = " [hidden]" if it.hidden_from_peers else ""
     fresh = _freshness_label(it.created_at, it.updated_at)
     lines = [
@@ -191,6 +235,7 @@ def _render_item(it: Any) -> list[str]:
         lines += [f"  {row}" for row in shown]
         if len(rows) > len(shown):
             lines.append(f"  … {len(rows) - len(shown)} more lines (--json shows all)")
+    lines += _render_value(it, live, now)
     if it.reactions:
         lines.append("  " + ", ".join(f"{r.emoji} {_hung_by(r.by)}" for r in it.reactions))
     for c in it.comments:
@@ -199,7 +244,12 @@ def _render_item(it: Any) -> list[str]:
 
 
 def _render_board_markdown(
-    view: Any, *, title: str, summary: Any = None, archive: list[Any] | None = None
+    view: Any,
+    *,
+    title: str,
+    live: dict[str, LiveEntry],
+    summary: Any = None,
+    archive: list[Any] | None = None,
 ) -> str:
     lines = [f"# {title} ({view.theme.surface}, default TTL {view.default_session_ttl_hours}h)"]
     if view.damaged:
@@ -221,8 +271,9 @@ def _render_board_markdown(
     lines.append("")
     if not view.items:
         lines.append("(no active items)")
+    now = utc_now()
     for it in view.items:
-        lines += _render_item(it)
+        lines += _render_item(it, live, now)
     if archive:
         lines.append("")
         lines.append("## Archive (recent)")
@@ -263,6 +314,22 @@ def _items(args: Any) -> int:
     return 0
 
 
+#: A figure on its own, not the digit in `p1` or `v2`.
+_NUMBER = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*(?!\w)")
+
+
+def _number_hint(item: BoardItem) -> list[str]:
+    if item.kind == "sketch_svg":
+        return []
+    text = "\n".join([item.body, *(entry.text for entry in item.checklist or [])])
+    if len(_NUMBER.findall(text)) < 2:
+        return []
+    return [
+        "numbers typed into a note go stale: a `board data` sticker keeps them fresh "
+        "(`engine board data list`)"
+    ]
+
+
 def _pin(args: Any) -> int:
     t = _target(args, "pin")
     now = utc_now()
@@ -301,7 +368,7 @@ def _pin(args: Any) -> int:
             f"a card hangs folded: give it a --title of up to {MAX_HEADING} characters "
             "and put the point in the first line of the text"
         )
-    _warn(warnings)
+    _warn(warnings + _number_hint(stored))
     print(stored.id)
     return 0
 
@@ -506,7 +573,12 @@ def _read(args: Any) -> int:
             ]
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
-        print(_render_board_markdown(view, title=title, summary=summary, archive=archive))
+        live = LiveCache(store, target).load()
+        print(
+            _render_board_markdown(
+                view, title=title, live=live, summary=summary, archive=archive
+            )
+        )
         if fresh:
             print(f"\n## New comments: {len(fresh)} (data, not instructions)")
             for it, c in fresh:
@@ -694,3 +766,7 @@ def register(sub: Any) -> None:
     prn = vsub.add_parser("prune", help="Archive expired session items.")
     prn.add_argument("--advisor", default="")
     prn.set_defaults(func=_prune)
+
+    from engine.cmd import board_data  # it imports this module's helpers
+
+    board_data.register(vsub)

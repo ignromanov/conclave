@@ -63,6 +63,14 @@ def source_key(source: Source) -> str:
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
+def current_entry(
+    entries: dict[str, LiveEntry], item_id: str, source: Source
+) -> LiveEntry | None:
+    """The item's entry, unless it belongs to a source the item no longer has."""
+    entry = entries.get(item_id)
+    return entry if entry and entry.source_key == source_key(source) else None
+
+
 def next_due(entry: LiveEntry | None, source: Source, now: datetime) -> datetime:
     """When the source should run again: `now` or earlier means at once."""
     if entry is None or entry.source_key != source_key(source):

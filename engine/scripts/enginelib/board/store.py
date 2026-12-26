@@ -67,6 +67,8 @@ from enginelib.lock import lock_path_for, with_lock
 
 MAX_PERMANENT_AGENT_ITEMS = 5
 MAX_SESSION_AGENT_ITEMS = 7
+#: Data stickers (spec 126) have their own soft limit and do not count toward the notes'.
+MAX_DATA_STICKERS = 8
 MIN_FIGURE_W, MAX_FIGURE_W = 220.0, 440.0
 
 _EDITABLE = frozenset(
@@ -571,14 +573,25 @@ class BoardStore:
     ) -> list[str]:
         if item.author != "agent":
             return []
+        sticker = item.source is not None
         limit = max_permanent if item.scope == "permanent" else max_session
+        if sticker:
+            limit = MAX_DATA_STICKERS
         count = sum(
             1
             for it in pair.home(item.scope).items
-            if it.author == "agent" and it.by == item.by and not _is_expired(it, now)
+            if it.author == "agent"
+            and it.by == item.by
+            and (it.source is not None) == sticker
+            and not _is_expired(it, now)
         )
         if count <= limit:
             return []
+        if sticker:
+            return [
+                f"board has {count} data stickers by {item.by} (soft limit {limit}) — "
+                "consider `unpin` for one you no longer read"
+            ]
         return [
             f"board has {count} {item.scope} items by {item.by} (soft limit {limit}) — "
             "consider `edit` or `--replace` instead of pinning a new note"
