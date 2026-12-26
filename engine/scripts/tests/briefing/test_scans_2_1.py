@@ -329,13 +329,13 @@ class TestInterrupted:
         assert "2026-05-20-resume.md" in result
         assert "open" in result
 
-    def test_shows_mtime_and_status(self, tmp_path: Path) -> None:
+    def test_shows_the_day_and_status(self, tmp_path: Path) -> None:
         ctx = make_ctx(tmp_path)
         handoffs = tmp_path / "ops" / "handoffs"
         _make_handoff(handoffs, "2026-05-20-x", status="pending")
         result = interrupted.build(ctx)
         assert "pending" in result
-        assert "UTC" in result  # mtime includes UTC suffix
+        assert "written: 2026-05-20" in result  # from the name, not from the disk
 
     def test_max_five_items(self, tmp_path: Path) -> None:
         ctx = make_ctx(tmp_path)

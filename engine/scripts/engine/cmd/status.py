@@ -60,8 +60,7 @@ def _handoffs_section(repo_root):
     newest = None
     if rows:
         newest = max(
-            datetime.strptime(mtime, "%Y-%m-%d %H:%M UTC").replace(tzinfo=UTC)
-            for _, mtime, _ in rows
+            datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC) for _, day, _ in rows
         )
     policy = Staleness(warn_after=timedelta(days=7), error_after=timedelta(days=30))
     fresh = _freshness("movement", policy, newest, datetime.now(UTC))
@@ -399,22 +398,35 @@ def _gh_pull_requests(root):
     import json
     import subprocess
 
+    from enginelib.gh import REST_PR_ROW
     from enginelib.status.branches import PullRequest
 
+    def run(args: list[str]) -> str | None:
+        try:
+            proc = subprocess.run(
+                ["gh", *args], cwd=str(root), capture_output=True, text=True, timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return proc.stdout if proc.returncode == 0 else None
+
     try:
-        proc = subprocess.run(
-            [
-                "gh", "pr", "list", "--state", "all", "--limit", str(_GH_PR_LIMIT),
-                "--json", "number,state,headRefName,headRefOid",
-            ],
-            cwd=str(root), capture_output=True, text=True, timeout=60,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    try:
-        payload = json.loads(proc.stdout or "[]")
+        listed = run([
+            "pr", "list", "--state", "all", "--limit", str(_GH_PR_LIMIT),
+            "--json", "number,state,headRefName,headRefOid",
+        ])
+        if listed is not None:
+            payload = json.loads(listed or "[]")
+        else:
+            # `gh pr list` is GraphQL, which a cloud session refuses. gh fills {owner}/{repo}
+            # from the checkout's remote.
+            listed = run([
+                "api", "repos/{owner}/{repo}/pulls", "--method", "GET", "--paginate",
+                "-f", "state=all", "-f", "per_page=100", "--jq", REST_PR_ROW,
+            ])
+            if listed is None:
+                return None
+            payload = [json.loads(line) for line in listed.splitlines() if line][:_GH_PR_LIMIT]
     except json.JSONDecodeError:
         return None
 

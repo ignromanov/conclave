@@ -5,8 +5,6 @@
 """
 from __future__ import annotations
 
-import json
-import subprocess
 import sys
 
 
@@ -46,7 +44,7 @@ def _cmd_autoload(args) -> int:
 
 def _gh_states() -> tuple[dict[int, str] | None, str]:
     """Issue and PR states across the instance's repo scope; None when any read fails."""
-    from enginelib import roster
+    from enginelib import gh, roster
     from enginelib.lifecycle import gh_fetch
 
     repos = gh_fetch.resolve_repos(roster.roster_get("github.owner").strip())
@@ -56,17 +54,11 @@ def _gh_states() -> tuple[dict[int, str] | None, str]:
     for repo in repos:
         for kind in ("pr", "issue"):
             try:
-                r = subprocess.run(
-                    ["gh", kind, "list", "-R", repo, "--state", "all", "--limit", "1000",
-                     "--json", "number,state"], capture_output=True, text=True)
-                rows = json.loads(r.stdout or "[]") if r.returncode == 0 else None
-            except (OSError, ValueError) as exc:
-                return None, f"github: unreadable ({repo} {kind} list: {exc}) — refs render as unknown"
-            if rows is None:
-                return None, (f"github: unreadable ({repo} {kind} list exited {r.returncode})"
+                found = gh.states(repo, kind)
+            except (OSError, ValueError, RuntimeError) as exc:
+                return None, (f"github: unreadable ({repo} {kind} list: {str(exc).strip()})"
                               f" — refs render as unknown")
-            for row in rows:
-                n, s = int(row["number"]), str(row["state"])
+            for n, s in found.items():
                 # A number whose state differs across repos is ambiguous: neither reading wins.
                 merged[n] = s if merged.get(n, s) == s else None
     states = {n: s for n, s in merged.items() if s is not None}

@@ -35,8 +35,8 @@ WHAT IS DELIBERATELY OUT, and why the alternative was worse:
   a non-zero exit. Freezing them properly needs deterministic SHAs plus `os.utime` on
   every `docs/` file — real work, and it belongs with those two scans, not here.
 
-TIME: handoff mtimes are pinned with `os.utime` because `interrupted.py` both sorts on
-mtime and renders it. Everything else in the tree is clock-independent (measured).
+TIME: handoff mtimes are pinned with `os.utime` to a day other than the one in the name, because
+`interrupted.py` must sort on and render the name's. Everything else in the tree is clock-independent (measured).
 """
 from __future__ import annotations
 
@@ -49,10 +49,8 @@ from pathlib import Path
 ALPHA = "alpha-cto"
 BETA = "beta-coo"
 
-# Pinned mtimes for the two handoffs — fixed instants, so the rendered stamps are
-# constants AND their relative order is observable. `interrupted.py` sorts on mtime
-# descending, and a fixture with ONE handoff cannot see a reordering mutation at all:
-# the plan asks this net to catch "drop a row, reorder", and half of that needs two rows.
+# Pinned mtimes for the two handoffs, in the opposite order to the days in their names.
+# `interrupted.py` reads the name and must not see these: a clone rewrites them.
 # 2026-01-05T09:30:00Z and 2026-01-04T09:30:00Z as POSIX timestamps.
 HANDOFF_MTIME_NEWER = 1767605400.0
 HANDOFF_MTIME_OLDER = HANDOFF_MTIME_NEWER - 86400
@@ -229,8 +227,8 @@ def build(root: Path) -> Path:
     )
 
     # --- handoffs: each advisor's briefing shows its own + discloses the other's count (#272) ---
-    # Two of them, in opposite mtime order to their filenames, so a sort that silently
-    # became filename-order (or reversed) shows up as a diff rather than as nothing.
+    # Two of them, in opposite mtime order to their filenames, so a sort that went back to
+    # mtime shows up as a diff rather than as nothing.
     for name, sender, recipient, mtime in (
         (f"2026-01-05-{BETA}-to-{ALPHA}-resume.md", BETA, ALPHA, HANDOFF_MTIME_NEWER),
         (f"2026-01-06-{ALPHA}-to-{BETA}-followup.md", ALPHA, BETA, HANDOFF_MTIME_OLDER),

@@ -14,6 +14,7 @@ why the load-bearing test here is the one that makes the write fail.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import date as _date_cls
 from pathlib import Path
 
@@ -245,3 +246,14 @@ def test_the_fold_finds_the_record_by_token_and_not_by_the_date_at_close(ai_root
     assert "requested 1 · shipped 1 · lost 0" in text, text
     assert "the unit from another day" in text
     assert not only.exists()
+
+
+def test_an_omitted_goal_is_the_first_declared_unit(ai_root, body):
+    """A close wrote `(no goal stated)` beside a ledger that opened with the goal."""
+    _seed_checkpoint(
+        (record.KIND_INTENT, "Triage npm audit", ()),
+        (record.KIND_INTENT, "a later unit", ()),
+    )
+    close_session(replace(_opts(body), goal=""))
+    goal = _record_text().split("## Goal", 1)[1].split("## ", 1)[0]
+    assert goal.strip() == "Triage npm audit"

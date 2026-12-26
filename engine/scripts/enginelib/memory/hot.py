@@ -125,6 +125,36 @@ def session_open_line(token: str) -> str:
     return f"{SESSION_OPEN} ({token})" if token else SESSION_OPEN
 
 
+_STAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\S+ by \S")
+
+
+def _tidy(lines: list[str]) -> list[str]:
+    """Bullets of a section stand together, one blank line stands between blocks, one stamp stands
+    under Last updated.
+
+    `append` used to add a blank line with every entry and `remove` took back only the entry, so
+    each open/close cycle left one behind: 46 blank lines around one entry (#365). The second stamp
+    is what a union merge of two sessions leaves (see `.gitattributes`); the newest one stays.
+    """
+    out: list[str] = []
+    stamp_at: int | None = None
+    for i, line in enumerate(lines):
+        if not line.strip():
+            following = next((ln for ln in lines[i + 1:] if ln.strip()), "")
+            between_bullets = bool(out) and out[-1].startswith("- ") and following.startswith("- ")
+            if between_bullets or (out and not out[-1].strip()):
+                continue
+        elif line.startswith("## "):
+            stamp_at = None
+        elif _STAMP_RE.match(line):
+            if stamp_at is not None:
+                out[stamp_at] = max(out[stamp_at], line)
+                continue
+            stamp_at = len(out)
+        out.append(line)
+    return out
+
+
 def init(force: bool = False, hot_path: Path | None = None) -> str:
     """Initialize hot.md from template.
 
@@ -308,7 +338,7 @@ def append(section: str, advisor: str, line: str, no_compact: bool = False) -> s
         if not header_found:
             raise ValueError(f"section header not found: {header}")
 
-        snapshot_write(hot, "\n".join(out) + "\n")
+        snapshot_write(hot, "\n".join(_tidy(out)) + "\n")
 
         # Compaction serialized under the same lock — no mtime-race guard needed
         if not no_compact:
@@ -446,7 +476,7 @@ def remove(section: str, advisor: str, match: str) -> int:
         if not removed:
             return 0
 
-        snapshot_write(hot, "\n".join(out) + "\n")
+        snapshot_write(hot, "\n".join(_tidy(out)) + "\n")
 
     return removed
 
@@ -568,6 +598,6 @@ def supersede_stale_session(advisor: str, token: str) -> list[str]:
             if not found:
                 raise ValueError(f"section header not found: {header}")
 
-        snapshot_write(hot, "\n".join(out) + "\n")
+        snapshot_write(hot, "\n".join(_tidy(out)) + "\n")
 
     return stale

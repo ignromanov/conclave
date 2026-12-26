@@ -13,6 +13,7 @@ is checked too, so a manually-deleted venv self-heals on the next call.
 Non-goal: Windows. Only the posix `venv/bin/python` layout is supported.
 """
 import hashlib
+import importlib.util
 import os
 import subprocess
 from collections.abc import Callable
@@ -22,6 +23,24 @@ from pathlib import Path
 from enginelib.snapshot import snapshot_write
 
 _STDERR_TAIL_CHARS = 500
+
+#: import name → requirement, the runtime dependencies of engine/scripts/pyproject.toml.
+REQUIREMENTS = {
+    "yaml": "PyYAML>=6.0",
+    "frontmatter": "python-frontmatter>=1.1.0",
+    "pydantic": "pydantic>=2.0",
+    "ruamel.yaml": "ruamel.yaml>=0.18.0",
+}
+
+
+def missing_requirements() -> list[str]:
+    def absent(name: str) -> bool:
+        try:
+            return importlib.util.find_spec(name) is None
+        except ModuleNotFoundError:  # the parent package of a dotted name
+            return True
+
+    return [req for name, req in REQUIREMENTS.items() if absent(name)]
 
 
 @dataclass

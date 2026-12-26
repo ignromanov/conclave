@@ -16,6 +16,8 @@ import os
 import pathlib
 import subprocess
 
+import pytest
+
 from enginelib.init import desired_hook, reconcile_hook
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -129,6 +131,12 @@ def test_unrelated_session_start_hooks_preserved(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _on_a_computer(monkeypatch):
+    """The suite also runs in cloud containers, where the runner repairs nothing."""
+    monkeypatch.delenv("CLAUDE_CODE_REMOTE", raising=False)
+
+
 def _run_runner(project_dir, plugin_root=None):
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(project_dir)}
     if plugin_root is not None:
@@ -212,3 +220,42 @@ def test_runner_unreadable_settings_json_exits_zero(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert settings_path.read_text() == "{not valid json"
+
+
+# ---------------------------------------------------------------------------
+# CLAUDE_PLUGIN_ROOT is usually unset in the shell a command runs in
+# ---------------------------------------------------------------------------
+
+
+def _consumer(tmp_path, engine_parent):
+    project = tmp_path / "consumer"
+    (project / ".claude").mkdir(parents=True)
+    path = project / ".claude" / "settings.json"
+    path.write_text(json.dumps(_settings_with_hook(engine_parent), indent=2) + "\n")
+    return project, path
+
+
+def test_without_the_variable_a_dead_engine_is_repaired_to_this_one(tmp_path):
+    project, path = _consumer(tmp_path, tmp_path / "wiped-by-an-update")
+    result = _run_runner(project)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(path.read_text())["env"]["CONCLAVE_ENGINE_ROOT"] == desired_hook(ROOT)[1]
+
+
+def test_without_the_variable_a_living_checkout_is_kept(tmp_path):
+    """The operator can register a development checkout; an installed plugin must not take it over."""
+    checkout = tmp_path / "checkout"
+    (checkout / "engine").mkdir(parents=True)
+    project, path = _consumer(tmp_path, checkout)
+    before = path.read_text()
+    assert _run_runner(project).returncode == 0
+    assert path.read_text() == before
+
+
+def test_a_cloud_session_leaves_the_operators_paths_alone(tmp_path, monkeypatch):
+    """The settings file is tracked in DATA: a repair there would be committed back to the computer."""
+    monkeypatch.setenv("CLAUDE_CODE_REMOTE", "true")
+    project, path = _consumer(tmp_path, tmp_path / "only-on-the-mac")
+    before = path.read_text()
+    assert _run_runner(project, plugin_root=tmp_path / "plugin").returncode == 0
+    assert path.read_text() == before

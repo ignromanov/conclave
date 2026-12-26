@@ -66,13 +66,15 @@ def _gh(monkeypatch, states):
     monkeypatch.setattr("enginelib.roster.roster_get", lambda _k: "o")
 
     def _run(cmd, **_kw):
+        if cmd[1] == "api":  # the REST fallback, asked once `gh ... list` has failed
+            return subprocess.CompletedProcess(cmd, 1, "", "boom")
         rows = states[cmd[cmd.index("-R") + 1]]
         if rows is None:
             return subprocess.CompletedProcess(cmd, 1, "", "boom")
         listed = [{"number": n, "state": s} for n, s in rows.items()] if cmd[1] == "issue" else []
         return subprocess.CompletedProcess(cmd, 0, json.dumps(listed), "")
 
-    monkeypatch.setattr(knowledge.subprocess, "run", _run)
+    monkeypatch.setattr("enginelib.gh.subprocess.run", _run)
     return knowledge._gh_states()
 
 

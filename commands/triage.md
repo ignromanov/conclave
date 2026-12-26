@@ -145,19 +145,20 @@ PYTHONPATH=engine/scripts \
 **First, look for an existing issue:**
 
 ```bash
-gh issue list -R <code-repo> --state open --limit 300 --json number,title,body,labels \
-  > /tmp/open-issues.json
+gh api "repos/<code-repo>/issues?state=open&per_page=100" --paginate \
+  --jq '.[] | select(.pull_request | not) | {number, title, body, labels: [.labels[].name]}' \
+  > /tmp/open-issues.jsonl
 ```
 
-Always pass `-R <code-repo>`: issues live in the **CODE** repo, and from `.conclave/` an unscoped query
+Always name `<code-repo>`: issues live in the **CODE** repo, and from `.conclave/` an unscoped query
 returns an empty list that reads as "no duplicates". Match **by root cause, read from the issue body**,
 not by title: would fixing that issue, as it describes the work, also fix this item? Yes → bind to it
 and open nothing. Overlap only → open a new one and cross-reference.
 
 ```bash
-gh issue create -R <code-repo> \
-  --title "<observation, ≤ 72 chars>" \
-  --body "$(cat <<'EOF'
+gh api repos/<code-repo>/issues --jq .html_url \
+  -f title="<observation, ≤ 72 chars>" \
+  -f body="$(cat <<'EOF'
 **Source:** ops/feedback/<date>/<agent>-<session>.md · item <item_id>
 **Category / Layer:** <category> / <layer>
 **Severity:** <severity> · **Frequency:** <frequency>
@@ -166,7 +167,7 @@ gh issue create -R <code-repo> \
 **Evidence:** <evidence>
 EOF
 )" \
-  --label "feedback,agent-infra,<priority>,advisor:<owner>"
+  -f "labels[]=feedback" -f "labels[]=agent-infra" -f "labels[]=<priority>" -f "labels[]=advisor:<owner>"
 ```
 
 `<priority>` is `p1` for `high` or `critical` severity, else `p2`. A `layer` value is not a label.
