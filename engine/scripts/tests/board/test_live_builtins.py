@@ -295,12 +295,22 @@ def test_unfinished_leaves_out_the_sessions_that_are_running(tree):
     registry.record_session(tree.subject.project_id, ADVISOR, "running1-abcdef")
     registry.record_session(tree.subject.project_id, ADVISOR, "")
     registry.record_session(tree.subject.project_id, ADVISOR, "closed11-abcdef", status="closed")
-    for token in ("running1", "unfenced", "closed11"):
+    for token in ("running1", "closed11"):
         tree.write(
             f"agent-memory/advisors/checkpoints/2026-12-20-{ADVISOR}-{token}.md",
             f"---\nowner: {ADVISOR}\n---\n\n- [2026-12-20T09:37-0300] intent: {token} ¶\n",
         )
     assert [i.text for i in run("unfinished", tree).items] == ["closed11"]
+
+
+def test_unfinished_hides_nothing_for_an_active_session_without_an_id(tree):
+    # Every session without an id writes under one token, the never-closed ones included.
+    RoomRegistry().record_session(tree.subject.project_id, ADVISOR, "")
+    tree.write(
+        f"agent-memory/advisors/checkpoints/2026-12-20-{ADVISOR}-unfenced.md",
+        f"---\nowner: {ADVISOR}\n---\n\n- [2026-12-20T09:37-0300] intent: old one ¶\n",
+    )
+    assert [i.text for i in run("unfinished", tree).items] == ["old one"]
 
 
 def test_unknown_code_root_is_absent_for_audits_and_partial_elsewhere(tree, monkeypatch):
@@ -440,6 +450,33 @@ def test_audits_without_a_summary_are_warn_only_where_exit_2_means_warnings(
     monkeypatch.setattr(builtins, "_audit_names", lambda: [name])
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: _done(args, code, "a line\n"))
     assert [i.level for i in run("audits", tree).items] == [level]
+
+
+@pytest.mark.parametrize("roster", ["project:\n  name: Plum\n", "advisors: []\n"])
+def test_real_audits_with_nothing_to_look_at_are_not_measured(tree, monkeypatch, roster):
+    names = ["specs-registry", "identity-parity", "advisor-labels"]
+    monkeypatch.setattr(builtins, "_audit_names", lambda: names)
+    (tree.data / "roster.yaml").write_text(roster, encoding="utf-8")
+    assert {i.text: (i.note, i.level) for i in run("audits", tree).items} == dict.fromkeys(
+        names, ("not measured", "warn")
+    )
+
+
+def test_the_architecture_document_is_judged_only_in_the_engines_own_checkout(tree, monkeypatch):
+    seen: list[str] = []
+
+    def fake(args, **kw):
+        seen.append(args[-1])
+        return _done(args, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    [row] = run("audits", tree).items
+    assert "architecture-doc" not in seen
+    assert row.text == f"all {len(seen)} checks pass"
+    seen.clear()
+    checkout = Path(builtins.__file__).resolve().parents[4]
+    BUILTINS["audits"].run(replace(tree.subject, code_root=checkout), {})
+    assert "architecture-doc" in seen
 
 
 def test_audits_all_passing_is_one_ok_line(tree, monkeypatch):

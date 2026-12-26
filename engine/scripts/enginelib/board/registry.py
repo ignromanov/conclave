@@ -99,8 +99,9 @@ def _read_project_name(data_root: Path) -> str:
 
 def code_root_of(data_root: Path, recorded: str | None = None) -> Path | None:
     """The code folder of a project: the recorded one, else the parent of a DATA folder named
-    `.conclave`, else unknown. The parent of any other folder may hold other projects."""
-    if recorded:
+    `.conclave`, else unknown. The parent of any other folder may hold other projects. A recorded
+    folder that is gone, as a deleted git worktree, counts as not recorded."""
+    if recorded and Path(recorded).is_dir():
         return Path(recorded)
     return data_root.parent if data_root.name == ".conclave" else None
 

@@ -48,7 +48,7 @@ def run(specs_dir: Path, registry: Path) -> Findings:
     warn: list[str] = []
 
     if not specs_dir.is_dir():
-        crit.append(f"specs dir absent — the gate cannot run: {specs_dir}")
+        crit.append(f"specs dir absent — the gate cannot run, this audit measured nothing: {specs_dir}")
         return Findings(crit=crit, warn=warn)
 
     dirs = _spec_names(specs_dir)

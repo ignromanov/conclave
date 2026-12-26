@@ -654,3 +654,11 @@ def test_board_read_judges_staleness_by_the_interval_the_room_enforces(tmp_path)
     out = _read(root)
     assert "30m old" in out
     assert "out of date" not in out
+
+
+def test_a_recorded_code_folder_that_is_gone_counts_as_not_recorded(tmp_path: Path) -> None:
+    from enginelib.board.registry import code_root_of
+
+    gone = str(tmp_path / "removed-worktree")
+    assert code_root_of(tmp_path / "code" / ".conclave", gone) == tmp_path / "code"
+    assert code_root_of(tmp_path / "widgets-data", gone) is None

@@ -48,7 +48,7 @@ from enginelib.board.live import (
 )
 from enginelib.board.registry import RoomRegistry, transcripts_home
 from enginelib.checkpoint import record
-from enginelib.checkpoint.store import UNFENCED, token_for
+from enginelib.checkpoint.store import token_for
 from feedback.census import read_intake
 
 _TEXT_MAX = 200
@@ -336,9 +336,11 @@ def _unfinished(subject: Subject, args: Mapping[str, str]) -> Result:
     for path, _, _ in interrupted.mine(_scan_ctx(subject), with_meta(roster)):
         found.append((_started(path), _title(path)))
     # The record of a session that is running now is not one that was never closed.
+    # Sessions without an id share one token, so it cannot tell a running one from an old one.
     running = tuple(
-        f"-{subject.advisor}-{UNFENCED if sid == 'default' else token_for(sid)}.md"
+        f"-{subject.advisor}-{token_for(sid)}.md"
         for sid in RoomRegistry().active_sessions(subject.project_id, subject.advisor)
+        if sid != "default"
     )
     for path in files_for_advisor(checkpoints, subject.advisor, field="owner"):
         if path.name.endswith(running):
@@ -477,22 +479,23 @@ def _audit_env(subject: Subject) -> dict[str, str]:
 
 
 _SUMMARY = re.compile(r"=== Summary: (\d+) CRIT, (\d+) WARN ===")
+# The words by which an audit's finding says that it did not look.
+_DID_NOT_LOOK = re.compile(r"measured nothing|NOT measured|unrunnable:")
 
 
 def _measured_nothing(done: subprocess.CompletedProcess[str]) -> bool:
     """Whether a failed audit says it could not look, as opposed to having found something."""
     errors = done.stderr.splitlines()
     if any(
-        "This audit measured nothing" in line
+        _DID_NOT_LOOK.search(line)
         or line.startswith(("ERROR: no ", "engine audit: ", "Traceback"))
         for line in errors
     ):
         return True
     crit = [line for line in done.stdout.splitlines() if line.startswith("CRIT: ")]
     warn = [line for line in done.stdout.splitlines() if line.startswith("WARN: ")]
-    if crit:
-        return all(line.startswith("CRIT: unrunnable:") for line in crit)
-    return bool(warn) and all("NOT measured" in line for line in warn)
+    found = crit or warn
+    return bool(found) and all(_DID_NOT_LOOK.search(line) for line in found)
 
 
 def _audit_row(name: str, done: subprocess.CompletedProcess[str]) -> ListItem | None:
@@ -529,7 +532,9 @@ def _audits(subject: Subject, args: Mapping[str, str]) -> Result:
     if not subject.code_root.is_dir():
         return _absent("no code checkout on this machine")
     env = _audit_env(subject)
-    names = _audit_names()
+    # `architecture-doc` reads the engine's own document, so it says nothing of another project.
+    own = subject.code_root.resolve() == _SCRIPTS_DIR.parents[1]
+    names = [n for n in _audit_names() if own or n != "architecture-doc"]
     rows: list[ListItem] = []
     for name in names:
         # -P: the project's own folder must not shadow the engine on the import path.

@@ -455,17 +455,19 @@ reason. What could not be measured is `absent`, never zero.
 - A failed run keeps the last good value, dimmed, and says why. A value older than two intervals
   is marked as out of date. A value is as old as what it was read from: the context size carries
   the time of the transcript entry that gave it.
-- `unfinished` leaves out the sessions that are running now.
+- `unfinished` leaves out the sessions that are running now (those that have an id).
 - An audit that could not look (skipped, unrunnable, crashed or over its 10 seconds) is listed as
   "not measured", a warning at most, and the sticker does not say that all checks pass. These
   runs write no run-log rows.
 - The page says the built-ins' own words (units, headings, fixed reasons, ages) in its language;
   stored results and what an agent reads stay in English.
+- A result that looks like it holds a secret is refused.
 
 **Which code folder is measured:** the one the registry recorded (session start records
-`CLAUDE_PROJECT_DIR`), else the parent of a DATA folder named `.conclave`. Otherwise it is
-unknown: `audits` is absent with that reason, and `unfinished` reads the DATA folder alone.
-- A result that looks like it holds a secret is refused.
+`CLAUDE_PROJECT_DIR`), else the parent of a DATA folder named `.conclave`. A recorded folder that
+is gone counts as not recorded. Otherwise it is unknown: `audits` is absent with that reason, and
+`unfinished` reads the DATA folder alone. `audits` runs `architecture-doc`, which reads the
+engine's own document, only when the code folder is the engine's checkout.
 
 **Where results live:** `agent-memory/advisors/boards/.runtime/live/`, one file per board, outside
 git. It holds the last result, up to 60 history points of a number, and the failures. The board
