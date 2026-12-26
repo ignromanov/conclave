@@ -80,7 +80,8 @@ def test_hot_skips_empty_lines(tree):
     )
     r = run("hot", tree)
     assert [i.text for i in r.items] == ["sage-cto: session open", "helm-ceo: order #355 first"]
-    assert r.as_of == "2026-12-23T13:00:00Z"
+    # The stamp of an entry is no measure of staleness: the file was read just now.
+    assert (r.as_of, r.note) == (None, "newest 2026-12-23T13:00:00Z")
 
 
 def test_hot_keeps_the_newest_ten_and_cuts_long_lines(tree):
@@ -90,6 +91,12 @@ def test_hot_keeps_the_newest_ten_and_cuts_long_lines(tree):
     assert len(r.items) == 10
     assert r.items[0].text.startswith("entry 11 ")
     assert len(r.items[0].text) == 200
+
+
+def test_hot_with_no_entries_names_no_newest(tree):
+    tree.write("agent-memory/hot.md", "## Now\n\n")
+    r = run("hot", tree)
+    assert (r.items, r.note, r.as_of) == ([], "", None)
 
 
 # ── queue ─────────────────────────────────────────────────────────────────
@@ -178,6 +185,26 @@ def test_context_reads_the_last_usage(tree):
     assert (r.value, r.unit, r.note) == (297000, "tokens", "briefing 3 KB")
 
 
+def test_context_ignores_other_advisors_and_projects(tree):
+    registry = RoomRegistry()
+    then = datetime(2026, 12, 1, tzinfo=UTC)
+    mine = tree.subject.project_id
+    registry.record_session(mine, ADVISOR, "mine", now=then)
+    registry.record_session(mine, "helm-ceo", "colleague", now=then + timedelta(days=1))
+    registry.record_session("prj_other", ADVISOR, "elsewhere", now=then + timedelta(days=2))
+    _transcript(tree, "mine", [_assistant(1, 1, 1)])
+    _transcript(tree, "colleague", [_assistant(2, 2, 2)])
+    _transcript(tree, "elsewhere", [_assistant(3, 3, 3)])
+    assert run("context", tree).value == 3
+
+
+def test_context_skips_a_line_with_an_infinite_count(tree):
+    RoomRegistry().record_session(tree.subject.project_id, ADVISOR, "s")
+    bad = '{"type": "assistant", "message": {"usage": {"input_tokens": Infinity}}}'
+    _transcript(tree, "s", [_assistant(1, 1, 1), bad])
+    assert run("context", tree).value == 3
+
+
 def test_context_without_a_transcript_is_absent(tree):
     RoomRegistry().record_session(tree.subject.project_id, ADVISOR, "gone")
     r = run("context", tree)
@@ -258,6 +285,18 @@ def test_feedback_with_a_wrong_row_shape_fails(tree):
         run("feedback", tree)
 
 
+@pytest.mark.parametrize(
+    "row",
+    ['{"item_count": Infinity}', '{"a": ' + "[" * 100_000 + "]" * 100_000 + "}"],
+    ids=["infinite-count", "nested-too-deep"],
+)
+def test_feedback_with_a_hostile_archive_row_fails(tree, row):
+    tree.write("ops/feedback/_index/index.jsonl", "")
+    tree.write("ops/feedback/_archive/2026.jsonl", row + "\n")
+    with pytest.raises(ValueError, match="damaged feedback records"):
+        run("feedback", tree)
+
+
 # ── specs ─────────────────────────────────────────────────────────────────
 
 
@@ -330,6 +369,23 @@ def test_audits_lists_the_failing_checks_of_the_subject(tree, monkeypatch, tmp_p
     assert seen[0]["cwd"] == str(tree.subject.code_root)
 
 
+@pytest.mark.parametrize(
+    ("name", "code", "level"),
+    [
+        ("versions", 2, "warn"),
+        ("versions", 1, "bad"),
+        ("advisor-labels", 2, "bad"),  # skipped: it measured nothing
+        ("scope-collision", 3, "bad"),
+    ],
+)
+def test_audits_without_a_summary_are_warn_only_where_exit_2_means_warnings(
+    tree, monkeypatch, name, code, level
+):
+    monkeypatch.setattr(builtins, "_audit_names", lambda: [name])
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: _done(args, code, "a line\n"))
+    assert [i.level for i in run("audits", tree).items] == [level]
+
+
 def test_audits_all_passing_is_one_ok_line(tree, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: _done(args, 0))
     r = run("audits", tree)
@@ -399,6 +455,25 @@ def test_ci_failure_names_the_command_and_hides_tokens(tree, monkeypatch, tmp_pa
     reason = str(caught.value)
     assert reason.startswith("gh api repos/acme/widgets: exit 4: bad credentials")
     assert "sekret" not in reason and "ghp_" not in reason
+
+
+@pytest.mark.parametrize("name", ["DB_PASSWORD", "GITHUB_PAT", "SMTP_PASSWD", "ssh_passphrase"])
+def test_ci_failure_hides_passwords(tree, monkeypatch, tmp_path, name):
+    monkeypatch.setenv(name, "hunter2-hunter2")
+    _gh(tmp_path, monkeypatch, f'echo "refused ${name}" >&2; exit 1\n')
+    with pytest.raises(ValueError) as caught:
+        run("ci", tree)
+    assert str(caught.value).endswith("refused ***")
+
+
+def test_ci_failure_strips_credentials_from_urls(tree, monkeypatch, tmp_path):
+    said = "proxy http://bob:p@ss@proxy.local:3128/x and https://tok3n@host.invalid refused"
+    _gh(tmp_path, monkeypatch, f'echo "{said}" >&2; exit 1\n')
+    with pytest.raises(ValueError) as caught:
+        run("ci", tree)
+    assert str(caught.value).endswith(
+        "proxy http://proxy.local:3128/x and https://host.invalid refused"
+    )
 
 
 def test_ci_timeout_is_a_readable_failure(tree, monkeypatch):

@@ -54,6 +54,8 @@ _SCRIPTS_DIR = Path(__file__).resolve().parents[2]
 _DATED = re.compile(r"(\d{4}-\d{2}-\d{2})-")
 _REPO_SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _TOKEN = re.compile(r"\b(?:gh[pousr]_|github_pat_)\w+")
+_SECRET_NAME = re.compile(r"TOKEN|SECRET|KEY|PASS|PAT$")
+_URL_USER = re.compile(r"(?<=://)[^/\s'\"]+@")
 _CI_FAILED = {"failure", "timed_out", "startup_failure"}
 
 
@@ -127,10 +129,11 @@ def _hot(subject: Subject, args: Mapping[str, str]) -> Result:
             continue
         found.append((stamp, match[2].strip()))
     found.sort(key=lambda pair: pair[0], reverse=True)
+    # No `as_of`: an old newest entry would mark a file that was just read as out of date.
     return ListResult(
         show="list",
         items=[_item(text) for _, text in found[:10]],
-        as_of=format_iso(found[0][0]) if found else None,
+        note=f"newest {format_iso(found[0][0])}" if found else "",
     )
 
 
@@ -235,7 +238,14 @@ def _last_context_size(session_id: str) -> int | None:
                         "cache_read_input_tokens",
                     )
                 )
-            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            except (
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+                RecursionError,
+            ):
                 continue  # a line cut mid-write, or one of another shape
             if size > 0:  # the harness writes zeros for messages no model produced
                 last = size
@@ -346,7 +356,7 @@ def _feedback(subject: Subject, args: Mapping[str, str]) -> Result:
         return _absent("no feedback index yet")
     try:
         intake = read_intake(root)
-    except (AttributeError, TypeError, ValueError) as exc:
+    except (AttributeError, TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError(_cut(f"damaged feedback records: {exc}")) from None
     return ProgressResult(show="progress", done=intake.resolved, total=intake.total, unit="resolved")
 
@@ -378,9 +388,9 @@ def _specs(subject: Subject, args: Mapping[str, str]) -> Result:
 
 def _redact(text: str) -> str:
     for name, value in os.environ.items():
-        if len(value) >= 8 and ("TOKEN" in name or "SECRET" in name or "KEY" in name):
+        if len(value) >= 8 and _SECRET_NAME.search(name.upper()):
             text = text.replace(value, "***")
-    return _TOKEN.sub("***", text)
+    return _TOKEN.sub("***", _URL_USER.sub("", text))
 
 
 def _last_line(*streams: str) -> str:
@@ -451,7 +461,10 @@ def _audits(subject: Subject, args: Mapping[str, str]) -> Result:
             (line for line in done.stdout.splitlines() if line.startswith("=== Summary:")), ""
         )
         crit = re.search(r"(\d+) CRIT", summary)
-        level: Level = "warn" if crit and crit[1] == "0" else "bad"
+        # Without a Summary, only `versions` uses exit 2 for "warnings only"; for
+        # advisor-labels and stale-refs it means nothing was measured.
+        warnings_only = crit[1] == "0" if crit else (name, done.returncode) == ("versions", 2)
+        level: Level = "warn" if warnings_only else "bad"
         note = summary or _last_line(done.stderr, done.stdout) or f"exit {done.returncode}"
         failing.append(_item(name, note, level))
     return ListResult(
