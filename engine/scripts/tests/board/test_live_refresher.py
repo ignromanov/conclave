@@ -266,16 +266,19 @@ def test_a_request_does_not_wait_until_due(room):
 
 
 def test_a_request_goes_before_what_is_due(room, source):
+    # One worker: two take their jobs in turn but run side by side, so which of them records
+    # its run first is not decided by the queue.
+    room.live.stop()
+    room.live.workers = 1
+    room.live.start()
     ids = [room.pin() for _ in range(4)]
     source.release.clear()
     room.live.tick()
-    assert source.started.acquire(timeout=WAIT) and source.started.acquire(timeout=WAIT)
-
+    assert source.started.acquire(timeout=WAIT)
     assert room.live.request("prj_test", "kai-cto", ids[3])
     source.release.set()
     room.settle()
-
-    assert room.runs.index(ids[3]) == 2
+    assert room.runs == [ids[0], ids[3], ids[1], ids[2]]
 
 
 def test_a_request_for_no_data_sticker(room):
