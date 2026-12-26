@@ -124,6 +124,22 @@ def write_gitignore(data: Path) -> bool:
     return True
 
 
+_GITATTRIBUTES_BODY = (
+    "# Parallel sessions each add a line to these files: keep both sides instead of a conflict.\n"
+    "agent-memory/hot.md merge=union\n"
+    "agent-memory/hot-archive.md merge=union\n"
+)
+
+
+def write_gitattributes(data: Path) -> bool:
+    """Write .conclave/.gitattributes so parallel sessions merge hot.md. Idempotent."""
+    ga = data / ".gitattributes"
+    if ga.exists():
+        return False
+    ga.write_text(_GITATTRIBUTES_BODY)
+    return True
+
+
 def offer_git_init(project: Path) -> str:
     """Version-control offer for a consumer project that isn't a git repo (#52).
 
@@ -288,6 +304,7 @@ def main() -> int:
 
     scaffold_tree(data)
     gitignore_written = write_gitignore(data)
+    write_gitattributes(data)
     roster_written = write_roster(data, name, owner)
     context_written = write_project_context(data, name)
     scaffold_wiki(data, name)

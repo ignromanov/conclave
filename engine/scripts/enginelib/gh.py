@@ -55,16 +55,37 @@ def _parse_rows(json_str: str) -> list[str]:
     return rows
 
 
+def _rest_list(path: str, jq: str, limit: int, **params: str) -> list[dict]:
+    """Rows of a REST list endpoint, one JSON object per `jq` output line.
+
+    The fallback of every `gh <noun> list` here: those are GraphQL, which Claude Code cloud
+    sessions refuse (403), while `gh api repos/<attached repo>/...` is served. Reads all pages
+    unless one page already holds `limit` rows. Raises RuntimeError like `_run_gh`.
+    """
+    per_page = min(limit, 100)
+    args = ["api", path, "--method", "GET", "-f", f"per_page={per_page}"]
+    if limit > 100:
+        args.append("--paginate")
+    for key, value in params.items():
+        args += ["-f", f"{key}={value}"]
+    out = _run_gh([*args, "--jq", jq])
+    return [json.loads(line) for line in out.splitlines() if line][:limit]
+
+
+def _open_rows(label: str, repo: str) -> list[str]:
+    try:
+        return _parse_rows(_run_gh([
+            "issue", "list", "-R", repo, "--label", label, "--state", "open",
+            "--json", "number,title,labels", "--limit", str(SEARCH_LIMIT),
+        ]))
+    except RuntimeError:
+        rows = _rest_list(f"repos/{repo}/issues", _REST_ROW, SEARCH_LIMIT, state="open", labels=label)
+        return _parse_rows(json.dumps(rows))
+
+
 def gh_advisor_issues(advisor: str, repo: str) -> list[str]:
     """Open issues labeled advisor:<advisor> in repo. Returns formatted rows."""
-    args = [
-        "issue", "list",
-        "-R", repo,
-        "--label", advisor_label(advisor),
-        "--state", "open",
-        "--json", "number,title,labels",
-    ]
-    return _parse_rows(_run_gh(args))
+    return _open_rows(advisor_label(advisor), repo)
 
 
 # #204 — the snapshot cap. Was 50, which is below a real advisor queue: the authoring
@@ -125,15 +146,10 @@ def _list_over_rest(labels: list[str], state: str, repos: list[str]) -> str:
     """
     rows = []
     for repo in repos:
-        out = _run_gh([
-            "api", f"repos/{repo}/issues", "--method", "GET", "--paginate",
-            "-f", f"labels={','.join(labels)}",
-            "-f", f"state={state}",
-            "-f", "per_page=100",
-            "--jq", _REST_ROW,
-        ])
         repository = {"name": repo.split("/")[-1], "nameWithOwner": repo}
-        rows += [{**json.loads(line), "repository": repository} for line in out.splitlines() if line]
+        found = _rest_list(f"repos/{repo}/issues", _REST_ROW, SEARCH_LIMIT,
+                           state=state, labels=",".join(labels))
+        rows += [{**row, "repository": repository} for row in found]
     return json.dumps(rows[:SEARCH_LIMIT])
 
 
@@ -157,14 +173,7 @@ def search_closed_by_labels(advisor: str, repos: list[str], sticky_labels: list[
 
 def gh_global_p0(repo: str) -> list[str]:
     """Open p0 issues in repo. Returns formatted rows."""
-    args = [
-        "issue", "list",
-        "-R", repo,
-        "--label", "p0",
-        "--state", "open",
-        "--json", "number,title,labels",
-    ]
-    return _parse_rows(_run_gh(args))
+    return _open_rows("p0", repo)
 
 
 def list_labels(repo: str) -> list[str]:
@@ -174,8 +183,12 @@ def list_labels(repo: str) -> list[str]:
     would make `audit advisor-labels` report live advisors as label-less — a false
     CRIT dressed as a measurement.
     """
-    raw = _run_gh(["label", "list", "-R", repo, "--json", "name", "--limit", str(SEARCH_LIMIT)])
-    return [row["name"] for row in json.loads(raw)]
+    try:
+        rows = json.loads(_run_gh(
+            ["label", "list", "-R", repo, "--json", "name", "--limit", str(SEARCH_LIMIT)]))
+    except RuntimeError:
+        rows = _rest_list(f"repos/{repo}/labels", ".[] | {name}", SEARCH_LIMIT)
+    return [row["name"] for row in rows]
 
 
 def create_label(repo: str, name: str) -> None:
@@ -195,11 +208,13 @@ def open_issue_label_counts(repo: str) -> tuple[dict[str, int], bool]:
     The bool is the page cap, returned rather than swallowed: a count that silently
     stops at the limit is a wrong answer, while a count known to be a floor is a fact.
     """
-    raw = _run_gh([
-        "issue", "list", "-R", repo, "--state", "open",
-        "--json", "labels", "--limit", str(SEARCH_LIMIT),
-    ])
-    issues = json.loads(raw)
+    try:
+        issues = json.loads(_run_gh([
+            "issue", "list", "-R", repo, "--state", "open",
+            "--json", "labels", "--limit", str(SEARCH_LIMIT),
+        ]))
+    except RuntimeError:
+        issues = _rest_list(f"repos/{repo}/issues", _REST_ROW, SEARCH_LIMIT, state="open")
     counts: dict[str, int] = {}
     for issue in issues:
         for label in issue["labels"]:
@@ -209,23 +224,49 @@ def open_issue_label_counts(repo: str) -> tuple[dict[str, int], bool]:
 
 def has_any_issues(repo: str) -> bool:
     """Return True if *repo* has ever had at least one GitHub issue (open or closed)."""
-    raw = _run_gh([
-        "issue", "list", "-R", repo, "--state", "all", "--limit", "1", "--json", "number",
-    ])
-    return bool(json.loads(raw))
+    try:
+        return bool(json.loads(_run_gh([
+            "issue", "list", "-R", repo, "--state", "all", "--limit", "1", "--json", "number",
+        ])))
+    except RuntimeError:
+        # REST lists pull requests as issues, so one row is not enough: a repo whose newest
+        # rows are all PRs would read as having no issues.
+        return bool(_rest_list(f"repos/{repo}/issues", _REST_ROW, _STATE_LIMIT, state="all"))
+
+
+#: Rows `states` reads. A REST page of issues also spends rows on pull requests, but the
+#: `jq` filter drops them before the cap is applied.
+_STATE_LIMIT = 1000
+
+
+def states(repo: str, kind: str) -> dict[int, str]:
+    """number → OPEN | CLOSED | MERGED for every `kind` ("issue" or "pr") of *repo*."""
+    try:
+        rows = json.loads(_run_gh([
+            kind, "list", "-R", repo, "--state", "all", "--limit", str(_STATE_LIMIT),
+            "--json", "number,state",
+        ]) or "[]")
+    except RuntimeError:
+        path, jq = (
+            (f"repos/{repo}/pulls", REST_PR_ROW) if kind == "pr"
+            else (f"repos/{repo}/issues", _REST_ROW)
+        )
+        rows = _rest_list(path, jq, _STATE_LIMIT, state="all")
+    return {int(row["number"]): str(row["state"]).upper() for row in rows}
+
+
+# REST says "closed" for a merged PR too; `merged_at` tells the two apart.
+REST_PR_ROW = (
+    ".[] | {number, headRefName: .head.ref, headRefOid: .head.sha,"
+    ' state: (if .merged_at then "MERGED" else (.state | ascii_upcase) end)}'
+)
 
 
 def closed_issue_and_pr_numbers(repo: str) -> set[int]:
     """Return the union of closed issue numbers and merged PR numbers on *repo*."""
-    issues_raw = _run_gh([
-        "issue", "list", "-R", repo, "--state", "closed", "--limit", "1000", "--json", "number",
-    ])
-    prs_raw = _run_gh([
-        "pr", "list", "-R", repo, "--state", "merged", "--limit", "1000", "--json", "number",
-    ])
-    nums = {int(row["number"]) for row in json.loads(issues_raw) if "number" in row}
-    nums |= {int(row["number"]) for row in json.loads(prs_raw) if "number" in row}
-    return nums
+    issues, prs = states(repo, "issue"), states(repo, "pr")
+    return ({n for n, s in issues.items() if s == "CLOSED"}
+            | {n for n, s in prs.items() if s == "MERGED"})
 
 
 def create_issue(title: str, body: str, labels: list[str]) -> None:

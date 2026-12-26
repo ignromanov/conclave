@@ -245,3 +245,27 @@ def test_ambient_github_token_alone_suppresses_the_bridge(monkeypatch):
     gh._run_gh(["issue", "list"])
 
     assert rec.kwargs.get("env") is None
+
+
+def _refusing(served):
+    """gh as a cloud session has it: every GraphQL command is a 403, `gh api` is served."""
+    def run(args):
+        if args[0] != "api":
+            raise RuntimeError("HTTP 403: GitHub GraphQL is not available from Claude Code sessions")
+        return "\n".join(json.dumps(row) for row in served[args[1]])
+    return run
+
+
+def test_every_reader_answers_when_graphql_is_refused(monkeypatch):
+    issue = {"number": 7, "title": "t", "state": "closed", "labels": [{"name": "p0"}], "updatedAt": ""}
+    monkeypatch.setattr(gh, "_run_gh", _refusing({
+        "repos/o/r/issues": [issue],
+        "repos/o/r/pulls": [{"number": 8, "state": "MERGED"}, {"number": 9, "state": "CLOSED"}],
+        "repos/o/r/labels": [{"name": "p0"}],
+    }))
+    assert gh.gh_global_p0("o/r") == ["#7 | t | p0"]
+    assert gh.list_labels("o/r") == ["p0"]
+    assert gh.open_issue_label_counts("o/r") == ({"p0": 1}, False)
+    assert gh.has_any_issues("o/r") is True
+    assert gh.states("o/r", "issue") == {7: "CLOSED"}
+    assert gh.closed_issue_and_pr_numbers("o/r") == {7, 8}, "a PR closed unmerged is not done"

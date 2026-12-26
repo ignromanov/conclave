@@ -325,3 +325,23 @@ def test_a_long_lived_branch_is_never_offered_for_cleanup(
     out = capsys.readouterr().out
     cleanups = [ln.split("cleanup:", 1)[1].strip() for ln in out.splitlines() if "cleanup:" in ln]
     assert cleanups == ["git branch -D feature ; git push origin --delete feature"]
+
+
+def test_pull_requests_come_over_rest_when_graphql_is_refused(tmp_path, monkeypatch):
+    """A cloud session answers `gh pr list` with 403, which read as "gh did not answer"."""
+    import json
+    import subprocess
+
+    calls = []
+
+    def _run(cmd, **kwargs):
+        calls.append(cmd[1])
+        if cmd[1] == "pr":
+            return subprocess.CompletedProcess(cmd, 1, "", "HTTP 403: GraphQL is not available")
+        row = {"number": 5, "headRefName": "feat", "headRefOid": "abc", "state": "MERGED"}
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(row) + "\n", "")
+
+    monkeypatch.setattr(subprocess, "run", _run)
+    (branch, pr), = status_cmd._gh_pull_requests(tmp_path)
+    assert calls == ["pr", "api"]
+    assert (branch, pr.number, pr.state) == ("feat", 5, "MERGED")

@@ -13,6 +13,7 @@ never a delete.
 """
 from __future__ import annotations
 
+from datetime import date, timedelta
 from pathlib import Path
 
 from tests.cmd.helpers import run_engine
@@ -54,7 +55,7 @@ def test_archived_handoff_leaves_resume_scan(tmp_path):
 
     root = tmp_path / "data"
     d = root / "ops" / "handoffs"
-    h = _write_handoff(d, "2026-07-09-forge-charter-shipped.md")
+    h = _write_handoff(d, f"{date.today()}-forge-charter-shipped.md")
 
     found_before, _ = _step1b_resume_scan("forge", root)
     assert any(h.name in line for line in found_before), "setup: handoff not surfaced before archiving"
@@ -157,36 +158,28 @@ def _resume_scan(advisor: str, root: Path):
 
 def test_an_untouched_handoff_is_demoted_to_stale(tmp_path):
     """archive-handoff gives handoffs a terminal state, but nothing invokes it, and the
-    scan ranks by mtime alone — two handoffs were surfacing as interrupted work at 1374h
+    scan ranked by age alone — two handoffs were surfacing as interrupted work at 1374h
     and 1226h, both tracking PRs merged in July. Age stands in for the consumed-state the
-    format still lacks.
+    format still lacks. The age is the day in the name: a clone sets every mtime to now.
     """
-    import os
-    import time
-
     root = tmp_path / "data"
     d = root / "ops" / "handoffs"
     old = _write_handoff(d, "2026-07-09-forge-shipped-in-july.md")
-    fresh = _write_handoff(d, "2026-08-30-forge-still-live.md")
-    ancient = time.time() - 400 * 3600
-    os.utime(old, (ancient, ancient))
+    fresh = _write_handoff(d, f"{date.today()}-forge-still-live.md")
 
     live, stale = _resume_scan("forge", root)
     assert any(fresh.name in ln for ln in live), "a fresh handoff must still read as live"
-    assert not any(old.name in ln for ln in live), "400h handoff still presented as live work"
+    assert not any(old.name in ln for ln in live), "an old handoff still presented as live work"
     assert any(old.name in ln for ln in stale), "stale handoff was dropped, not demoted"
 
 
 def test_the_stale_threshold_is_operator_settable(tmp_path):
     """A long-running thread is a real thing; the default must be raisable, not a wall."""
     import os
-    import time
 
     root = tmp_path / "data"
     d = root / "ops" / "handoffs"
-    h = _write_handoff(d, "2026-07-09-forge-slow-but-live.md")
-    ancient = time.time() - 400 * 3600
-    os.utime(h, (ancient, ancient))
+    h = _write_handoff(d, f"{date.today() - timedelta(days=17)}-forge-slow-but-live.md")
 
     os.environ["CONCLAVE_HANDOFF_STALE_HOURS"] = "1000"
     try:

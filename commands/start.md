@@ -32,11 +32,17 @@ issue match, the branch audit and the skill chain load with `/conclave:processin
 
 Both already ran, best-effort. Neither blocks the session.
 
+**Cloud session** (`CLAUDE_CODE_REMOTE=true`): link the clones once, then start **every** engine command
+with `. ~/.conclave-env;`, because no variable survives between commands:
+```bash
+python3 "${CONCLAVE_ENGINE_ROOT:-${CLAUDE_PLUGIN_ROOT}/engine}/scripts/init/cloud_link.py" --advisor <advisor>
+```
+
 ### 1. Load what is fresh
 
 1. Run session-init, unless the `/conclave-<id>` router already ran it in this session:
    ```bash
-   python3 engine/scripts/lifecycle/session_init.py --advisor <advisor>
+   python3 "${CONCLAVE_ENGINE_ROOT:-${CLAUDE_PLUGIN_ROOT}/engine}/scripts/lifecycle/session_init.py" --advisor <advisor>
    ```
    Exit codes: 0 = briefing unchanged, 2 = regenerated, 1 = the briefing could not
    be built: tell the operator, and do not treat the one on disk as current.

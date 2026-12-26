@@ -12,6 +12,14 @@ ${CLAUDE_PLUGIN_ROOT} populated — this is the window where the consumer's
 resolved absolute paths by conclave_init.register_hook) can be repaired after the old
 plugin cache dir has been removed.
 
+The commands reach the shell with ${CLAUDE_PLUGIN_ROOT} already replaced by a path, and the
+variable itself is usually unset there. Then this file's own location is the plugin root, and
+only a registration whose engine is gone from disk is repaired: one that still exists can be a
+checkout the operator registered on purpose.
+
+A cloud session repairs nothing: `.claude/settings.json` there is a clone of the operator's, and its
+paths are right on the operator's computer.
+
 Best-effort: always exits 0 so a missing/unreadable settings file, or a missing
 CLAUDE_PLUGIN_ROOT, never blocks a session start. The interpreter-floor guard below is the
 one exception — a sub-floor interpreter is not a repairable condition, and Step 1 of
@@ -40,10 +48,11 @@ from enginelib.snapshot import snapshot_write  # noqa: E402
 
 
 def main() -> int:
-    plugin_root_env = os.environ.get("CLAUDE_PLUGIN_ROOT")
-    if not plugin_root_env:
-        print("[reconcile-hook] CLAUDE_PLUGIN_ROOT unset — skipping (nothing to repair against)")
+    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+        print("[reconcile-hook] cloud session — the registered paths belong to the operator's computer")
         return 0
+
+    plugin_root_env = os.environ.get("CLAUDE_PLUGIN_ROOT")
 
     project_dir = os.environ.get("CLAUDE_PROJECT_DIR", os.getcwd())
     settings_path = Path(project_dir) / ".claude" / "settings.json"
@@ -57,7 +66,15 @@ def main() -> int:
         print(f"[reconcile-hook] {settings_path} unreadable ({e}) — skipping best-effort")
         return 0
 
-    plugin_root = Path(plugin_root_env)
+    if plugin_root_env:
+        plugin_root = Path(plugin_root_env)
+    else:
+        registered = (settings.get("env") or {}).get("CONCLAVE_ENGINE_ROOT", "")
+        if not registered or Path(registered).is_dir():
+            print(f"[reconcile-hook] {settings_path} left as is: "
+                  f"{'its engine exists' if registered else 'no engine registered there'}")
+            return 0
+        plugin_root = Path(__file__).resolve().parents[3]
     updated, changed = reconcile_hook(plugin_root, settings)
     if not changed:
         print(f"[reconcile-hook] {settings_path} already current")

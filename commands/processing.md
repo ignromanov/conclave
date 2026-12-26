@@ -55,11 +55,13 @@ ROOT="${CONCLAVE_ENGINE_ROOT:-${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/engine}}
 : "${ROOT:?no engine root — export CONCLAVE_ENGINE_ROOT (the engine/ dir) or CLAUDE_PLUGIN_ROOT}"
 ADVISOR="<advisor>"
 for REPO in $(PYTHONPATH="$ROOT/scripts" python3 -m engine lifecycle gh-repos); do
-  gh issue list -R "$REPO" --label "advisor:$ADVISOR" --state open --limit 200
-  gh issue list -R "$REPO" --label p0 --state open --limit 200          # every advisor's blockers
-  gh issue list -R "$REPO" --label p1 --state open --limit 200 \
-    --json number,title,labels,updatedAt \
-    --jq "[.[] | select([.labels[].name] | index(\"advisor:$ADVISOR\") | not)] | sort_by(.updatedAt) | reverse
+  for LABEL in "advisor:$ADVISOR" p0; do          # p0: every advisor's blockers
+    echo "== $REPO $LABEL"
+    gh api "repos/$REPO/issues?state=open&labels=$LABEL&per_page=100" --paginate \
+      --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
+  done
+  gh api "repos/$REPO/issues?state=open&labels=p1&sort=updated&per_page=100" \
+    --jq "[.[] | select(.pull_request | not) | select([.labels[].name] | index(\"advisor:$ADVISOR\") | not)]
           | \"possibly mis-routed p1: \(length) open\", (.[:5][] | \"  #\(.number) \(.title[:72])\")"
 done
 ```
@@ -73,7 +75,7 @@ done
   yours. Render the count and those five titles, never the full list. If one is plainly your domain,
   name it and propose a relabel; do not silently adopt or relabel it.
 - The briefing and GitHub disagree → GitHub is the truth. `/conclave:done` handles the cleanup.
-- A count equal to `--limit` is truncated, not measured: re-run with a higher bound. `gh-repos` exits
+- The p1 count covers one page: 100 means "at least 100". `gh-repos` exits
   1 when no repo is configured; never build the slug from raw roster keys.
 
 ## 3. Branch audit (Feature/Epic)

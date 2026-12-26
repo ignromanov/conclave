@@ -235,7 +235,11 @@ def test_machine_local_settings_are_gitignored():
     if _git("rev-parse", "--is-inside-work-tree").returncode != 0:
         pytest.skip("not a git work tree")
     offenders = []
-    for rel in _MACHINE_LOCAL_WIRING:
+    wiring = _MACHINE_LOCAL_WIRING
+    if (REPO_ROOT / ".claude").is_symlink():
+        # A cloud session links the directory; git refuses paths behind a link and stages the link.
+        wiring = (".claude",)
+    for rel in wiring:
         if _git("check-ignore", "-q", "--", rel).returncode != 0:
             offenders.append(f"{rel} — not gitignored (a `git add -A` would stage it)")
         if _git("ls-files", "--error-unmatch", "--", rel).returncode == 0:

@@ -282,3 +282,12 @@ def test_no_reexec_when_data_dir_unset(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert "usage" in result.stdout.lower()
+
+
+def test_start_names_a_missing_dependency_instead_of_only_skipping(monkeypatch, capsys):
+    from init import provision_deps
+
+    monkeypatch.delenv("CLAUDE_PLUGIN_DATA", raising=False)
+    monkeypatch.setattr(provision_deps, "missing_requirements", lambda: ["PyYAML>=6.0"])
+    assert provision_deps.main() == 0
+    assert "missing: PyYAML>=6.0" in capsys.readouterr().out

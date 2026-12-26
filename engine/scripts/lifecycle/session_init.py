@@ -61,6 +61,7 @@ from enginelib.advisors import (  # noqa: E402 (follows the sys.path bootstrap a
     known_advisors,
     with_meta,
 )
+from enginelib.age import written_at  # noqa: E402
 from enginelib.frontmatter import fm_get_block  # noqa: E402
 from enginelib.paths import (  # noqa: E402
     check_legacy_data_root_env,
@@ -336,7 +337,7 @@ def _detect_first_launch(advisor: str, root: Path) -> tuple[bool, str]:
 
 # A handoff whose whole purpose is "pick this up next session" and that nothing has
 # touched in two weeks is not interrupted work — it is residue. Handoffs have no terminal
-# state (#55): the scan ranks by mtime and never learns that the work shipped, so an
+# state (#55): the scan ranks by age and never learns that the work shipped, so an
 # exhausted one resurfaces forever. Two observed at 1374h and 1226h; both tracked PRs that
 # merged in July. Age is a proxy for the consumed-state the format still lacks, so this
 # demotes rather than hides: the lines are still printed, under a heading that says what
@@ -391,7 +392,7 @@ def _step1b_resume_scan(advisor: str, root: Path) -> tuple[list[str], list[str]]
         if frontmatter.fm_get(path, "session") == own_token:
             continue
         try:
-            age_h = (int(time.time()) - int(path.stat().st_mtime)) // 3600
+            age_h = int(time.time() - written_at(path, stamp=frontmatter.fm_get(path, "created"))) // 3600
         except OSError:
             age_h = -1
         reading = record.read(path.read_bytes().decode("utf-8", errors="replace"))
@@ -415,7 +416,7 @@ def _step1b_resume_scan(advisor: str, root: Path) -> tuple[list[str], list[str]]
         roster = with_meta(_known_advisors(root))
         for handoff in handoffs_for_advisor(handoffs_dir, advisor, roster):
             try:
-                age_h = (int(time.time()) - int(handoff.stat().st_mtime)) // 3600
+                age_h = int(time.time() - written_at(handoff)) // 3600
             except OSError:
                 age_h = -1
             line = f"  handoff: {handoff.name} age={age_h}h"
@@ -466,7 +467,7 @@ def _step1c_reflexion(advisor: str, root: Path) -> list[str]:
 
     session_files = sorted(
         files_for_advisor(sessions_dir, advisor, field="advisor"),
-        key=lambda p: p.stat().st_mtime,
+        key=lambda p: (written_at(p), p.name),
         reverse=True,
     )[:3]
 

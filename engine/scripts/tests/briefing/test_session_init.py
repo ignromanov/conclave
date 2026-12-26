@@ -6,6 +6,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -163,9 +164,19 @@ class TestResumeScan:
         root = _make_root(tmp_path)
         handoffs = root / "ops" / "handoffs"
         handoffs.mkdir(parents=True, exist_ok=True)
-        _write(handoffs / "2026-05-22-kai-cto-session.md", "# handoff\n")
+        _write(handoffs / f"{datetime.now():%Y-%m-%d}-kai-cto-session.md", "# handoff\n")
         items, _ = session_init._step1b_resume_scan("kai-cto", root)
         assert any("handoff" in i and "kai-cto" in i for i in items)
+
+    def test_a_clone_does_not_refresh_an_old_handoff(self, tmp_path):
+        """The file is new on this disk, as every file of a cloud session is; its name says May."""
+        root = _make_root(tmp_path)
+        handoffs = root / "ops" / "handoffs"
+        handoffs.mkdir(parents=True, exist_ok=True)
+        _write(handoffs / "2026-05-22-kai-cto-session.md", "# handoff\n")
+        items, stale = session_init._step1b_resume_scan("kai-cto", root)
+        assert not any("handoff" in i for i in items)
+        assert any("handoff" in i and "age=0h" not in i for i in stale)
 
     def test_skips_other_advisor_handoff(self, tmp_path):
         root = _make_root(tmp_path)
@@ -1255,7 +1266,7 @@ class TestRenderDashboard:
             _write(root / ".claude" / "agents" / f"{advisor}.md", "# advisor\n")
         _write(root / "agent-memory" / "advisors" / "sessions" / "2026-09-14-x.md",
                "---\nadvisor: vera-cto\n---\n")
-        _write(root / "ops" / "handoffs" / "2026-09-14-vera-cto-x.md", "# Handoff\n\n**To**: vera-cto\n")
+        _write(root / "ops" / "handoffs" / f"{datetime.now():%Y-%m-%d}-vera-cto-x.md", "# Handoff\n\n**To**: vera-cto\n")
 
         def _no_fetch(advisor, root):
             raise AssertionError(f"fetched for {advisor}")
@@ -1264,7 +1275,7 @@ class TestRenderDashboard:
         monkeypatch.setattr(session_init, "_step_cadence_guard",
                             lambda: session_init.CadenceGuard([]))
         result = session_init.render_dashboard(root)
-        _write(root / "ops" / "handoffs" / "2026-09-14-y.md", "# Handoff\n\n**To**: privacy-trust\n")
+        _write(root / "ops" / "handoffs" / f"{datetime.now():%Y-%m-%d}-y.md", "# Handoff\n\n**To**: privacy-trust\n")
         assert "  privacy-trust — no session yet" in result
         assert "  privacy-trust — no session yet, unfinished: handoffs 1" in session_init.render_dashboard(root)
         assert "  vera-cto — unfinished: handoffs 1" in result

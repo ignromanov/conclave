@@ -25,6 +25,9 @@ This checkout is **two repos**. The split is by *audience*, not by language:
 | **Audience** | anyone who installs Conclave | the operator |
 | **You write here** | code, tests, shipped docs | **specs, plans, research, decisions, feedback, handoffs, memory** |
 
+In a cloud session the two repos are sibling clones: `python3 engine/scripts/init/cloud_link.py --advisor <id>`
+links them, then start each engine command with `. ~/.conclave-env;`.
+
 **Specs and plans go in DATA. Always.**
 
 - Spec → `.conclave/ops/specs/<NNN-slug>/spec.md`

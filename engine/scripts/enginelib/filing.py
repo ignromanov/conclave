@@ -501,6 +501,12 @@ def close_session(opts: CloseSessionOpts) -> str:
     folded = _fold_checkpoint(opts.advisor, opts.session_id)
     progress_text, checkpoint_paths = folded.text, folded.paths
 
+    # An omitted --goal falls back to the first unit the session declared: the ledger already
+    # holds what the session set out to do, and "(no goal stated)" denied it.
+    from enginelib.checkpoint.record import KIND_INTENT
+
+    goal = opts.goal or next((e.text for e in folded.entries if e.kind == KIND_INTENT), "")
+
     # 9c. R12 — the close gate (spec 117 T8). `shipped M` is about to be written as a statement
     # in the present tense, and the checks behind it ran at append time, possibly days ago. Every
     # completed unit is resolved again; one whose evidence no longer holds is a claim the world
@@ -560,7 +566,7 @@ def close_session(opts: CloseSessionOpts) -> str:
         "mentions_resolved": mentions_val,
         "duration_estimate": duration_val,
         "reflexion": reflexion_val,
-        "goal": opts.goal,
+        "goal": goal,
         "body": body_text,
         "followups": followups_text,
         "progress": progress_text,
@@ -594,7 +600,7 @@ def close_session(opts: CloseSessionOpts) -> str:
     # 15. Hot append (best-effort, guarded)
     try:
         from enginelib.memory import hot
-        goal_line = opts.goal or "(no goal stated)"
+        goal_line = goal or "(no goal stated)"
         hot.append("open-threads", opts.advisor, f"closed session {opts.slug}: {goal_line}")
     except (ImportError, OSError):
         _log.debug("hot.append open-threads skipped (expected)", exc_info=True)

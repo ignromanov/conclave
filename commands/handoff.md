@@ -39,9 +39,9 @@ Structured fields with concrete values, never narrative prose ("we discussed…"
 ## Validation — before filing
 
 1. Every path in "Current State" exists (`ls` each one).
-2. The GH issue is still open: `gh issue view <N> -R <code-repo> --json state`. Closed means the
+2. The GH issue is still open: `gh api repos/<code-repo>/issues/<N> --jq .state`. Closed means the
    handoff is already exhausted: file nothing, or reference the successor issue. Issues live in the
-   CODE repo, never in DATA, so pass `-R`.
+   CODE repo, never in DATA, so name that repo.
 3. Next Steps are actionable, and Required Skills are real names from the available-skills list.
 4. A failure's root cause is stated as fact only with the output that confirmed it; otherwise label it
    `hypothesis:`.
