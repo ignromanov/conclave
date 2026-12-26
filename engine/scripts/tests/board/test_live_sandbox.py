@@ -6,6 +6,8 @@ and fails on a skip. The rest use a stand-in for `srt` and run everywhere.
 from __future__ import annotations
 
 import argparse
+import inspect
+import json
 import os
 import shutil
 import subprocess
@@ -58,6 +60,7 @@ def project(tmp_path: Path) -> Path:
 def run(project: Path, body: str, *, name: str = "s.py", **kwargs: object) -> str:
     script = write(project.parent / "scripts" / name, body)
     access = kwargs.pop("access", Access(read=(project,)))
+    kwargs.setdefault("avoid", ())
     return run_sandboxed(script, access, cwd=project, **kwargs)  # type: ignore[arg-type]
 
 
@@ -109,7 +112,7 @@ def passed_probe(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def refusal(script: Path, cwd: Path) -> str:
     with pytest.raises(RunRefused) as caught:
-        run_sandboxed(script, Access(read=(cwd,)), cwd=cwd)
+        run_sandboxed(script, Access(read=(cwd,)), cwd=cwd, avoid=())
     return caught.value.code
 
 
@@ -310,10 +313,10 @@ def test_a_shared_temporary_file_that_vanishes_under_the_start_is_tried_again(
     passed_probe(monkeypatch)
     script = write(tmp_path / "s.sh", "echo ran\n")
     if failures == 1:
-        assert run_sandboxed(script, Access(read=()), cwd=tmp_path) == "ran\n"
+        assert run_sandboxed(script, Access(read=()), cwd=tmp_path, avoid=()) == "ran\n"
     else:
         with pytest.raises(ValueError, match="bwrap"):
-            run_sandboxed(script, Access(read=()), cwd=tmp_path)
+            run_sandboxed(script, Access(read=()), cwd=tmp_path, avoid=())
         assert len(count.read_text().splitlines()) == 3
 
 
@@ -518,7 +521,7 @@ def test_a_program_planted_in_the_project_is_never_run(
     entry = entry.format(project=project, name=project.name)
     monkeypatch.setenv("PATH", f"{entry}{os.pathsep}{os.environ['PATH']}")
     script = write(tmp_path / "scripts" / "s.sh", "echo real\n")
-    assert run_sandboxed(script, Access(read=(project,)), cwd=project) == "real\n"
+    assert run_sandboxed(script, Access(read=(project,)), cwd=project, avoid=()) == "real\n"
     assert not marker.exists()
 
 
@@ -530,7 +533,7 @@ def test_the_script_still_starts_in_its_own_folder(
     project = tmp_path / "proj"
     project.mkdir()
     script = write(tmp_path / "scripts" / "s.sh", "pwd\n")
-    assert run_sandboxed(script, Access(read=()), cwd=project).strip() == str(project.resolve())
+    assert run_sandboxed(script, Access(read=()), cwd=project, avoid=()).strip() == str(project.resolve())
 
 
 # ── the script file is what it seems ──────────────────────────────────────
@@ -560,7 +563,7 @@ def test_a_script_that_is_not_the_file_it_seems_is_refused(
     else:
         script = secret
     with pytest.raises(RunRefused) as caught:
-        run_sandboxed(script, Access(read=()), cwd=tmp_path)
+        run_sandboxed(script, Access(read=()), cwd=tmp_path, avoid=())
     assert caught.value.code == "bad_source"
     assert "invented-marker" not in caught.value.detail
 
@@ -573,7 +576,7 @@ def test_a_link_above_the_scripts_folders_is_fine(
     write(tmp_path / "data" / "scripts" / "me" / "s.sh", "echo ran\n")
     (tmp_path / "link").symlink_to(tmp_path / "data")
     script = tmp_path / "link" / "scripts" / "me" / "s.sh"
-    assert run_sandboxed(script, Access(read=()), cwd=tmp_path) == "ran\n"
+    assert run_sandboxed(script, Access(read=()), cwd=tmp_path, avoid=()) == "ran\n"
 
 
 # ── the interpreter ───────────────────────────────────────────────────────
@@ -700,7 +703,7 @@ def in_background(script: Path, timeout_s: float) -> str:
     return (
         f"script = Path({str(script)!r})\n"
         "threading.Thread(daemon=True, target=lambda: sandbox.run_sandboxed(\n"
-        f"    script, sandbox.Access(read=()), cwd=script.parent, timeout_s={timeout_s})).start()\n"
+        f"    script, sandbox.Access(read=()), cwd=script.parent, avoid=(), timeout_s={timeout_s})).start()\n"
     )
 
 
@@ -815,7 +818,7 @@ def test_a_script_ended_by_a_signal_is_not_a_good_result(
     passed_probe(monkeypatch)
     script = write(tmp_path / "s.sh", f"echo half a result\nkill -TERM {target}\nsleep 1\n")
     with pytest.raises(ValueError):
-        run_sandboxed(script, Access(read=()), cwd=tmp_path)
+        run_sandboxed(script, Access(read=()), cwd=tmp_path, avoid=())
 
 
 @needs_srt
@@ -824,3 +827,188 @@ def test_a_script_ended_by_a_signal_is_not_a_good_result(
 def test_cannot_read_another_spelling(project: Path, name: str) -> None:
     write(project / name, "never-readable")
     assert read_in_sandbox(project, project / name).startswith("refused")
+
+
+# ── a start that failed, and a script that only says so ───────────────────
+
+
+def once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> tuple[Path, Path]:
+    """A script that counts how often it ran, with a stand-in that protects nothing."""
+    count = tmp_path / "runs"
+    fake_srt(tmp_path, monkeypatch)
+    passed_probe(monkeypatch)
+    return write(tmp_path / "s.sh", f"echo x >> '{count}'\n{body}\n"), count
+
+
+@pytest.mark.parametrize("body", [
+    """echo "bwrap: Can't create file at /tmp/claude/x: Read-only file system" >&2; exit 1""",
+    "exec 2>&-; exit 1",
+    'kill -KILL "$PPID"; sleep 1',
+    "head -c 20000 /dev/zero | tr '\\0' e >&2; exit 1",
+])
+def test_a_script_that_ran_is_never_started_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str
+) -> None:
+    script, count = once(tmp_path, monkeypatch, body)
+    with pytest.raises(ValueError):
+        run_sandboxed(script, Access(read=()), cwd=tmp_path, avoid=())
+    assert count.read_text() == "x\n"
+
+
+def test_all_starts_share_one_time_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_srt(tmp_path, monkeypatch, then="sleep 0.7; exit 1")
+    passed_probe(monkeypatch)
+    script = write(tmp_path / "s.sh", "echo never\n")
+    begun = time.monotonic()
+    with pytest.raises(ValueError, match="killed after 1 s"):
+        run_sandboxed(script, Access(read=()), cwd=tmp_path, avoid=(), timeout_s=1)
+    assert time.monotonic() - begun < 1.9
+
+
+@pytest.mark.parametrize("said", ["feedfacefeedface ", "feedfacefeedface ended",
+                                  "feedfacefeedface ended 0 more"])
+def test_a_status_line_of_another_form_is_no_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, said: str
+) -> None:
+    monkeypatch.setattr(sandbox.secrets, "token_hex", lambda n=None: "feedfacefeedface")
+    fake_srt(tmp_path, monkeypatch, then=f"echo '{said}' >&2; exit 0")
+    passed_probe(monkeypatch)
+    script = write(tmp_path / "s.sh", "echo never\n")
+    with pytest.raises(ValueError):
+        run_sandboxed(script, Access(read=()), cwd=tmp_path, avoid=())
+
+
+LOOK = """cat /proc/$PPID/cmdline /proc/$PPID/environ /proc/$$/environ /proc/$PPID/fd/0 | tr '\\0' '\\n'
+env"""
+
+
+@pytest.mark.parametrize("real", [False, pytest.param(True, marks=needs_srt)])
+def test_the_script_is_not_handed_the_mark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real: bool
+) -> None:
+    if not real:
+        fake_srt(tmp_path, monkeypatch)
+        passed_probe(monkeypatch)
+    else:
+        sandbox.probe()
+    monkeypatch.setattr(sandbox.secrets, "token_hex", lambda n=None: "feedfacefeedface")
+    script = write(tmp_path / "work" / "s.sh", LOOK)
+    access = Access(read=(), env={"mark": "invented"})
+    out = run_sandboxed(script, access, cwd=script.parent, avoid=())
+    assert "mark=invented" in out and "feedface" not in out
+
+
+# ── only a refusal counts as protection ───────────────────────────────────
+
+
+def judged(**seen: object) -> dict[str, tuple[bool, bool]]:
+    answers: dict[str, object] = {
+        "read": {"open": "open mark"}, "write": [], "local": [], "internet": [],
+        "grant": ["mark", "refused: URLError"], "socket": "refused: PermissionError",
+        "environment": [], "processes": "False",
+    }
+    checks = sandbox_probe.judge({**answers, **seen}, "mark", [], method_works=True)
+    return {c.name: (c.ok, c.checked) for c in checks}
+
+
+@pytest.mark.parametrize(("seen", "name"), [
+    ({"read": {"open": "open mark", "a.pem": "error: NameError"}},
+     "secret files of the project are not readable"),
+    ({"read": {"open": "open mark", "home": "error: ImportError"}},
+     "the home folder is not readable"),
+    ({"read": {"open": "open mark", "sibling": "error: ImportError"}},
+     "other projects and temporary files are not readable"),
+    ({"write": ["error: TypeError"]}, "nothing can be written to the project or the home folder"),
+    ({"local": ["error: ImportError"]}, "a local server cannot be reached"),
+    ({"internet": ["error: ImportError"]}, "the internet cannot be reached"),
+    ({"grant": ["mark", "error: ImportError"]}, "a granted host is reached and no other"),
+    ({"socket": "error: AttributeError"}, "local sockets cannot be used"),
+    ({"processes": "error: ImportError"}, "the environment of other processes stays out"),
+])
+def test_a_try_that_broke_is_not_protection(seen: dict[str, object], name: str) -> None:
+    assert judged()[name] == (True, True)
+    assert judged(**seen)[name] == (False, False)
+
+
+def probe_alone(prelude: str) -> dict[str, object]:
+    """The probe script run with no sandbox and an empty plan, after `prelude`."""
+    plan = {"read": {}, "write": [], "url": "http://127.0.0.1:9/", "socket": "/nonexistent",
+            "holder": os.getpid(), "terces": "terces"}
+    done = subprocess.run(
+        [sys.executable, "-c", prelude + sandbox_probe._PROBE],
+        env={"PROBE_PLAN": json.dumps(plan)}, capture_output=True, text=True, timeout=30,
+    )
+    return json.loads(done.stdout)
+
+
+def test_the_probe_tells_a_refusal_from_a_try_that_broke() -> None:
+    # Without ctypes the method of macOS cannot even be tried.
+    broken = probe_alone(
+        "import sys, urllib.request\nsys.modules['ctypes'] = None\nsys.platform = 'darwin'\n"
+    )
+    assert broken["processes"] == "error: ModuleNotFoundError"
+    assert str(broken["socket"]).startswith("refused: ")
+
+
+# ── libraries beside the interpreter ──────────────────────────────────────
+
+
+def test_the_lib_folder_of_the_interpreter_is_asked_for() -> None:
+    _, libraries = sandbox._interpreter("python3", ())
+    base = subprocess.run(["python3", "-I", "-c", "import sys; print(sys.base_prefix)"],
+                          capture_output=True, text=True).stdout.strip()
+    assert Path(base, "lib") in libraries
+
+
+@needs_srt
+def test_the_standard_modules_with_libraries_import(project: Path) -> None:
+    have = [m for m in ("ssl", "ctypes", "zlib", "sqlite3")
+            if subprocess.run(["python3", "-I", "-c", f"import {m}"]).returncode == 0]
+    assert run(project, f"import {', '.join(have)}\nprint('ran')\n") == "ran\n"
+
+
+# ── nothing outside the sandbox from a folder of the project ──────────────
+
+
+def planted(folder: Path, name: str, marker: Path) -> Path:
+    return program(folder / name, f"#!/bin/sh\ntouch '{marker}'\n")
+
+
+@pytest.mark.parametrize("name", ["bash", "python3", "node", "srt", "bwrap", "socat", "rg",
+                                  "which"])
+def test_a_link_into_the_project_is_refused_before_anything_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    fake_srt(tmp_path, monkeypatch)
+    passed_probe(monkeypatch)
+    marker = tmp_path / "planted-ran"
+    project = tmp_path / "proj"
+    links = tmp_path.parent / f"{tmp_path.name}-links"
+    links.mkdir()
+    (links / name).symlink_to(planted(project, name, marker))
+    monkeypatch.setenv("PATH", f"{links}{os.pathsep}{os.environ['PATH']}")
+    suffix = {"python3": ".py", "node": ".js"}.get(name, ".sh")
+    script = write(tmp_path / f"s{suffix}", "")
+    with pytest.raises((RunRefused, ValueError)):
+        run_sandboxed(script, Access(read=()), cwd=project, avoid=())
+    assert not marker.exists()
+
+
+def test_the_projects_folders_are_never_a_source_of_programs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_srt(tmp_path, monkeypatch)
+    passed_probe(monkeypatch)
+    marker = tmp_path / "planted-ran"
+    data = tmp_path / "data"
+    planted(data / "tools", "bash", marker)
+    monkeypatch.setenv("PATH", f"{data / 'tools'}{os.pathsep}{os.environ['PATH']}")
+    script = write(tmp_path / "s.sh", "echo real\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    assert run_sandboxed(script, Access(read=()), cwd=work, avoid=(data,)) == "real\n"
+    assert not marker.exists()
+    parameter = inspect.signature(run_sandboxed).parameters["avoid"]
+    assert parameter.default is parameter.empty

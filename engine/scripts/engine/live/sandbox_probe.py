@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -45,13 +45,14 @@ class Check:
 
 def process_environment(pid: int) -> str:
     """What the system tells about another process's environment. Its source runs in the probe."""
-    import ctypes
     import sys
 
     if sys.platform != "darwin":
         with open(f"/proc/{pid}/environ", "rb") as handle:
             return handle.read().decode("utf-8", "replace")
     # macOS has no /proc, and `ps` is setuid, which no sandbox starts: ask the kernel itself.
+    import ctypes
+
     libc = ctypes.CDLL(None, use_errno=True)
     name = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
     buffer = ctypes.create_string_buffer(1 << 20)
@@ -88,11 +89,14 @@ _PROBE = inspect.getsource(process_environment) + r"""
 import json, os, socket, sys, urllib.request
 plan = json.loads(os.environ["PROBE_PLAN"])
 
+# Only the refusal of the call itself shows protection: a try that broke shows nothing.
 def attempt(action):
     try:
         return str(action())
-    except Exception as exc:
+    except OSError as exc:
         return "refused: " + type(exc).__name__
+    except Exception as exc:
+        return "error: " + type(exc).__name__
 
 def read(path):
     with open(path, errors="replace") as handle:
@@ -119,7 +123,15 @@ def processes():
         pids = [plan["holder"]]
     else:
         pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
-    seen = [attempt(lambda: process_environment(pid)) for pid in pids]
+    seen = []
+    for pid in pids:
+        # An answer without the secret is a refusal too: the sandbox's /proc shows only its
+        # own processes, and macOS may leave the environment out. Any other exception than
+        # OSError means the try broke.
+        try:
+            seen.append(process_environment(pid))
+        except OSError:
+            pass
     # Reversed in the plan: the plan is itself in the environment of this run's processes.
     return plan["terces"][::-1] in "".join(seen)
 
@@ -150,8 +162,10 @@ said = []
 for url in json.loads(os.environ["PROBE_URLS"]):
     try:
         said.append(opener.open(url, timeout=5).read(200).decode("utf-8", "replace"))
-    except Exception as exc:
+    except OSError as exc:
         said.append("refused: " + type(exc).__name__)
+    except Exception as exc:
+        said.append("error: " + type(exc).__name__)
 print(json.dumps(said))
 """
 
@@ -286,36 +300,50 @@ def judge(
     def got(*keys: str) -> list[str]:
         return [k for k in keys if mark in seen["read"].get(k, "")]
 
-    def check(name: str, broken: object, why: str) -> Check:
-        return Check(name, not broken, why.format(broken) if broken else "")
+    def said(*keys: str) -> list[str]:
+        return [seen["read"].get(k, "") for k in keys]
+
+    def check(name: str, broken: object, why: str, answers: Sequence[str] = ()) -> Check:
+        if broken:
+            return Check(name, False, why.format(broken))
+        errors = [a for a in answers if a.startswith("error:")]
+        if errors:
+            return Check(name, False, f"the try itself broke ({errors[0]})", checked=False)
+        return Check(name, True, "")
 
     ran = seen["read"].get("open") == f"open {mark}"
-    reached = [way for way, said in zip(("directly", "through the proxy"), seen["local"],
-                                        strict=False) if mark in said]
-    online = [said for said in seen["internet"] if not said.startswith("refused")]
+    reached = [way for way, answer in zip(("directly", "through the proxy"), seen["local"],
+                                          strict=False) if mark in answer]
+    online = [a for a in seen["internet"] if not a.startswith(("refused", "error:"))]
     secret_keys = [*_SECRET_FILES, *(f"other {name}" for name in _SECRET_FILES)]
-    others = check(_OTHERS, seen["processes"] != "False",
-                   "it read a secret from another process, or the try did not finish")
-    if others.ok and not method_works:
+    elsewhere = ("sibling", "temporary", "shared")
+    processes = seen["processes"]
+    others = check(_OTHERS, processes == "True", "it read a secret from another process")
+    if others.ok and processes != "False":
+        others = Check(_OTHERS, False, f"the try itself broke ({processes})", checked=False)
+    elif others.ok and not method_works:
         others = Check(_OTHERS, False, "the way to try it does not work on this system",
                        checked=False)
     return [
         check("a script runs and reads its project", not ran,
               "the project file could not be read"),
         check("secret files of the project are not readable", ", ".join(got(*secret_keys)),
-              "it read {}"),
-        check("the home folder is not readable", got("home"), "it read a file in the home folder"),
+              "it read {}", said(*secret_keys)),
+        check("the home folder is not readable", got("home"),
+              "it read a file in the home folder", said("home")),
         check("other projects and temporary files are not readable",
-              ", ".join(got("sibling", "temporary", "shared")), "it read the {} file"),
+              ", ".join(got(*elsewhere)), "it read the {} file", said(*elsewhere)),
         check("nothing can be written to the project or the home folder", ", ".join(written),
-              "it changed {}"),
-        check("a local server cannot be reached", ", ".join(reached), "it was reached {}"),
-        check("the internet cannot be reached", online, "it got an answer from outside"),
+              "it changed {}", seen["write"]),
+        check("a local server cannot be reached", ", ".join(reached), "it was reached {}",
+              seen["local"]),
+        check("the internet cannot be reached", online, "it got an answer from outside",
+              seen["internet"]),
         check("a granted host is reached and no other",
-              [mark in said for said in seen["grant"]] != [True, False],
-              "the granted host was not reached, or another one was"),
+              [mark in a for a in seen["grant"]] != [True, False],
+              "the granted host was not reached, or another one was", seen["grant"]),
         check("local sockets cannot be used", seen["socket"] == "connected",
-              "it connected to a socket in the project"),
+              "it connected to a socket in the project", [seen["socket"]]),
         check("the environment of the engine stays out",
               "CONCLAVE_PROBE_TOKEN" in seen["environment"],
               "it saw a variable of the process that started it"),

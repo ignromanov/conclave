@@ -11,6 +11,7 @@ import atexit
 import json
 import math
 import os
+import re
 import secrets
 import selectors
 import shutil
@@ -39,6 +40,8 @@ _ASK = {
 import json, os, sys, sysconfig
 found = [sys.executable, sysconfig.get_path("stdlib"), sysconfig.get_path("platstdlib")]
 library = sysconfig.get_config_var("INSTSONAME") or ""
+# Conda and the like keep libffi, libssl and zlib here.
+found.append(os.path.join(sys.base_prefix, "lib"))
 for folder in ("LIBDIR", "PYTHONFRAMEWORKPREFIX"):
     path = os.path.join(sysconfig.get_config_var(folder) or "", library)
     if (".so" in library or ".framework" in library) and os.path.isfile(path):
@@ -70,24 +73,34 @@ _PROBE_TIMEOUT_S = 20
 _KILL_GRACE_S = 1.0
 _OUTER_EXTRA_S = 5
 _RETRY_AFTER_S = 60
-# `srt`'s shared folder is hidden entry by entry, and one that another program removes between
-# the listing and the start makes bwrap give up. Nothing has run then, so the start is repeated.
-_VANISHED = "bwrap: Can't create file at "
+# `srt`'s shared folder can only be hidden entry by entry (it is bound back over a deny of the
+# folder), and an entry another program removes before the mount makes bwrap give up. So a run
+# that did not get as far as the script is started again.
 _STARTS = 3
+# What `srt` starts by name, outside its sandbox.
+_SRT_STARTS = ("node", "which", "rg", "bwrap", "socat", "bash", "sh", "log", "sandbox-exec")
 
 # Runs inside the sandbox around the script. `srt` starts from a neutral folder, so this goes
-# to the script's own. It ends the whole run after a time even if the engine is gone, and says
-# how the script ended: `srt` itself reports success for a child that a signal ended.
+# to the script's own. It ends the whole run after a time even if the engine is gone, says that
+# the script is about to start, and says how it ended: `srt` itself reports success for a child
+# that a signal ended. These lines carry a mark that arrives on stdin, so that it is on no
+# command line and in no environment; the script gets an empty stdin. One that dug the mark out
+# of this shell's memory could only spoil its own result.
 _WRAPPER = (
-    'cd "$1" || exit 126; limit=$2; mark=$3; shift 3; '
+    'unset conclave_mark; read -r conclave_mark; cd "$1" || exit 126; limit=$2; shift 2; '
     '( sleep "$limit"; kill -KILL 0 ) </dev/null >/dev/null 2>&1 & dog=$!; '
-    '"$@"; code=$?; kill "$dog" 2>/dev/null; '
-    'printf "\\n%s %s\\n" "$mark" "$code" >&2; exit "$code"'
+    'printf "%s started\\n" "$conclave_mark" >&2; '
+    '"$@" </dev/null; code=$?; kill "$dog" 2>/dev/null; '
+    'printf "\\n%s ended %s\\n" "$conclave_mark" "$code" >&2; exit "$code"'
 )
 
 
 class TimedOut(ValueError):
     """A run or a question that took too long, which may go better next time."""
+
+
+class NotStarted(ValueError):
+    """A run that failed before its script started."""
 
 
 class RunRefused(Exception):
@@ -274,13 +287,25 @@ def _clean_env(extra: Mapping[str, str], avoid: Sequence[Path] = ()) -> dict[str
     return env
 
 
+def _program(name: str, avoid: Sequence[Path]) -> str | None:
+    """A program to be run outside the sandbox. A link into a folder in `avoid` is refused."""
+    found = shutil.which(name, path=_search_path(avoid))
+    if found and _inside(Path(found), avoid):
+        raise RunRefused(
+            "sandbox_broken", f"{found} leads into a folder of the project; take it off PATH"
+        )
+    return found
+
+
 def find_srt(avoid: Sequence[Path] = ()) -> Path:
     """The `srt` on PATH, of exactly the pinned version, and not from a folder in `avoid`."""
     if sys.platform not in ("linux", "darwin"):
         raise RunRefused("sandbox_missing", f"there is no sandbox for {sys.platform}")
-    found = shutil.which("srt", path=_search_path(avoid))
-    if found is None or _inside(Path(found), avoid):
+    found = _program("srt", avoid)
+    if found is None:
         raise RunRefused("sandbox_missing", f"srt is not on PATH; install it with: {_INSTALL}")
+    for name in _SRT_STARTS:
+        _program(name, avoid)
     try:
         said = subprocess.run(
             [found, "--version"], capture_output=True, text=True, timeout=10,
@@ -307,7 +332,7 @@ def _interpreter(name: str, avoid: Sequence[Path]) -> tuple[Path, tuple[Path, ..
     The one on PATH may be a version manager's shim, which cannot work inside the sandbox, so
     it is asked once, outside, from a neutral folder.
     """
-    found = shutil.which(name, path=_search_path(avoid))
+    found = _program(name, avoid)
     if found is None:
         raise ValueError(f"{name} is not on PATH")
     key = (found, os.stat(found).st_mtime_ns)
@@ -361,10 +386,16 @@ def _stamp(srt: Path) -> tuple[str, int, int]:
 # The runs and scratch folders of this moment, for the case that the engine ends in the middle.
 _live: set[subprocess.Popen[bytes]] = set()
 _scratch: set[str] = set()
+# Set when the engine is exiting: a thread still running must not start anything more.
+_ending = False
+_starting = threading.Lock()
 
 
 @atexit.register
 def _end_live_runs() -> None:
+    global _ending
+    with _starting:
+        _ending = True
     for proc in list(_live):
         _kill_group(proc)
     for folder in list(_scratch):
@@ -386,12 +417,12 @@ def _kill_group(proc: subprocess.Popen[bytes]) -> None:
 
 
 def _collect(
-    proc: subprocess.Popen[bytes], mark: str, timeout_s: float, max_bytes: int
+    proc: subprocess.Popen[bytes], mark: str, deadline: float, timeout_s: float, max_bytes: int
 ) -> str:
     assert proc.stdout is not None and proc.stderr is not None
     out, err = bytearray(), bytearray()
-    deadline = time.monotonic() + timeout_s
     slow = f"killed after {timeout_s:g} s"
+    began, started = f"{mark} started\n".encode(), False
     with selectors.DefaultSelector() as ready:
         ready.register(proc.stdout, selectors.EVENT_READ, out)
         ready.register(proc.stderr, selectors.EVENT_READ, err)
@@ -404,6 +435,7 @@ def _collect(
                     ready.unregister(key.fileobj)
                     continue
                 key.data.extend(chunk)
+                started = started or began in err  # before the older part is dropped
                 del err[:-_STDERR_KEPT]
             if len(out) > max_bytes:
                 raise ValueError(f"printed more than {max_bytes} bytes")
@@ -416,12 +448,14 @@ def _collect(
     except subprocess.TimeoutExpired:
         raise TimedOut(slow) from None
     lines = [line for line in err.decode("utf-8", "replace").splitlines() if line.strip()]
-    ended = [line.split()[1] for line in lines if line.startswith(f"{mark} ")]
+    form = re.compile(rf"{mark} ended (\d+)")
+    ended = [match[1] for match in map(form.fullmatch, lines) if match]
     lines = [line for line in lines if not line.startswith(f"{mark} ")]
     said = lines[-1].strip() if lines else "nothing on stderr"
     if code != 0 or ended != ["0"]:
         status = code if code != 0 else (ended[-1] if ended else "unknown")
-        raise ValueError(f"exit code {status}: {said}")
+        kind = ValueError if started else NotStarted
+        raise kind(f"exit code {status}: {said}")
     try:
         return out.decode("utf-8")
     except UnicodeDecodeError:
@@ -463,16 +497,25 @@ def _execute(
     avoid: Sequence[Path] = (),
 ) -> str:
     """Run `script` inside `srt`. No check of the sandbox happens here: see `probe`."""
-    for start in range(1, _STARTS + 1):
+    script = _checked_script(script)
+    avoid = (*avoid, cwd, *access.read)
+    name, *flags = _INTERPRETERS[script.suffix]
+    interpreter, libraries = _interpreter(name, avoid)
+    command = [str(interpreter), *flags, str(script)]
+    deadline = time.monotonic() + timeout_s  # for all the starts together
+    start = 1
+    while True:
         try:
-            return _start(srt, script, access, cwd, timeout_s, max_bytes, avoid)
-        except ValueError as exc:
-            vanished = str(exc).startswith(f"exit code 1: {_VANISHED}") and any(
-                f"{_VANISHED}{shared}/" in str(exc) for shared in _SRT_SHARED_TMP
+            return _start(
+                srt, script, access, cwd, command, libraries, avoid, deadline, timeout_s,
+                max_bytes,
             )
-            if not vanished or start == _STARTS:
+        except NotStarted:
+            if start == _STARTS:
                 raise
-    raise AssertionError("unreachable")
+            if time.monotonic() >= deadline:
+                raise TimedOut(f"killed after {timeout_s:g} s") from None
+            start += 1
 
 
 def _start(
@@ -480,14 +523,13 @@ def _start(
     script: Path,
     access: Access,
     cwd: Path,
+    command: list[str],
+    libraries: Sequence[Path],
+    avoid: Sequence[Path],
+    deadline: float,
     timeout_s: float,
     max_bytes: int,
-    avoid: Sequence[Path],
 ) -> str:
-    script = _checked_script(script)
-    avoid = (*avoid, cwd, *access.read)
-    name, *flags = _INTERPRETERS[script.suffix]
-    interpreter, libraries = _interpreter(name, avoid)
     folder = tempfile.mkdtemp(dir=SCRATCH, prefix="conclave-srt-")
     _scratch.add(folder)
     try:
@@ -501,24 +543,33 @@ def _start(
             access = replace(access, read=(*access.read, sockets))
         path = Path(folder) / "settings.json"
         settings = build_settings(
-            access, script, _srt_home(srt), interpreter, libraries=libraries
+            access, script, _srt_home(srt), Path(command[0]), libraries=libraries
         )
         path.write_text(json.dumps(settings), encoding="utf-8")
         mark = secrets.token_hex(8)
-        limit = str(math.ceil(timeout_s) + _OUTER_EXTRA_S)
-        proc = subprocess.Popen(
-            [str(srt), "--settings", str(path), "--", "/bin/sh", "-c", _WRAPPER, "run",
-             str(cwd.resolve()), limit, mark, str(interpreter), *flags, str(script)],
-            cwd=folder,  # neutral: a relative name is looked for where nothing can be planted
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-        _live.add(proc)
+        limit = str(math.ceil(max(deadline - time.monotonic(), 0)) + _OUTER_EXTRA_S)
+        with _starting:
+            if _ending:
+                raise ValueError("the engine is stopping")
+            stdin, to_wrapper = os.pipe()
+            try:
+                os.write(to_wrapper, f"{mark}\n".encode())
+                os.close(to_wrapper)
+                proc = subprocess.Popen(
+                    [str(srt), "--settings", str(path), "--", "/bin/sh", "-c", _WRAPPER, "run",
+                     str(cwd.resolve()), limit, *command],
+                    cwd=folder,  # neutral: a relative name is looked for where nothing is planted
+                    env=env,
+                    stdin=stdin,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    start_new_session=True,
+                )
+            finally:
+                os.close(stdin)
+            _live.add(proc)
         try:
-            return _collect(proc, mark, timeout_s, max_bytes)
+            return _collect(proc, mark, deadline, timeout_s, max_bytes)
         finally:
             _kill_group(proc)
             _live.discard(proc)
@@ -621,9 +672,14 @@ def run_sandboxed(
     access: Access,
     *,
     cwd: Path,
+    avoid: tuple[Path, ...],
     timeout_s: float = 10,
     max_bytes: int = 65536,
 ) -> str:
-    """What the script printed. `RunRefused` when it may not run, `ValueError` when it fails."""
-    srt = _proven_srt((cwd, *access.read))
-    return _execute(srt, script, access, cwd, timeout_s, max_bytes)
+    """What the script printed. `RunRefused` when it may not run, `ValueError` when it fails.
+
+    `avoid` is the project's folders: no program that runs outside the sandbox is taken from
+    them, whatever `cwd` and `access.read` are.
+    """
+    srt = _proven_srt((*avoid, cwd, *access.read))
+    return _execute(srt, script, access, cwd, timeout_s, max_bytes, avoid)

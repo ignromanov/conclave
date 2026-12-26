@@ -284,10 +284,13 @@ what it is given, and never `.env*`, `*.pem`, `*.key`, `.git/config` or Claude s
 that, in any spelling. What lies outside those folders (`/etc`, `/opt`, `/srv`) stays readable.
 
 - **What runs outside the sandbox** (`srt`, the interpreter asked for its own path) is looked up
-  in the absolute entries of `PATH` that lie outside what the script reads, from a neutral folder.
+  in the absolute entries of `PATH` that lie outside what the script reads and outside the
+  project's folders (`avoid`), from a neutral folder. A link leading into them is refused.
 - **The script** is refused if it or its folder is a link, so that it is the file its path names.
 - **The interpreter** is asked once for its real file and libraries, so a version manager's shim
-  works and nothing wider than those is opened.
+  works and nothing wider than those and the `lib` folder of its installation is opened.
+- **The check** counts only a refusal as protection; a try that broke is `not checked`.
+- **A start that failed** before the script began is repeated, inside the one time limit.
 - **The end of a run:** the whole process group is killed; the engine kills live runs when it
   exits, and a time limit inside the run holds if the engine is killed outright.
 
