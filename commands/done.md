@@ -170,8 +170,10 @@ Non-zero → the review is missing, still a draft or invalid. Fix it before cont
    git add agent-memory/advisors agent-memory/hot.md ops/handoffs ops/feedback   # plus any touched ops/specs/ or ops/decisions/
    git commit -m "session: <advisor> <slug> (decisions:N, mentions:M, handoff:Y/N)"
    ```
+   In a cloud session push this branch too: the machine is deleted, and an unpushed record with it. If the
+   DATA repo merges PRs by itself, its PR comes after the last commit.
 
-6. Comment on every issue in `--issues-touched`: `gh issue comment <N> -R <repo> --body "..."`.
+6. Comment on every issue in `--issues-touched`: `gh api repos/<repo>/issues/<N>/comments -f body="..."`.
 
 ### Reflexion
 
@@ -199,8 +201,8 @@ Gates: **Auto** — do it, mention it in the summary · **Notify** — do it, sh
      ```bash
      git fetch --quiet --prune origin
      for BRANCH in <branches-pushed-this-session>; do
-       gh pr list --head "$BRANCH" --state all --limit 100 --json number,state,mergedAt \
-         --jq '.[] | "#\(.number) \(.state) merged=\(.mergedAt // "—")"'
+       gh api "repos/{owner}/{repo}/pulls?head={owner}:$BRANCH&state=all&per_page=100" \
+         --jq '.[] | "#\(.number) \(.state) merged=\(.merged_at // "—")"'
      done
      ```
    - Report each PR as **merged / open / closed-unmerged**, with `mergedAt`. Merged → say that the

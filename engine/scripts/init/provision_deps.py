@@ -8,7 +8,7 @@ itself depend on the plugin venv/deps it's trying to provision.
 Invoked from /conclave:start, immediately after the B1 reconcile step, where
 ${CLAUDE_PLUGIN_ROOT} is populated (unlike the raw SessionStart hook — CC #27145/#39550).
 
-Best-effort: always exits 0. Missing CLAUDE_PLUGIN_ROOT/CLAUDE_PLUGIN_DATA, a missing `uv`,
+Best-effort: always exits 0. A missing CLAUDE_PLUGIN_DATA, a missing `uv`,
 or a failed `uv sync` never block a session start. The interpreter-floor guard below is the
 one exception — no `uv sync` can provision the interpreter this script is already running on.
 """
@@ -29,21 +29,25 @@ if sys.version_info < (3, 11):  # noqa: UP036 — see engine/__main__.py
     sys.exit(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # engine/scripts
-from enginelib.provision import ensure_deps  # noqa: E402
+from enginelib.provision import ensure_deps, missing_requirements  # noqa: E402
 
 
 def main() -> int:
-    plugin_root_env = os.environ.get("CLAUDE_PLUGIN_ROOT")
-    if not plugin_root_env:
-        print("[provision-deps] CLAUDE_PLUGIN_ROOT unset — skipping")
-        return 0
-
     data_env = os.environ.get("CLAUDE_PLUGIN_DATA")
     if not data_env:
-        print("[provision-deps] CLAUDE_PLUGIN_DATA unset — skipping (dev/dogfood run)")
+        # Nowhere to build the venv, so say whether the interpreter in use can run the engine:
+        # a bare "skipping" hid a missing dependency until the next command crashed on it.
+        needed = missing_requirements()
+        if needed:
+            print(f"[provision-deps] missing: {', '.join(needed)}. In a cloud session run "
+                  f"cloud_link.py beside this file; elsewhere install them for {sys.executable}")
+        else:
+            print("[provision-deps] CLAUDE_PLUGIN_DATA unset — nothing to build, dependencies present")
         return 0
 
-    result = ensure_deps(Path(plugin_root_env), Path(data_env))
+    # The variable is often unset in the shell a command runs in; this file's place is the same root.
+    plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[3]
+    result = ensure_deps(Path(plugin_root), Path(data_env))
     if result.action == "failed":
         print(f"[provision-deps] uv sync failed: {result.reason}")
     elif result.action == "skipped":

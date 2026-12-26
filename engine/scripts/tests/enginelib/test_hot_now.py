@@ -281,3 +281,55 @@ def test_session_open_line_carries_the_token(hot_md):
     assert line.startswith(hot.SESSION_OPEN)
     assert "cc33884b" in line
     assert hot.session_open_line("") == hot.SESSION_OPEN
+
+
+def test_open_close_cycles_leave_the_file_as_it_was(hot_md):
+    """#365: append added a blank line with every entry and remove left it, 46 of them by September."""
+    hot.append("now", "forge-chro", "stays")
+    before = hot_md.read_text(encoding="utf-8").split("## Last updated")[0]
+    for n in range(5):
+        hot.append("now", "sage-cto", f"session open ({n})")
+        hot.remove("now", "sage-cto", "session open")
+    assert hot_md.read_text(encoding="utf-8").split("## Last updated")[0] == before
+
+
+def test_a_write_closes_the_gaps_an_older_engine_left(hot_md):
+    text = hot_md.read_text(encoding="utf-8")
+    hot_md.write_text(text.replace("## Now\n", "## Now\n" + "\n" * 40), encoding="utf-8")
+    hot.append("now", "forge-chro", "one")
+    hot.append("now", "forge-chro", "two")
+    assert "\n\n\n" not in hot_md.read_text(encoding="utf-8")
+    now = hot_md.read_text(encoding="utf-8").split("## Now\n")[1].split("\n## ")[0]
+    assert [bool(ln) for ln in now.split("\n")] == [False, True, True, False]
+
+
+def test_two_sessions_merge_without_a_conflict(hot_md, tmp_path):
+    """Two cloud sessions close on two branches. `.gitattributes` keeps both lines, and the next
+    write folds the two `Last updated` stamps back into one."""
+    import subprocess
+
+    from init.conclave_init import write_gitattributes
+
+    data = hot_md.parent.parent
+
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              cwd=data, capture_output=True, text=True)
+
+    assert write_gitattributes(data) and not write_gitattributes(data)
+    git("init", "-q", "-b", "master")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    base = hot_md.read_text(encoding="utf-8")
+    for branch, advisor in (("one", "vera-cto"), ("two", "lumen-cro")):
+        git("checkout", "-qb", branch, "master")
+        hot_md.write_text(base.split("## Last updated")[0] + f"## Last updated\n\n2026-01-0{len(branch)}T00:00+0000 by {advisor}\n")
+        hot.append("open-threads", advisor, f"closed session {branch}")
+        git("commit", "-qam", branch)
+    merged = git("merge", "--no-edit", "one")
+    assert merged.returncode == 0, merged.stdout
+
+    hot.append("watch", "forge-chro", "next write")
+    text = hot_md.read_text(encoding="utf-8")
+    assert "closed session one" in text and "closed session two" in text
+    assert len([ln for ln in text.split("## Last updated")[1].splitlines() if ln.strip()]) == 1

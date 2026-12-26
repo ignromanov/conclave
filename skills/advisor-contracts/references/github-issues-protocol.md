@@ -1,13 +1,13 @@
 ---
 contract: github-issues-protocol
-version: 1.2.0
+version: 1.3.0
 appliers: [team.processing, team.done]
 propagation: hire-template
 stages: [clarify, design, implement, deliver]
 tiers: [quick, work]
 task_types: [dev, content, research, review, advisory]
 binding: required
-last_reviewed: "2026-12-23"
+last_reviewed: "2026-12-26"
 ---
 
 # GitHub Issues Protocol
@@ -25,6 +25,21 @@ OWNER=$(python3 engine/scripts/lib/roster.py github.owner); MAIN_REPO=$(python3 
 Without `-R`, `gh` uses the current git remote, which in the main checkout is the **public** repo.
 **Nothing enforces this**: no hook inspects it. You are the only thing standing between a private
 task and a public repository. The same goes for `--limit`: without it every `gh` list stops at 30.
+
+## When `gh` answers 403
+
+A Claude Code cloud session closes GraphQL, so `gh issue`, `gh pr`, `gh label` and `gh project` are
+refused there. REST works everywhere and names its repo in the path:
+
+| Instead of | Run |
+|---|---|
+| `gh issue view <N>` | `gh api repos/<owner>/<repo>/issues/<N>` |
+| `gh issue create` | `gh api repos/<owner>/<repo>/issues -f title=… -f body=… -f "labels[]=…"` |
+| `gh issue comment <N>` | `gh api repos/<owner>/<repo>/issues/<N>/comments -f body=…` |
+| `gh issue close <N>` | `gh api -X PATCH repos/<owner>/<repo>/issues/<N> -f state=closed` |
+| `gh issue list`, `gh pr list` | `gh api "repos/<owner>/<repo>/issues?state=open&per_page=100" --paginate`; for PRs `/pulls`. `/issues` returns PRs too: drop rows with `.pull_request` |
+
+The project board and `gh issue transfer` have no REST form: say that the step was not done.
 
 ## Which repo
 

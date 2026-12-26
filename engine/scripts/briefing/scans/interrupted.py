@@ -1,14 +1,14 @@
 """scans/interrupted.py — section: Interrupted work (Phase 2, #10).
 
 Renders resume-prompts from ops/handoffs/ that have ``status: open`` (or
-any non-terminal status), sorted by mtime descending (most recently touched
-first). Shows path, mtime, and the status field.
+any non-terminal status), newest first. Shows path, the day it was written, and the
+status field. The day comes from the record (`enginelib.age`), so a briefing built in a
+fresh clone is the briefing built on the operator's machine.
 """
 from __future__ import annotations
 
-import os
 from collections.abc import Collection, Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,7 @@ import frontmatter
 
 from briefing.scans import ScanCtx
 from enginelib.advisors import handoff_recipient, known_advisors, registry_advisors, with_meta
+from enginelib.age import written_at
 
 _PLACEHOLDER = "_(no interrupted work / open resume-prompts found)_"
 
@@ -26,7 +27,7 @@ _MAX_ITEMS = 5
 
 
 def collect(ctx: ScanCtx) -> list[tuple[Path, str, str]]:
-    """The rows this section is built from: [(path, mtime_iso, status)].
+    """The rows this section is built from: [(path, day, status)].
 
     The public data seam GH#57 needs. `build()` below is one printer over it; the
     status projection is another. Deliberately unfiltered by advisor — this walk
@@ -72,18 +73,18 @@ def build(ctx: ScanCtx) -> str:
     mine: list[tuple[Path, str, str]] = []
     others_count = 0
 
-    for path, mtime_str, status in items:
+    for path, day, status in items:
         try:
             meta: Mapping[str, Any] = frontmatter.load(str(path)).metadata
         except Exception:
             meta = {}
         recipient = _recipient_for_handoff(path, meta, roster)
         if recipient == ctx.advisor:
-            mine.append((path, mtime_str, status))
+            mine.append((path, day, status))
         elif recipient is not None:
             others_count += 1
         elif ctx.advisor and _is_mine_fallback(path, meta, ctx.advisor, roster):
-            mine.append((path, mtime_str, status))
+            mine.append((path, day, status))
         else:
             others_count += 1
 
@@ -96,9 +97,9 @@ def build(ctx: ScanCtx) -> str:
         return _PLACEHOLDER
 
     lines: list[str] = []
-    for path, mtime_str, status in mine[:_MAX_ITEMS]:
+    for path, day, status in mine[:_MAX_ITEMS]:
         rel = path.relative_to(ctx.repo_root)
-        lines.append(f"- [{path.name}]({rel}) — status: `{status}` — modified: {mtime_str}")
+        lines.append(f"- [{path.name}]({rel}) — status: `{status}` — written: {day}")
 
     if others_count > 0:
         lines.append(f"\n_(+{others_count} open handoff(s) for other advisors)_")
@@ -114,9 +115,9 @@ def build(ctx: ScanCtx) -> str:
 def _collect_open_handoffs(
     handoffs_dir: Path,
 ) -> list[tuple[Path, str, str]]:
-    """Return [(path, mtime_iso, status)] for non-terminal handoff .md files.
+    """Return [(path, day, status)] for non-terminal handoff .md files.
 
-    Sorted by mtime descending (most recently modified first).
+    Newest first; two written on one day fall back to the filename.
     """
     if not handoffs_dir.is_dir():
         return []
@@ -136,18 +137,16 @@ def _collect_open_handoffs(
             continue
 
         try:
-            mtime = os.path.getmtime(md)
+            written = written_at(md)
         except OSError:
             continue
 
-        candidates.append((mtime, md, status))
+        candidates.append((written, md, status))
 
-    candidates.sort(key=lambda t: t[0], reverse=True)
+    candidates.sort(key=lambda t: (t[0], t[1].name), reverse=True)
 
     results: list[tuple[Path, str, str]] = []
-    for mtime, path, status in candidates:
-        dt = datetime.fromtimestamp(mtime, tz=UTC)
-        mtime_str = dt.strftime("%Y-%m-%d %H:%M UTC")
-        results.append((path, mtime_str, status))
+    for written, path, status in candidates:
+        results.append((path, datetime.fromtimestamp(written).strftime("%Y-%m-%d"), status))
 
     return results

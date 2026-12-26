@@ -64,7 +64,7 @@ _(no spec/registry drift detected)_
 
 ## Interrupted work
 
-- [2026-01-06-alpha-cto-to-beta-coo-followup.md](ops/handoffs/2026-01-06-alpha-cto-to-beta-coo-followup.md) — status: `open` — modified: 2026-01-04 09:30 UTC
+- [2026-01-06-alpha-cto-to-beta-coo-followup.md](ops/handoffs/2026-01-06-alpha-cto-to-beta-coo-followup.md) — status: `open` — written: 2026-01-06
 
 _(+1 open handoff(s) for other advisors)_
 

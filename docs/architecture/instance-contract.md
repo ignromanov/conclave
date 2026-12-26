@@ -105,6 +105,12 @@ engine only as a scanner exclusion (`audit/agent_configs.py::SECRET_EXCLUDES`). 
 paths are machine-specific, **both** `settings.json` and `settings.local.json` are gitignored (#83). A
 fresh clone re-creates wiring by re-running `/conclave:init` (or mirroring its `register_hook`).
 
+**Cloud sessions** (`CLAUDE_CODE_REMOTE=true`) clone the attached repositories side by side, so DATA is
+not under the project. `init/cloud_link.py` adds the two links (`.conclave`, `.claude`), hides them in
+`.git/info/exclude`, installs missing dependencies and writes `~/.conclave-env`. No variable survives
+between commands there, so each engine command starts with `. ~/.conclave-env;`. `reconcile_hook.py`
+changes nothing in a cloud session: a tracked `settings.json` there holds the paths of a computer.
+
 The committed footprint of an instance is **DATA + docs only**. ⚠ The engine repo currently violates
 this: `.claude/agents/{advisor,sage-cto,testx}.md` and two `.claude/skills/` files are tracked in the
 CODE tree. Tracked as **#82**; relocation is spec 103 W3.

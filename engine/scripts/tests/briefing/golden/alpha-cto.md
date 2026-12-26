@@ -69,7 +69,7 @@ Alpha owns the core.
 
 ## Interrupted work
 
-- [2026-01-05-beta-coo-to-alpha-cto-resume.md](ops/handoffs/2026-01-05-beta-coo-to-alpha-cto-resume.md) — status: `open` — modified: 2026-01-05 09:30 UTC
+- [2026-01-05-beta-coo-to-alpha-cto-resume.md](ops/handoffs/2026-01-05-beta-coo-to-alpha-cto-resume.md) — status: `open` — written: 2026-01-05
 
 _(+1 open handoff(s) for other advisors)_
 

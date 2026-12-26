@@ -52,8 +52,9 @@ PROSE_GLOBS = ("commands/*.md", "skills/advisor-contracts/references/*.md")
 _INVOCATION = re.compile(r"""\bpython3?\b\s+(?:-\S+\s+)*["']?([^\s"'|;&()]+\.py)""")
 
 # Every engine script lives under this prefix, whatever precedes it in the prose
-# (`engine/scripts/…`, `${CLAUDE_PLUGIN_ROOT}/engine/scripts/…`, an absolute path).
-_SCRIPTS_MARKER = "engine/scripts/"
+# (`engine/scripts/…`, `${CLAUDE_PLUGIN_ROOT}/engine/scripts/…`, an absolute path, or the
+# `${CONCLAVE_ENGINE_ROOT:-…/engine}/scripts/…` default, whose brace closes in between).
+_SCRIPTS_MARKER = re.compile(r"engine\}?/scripts/")
 
 # Launched as a module (`python -m engine`), so no file-path invocation appears in the prose and
 # the scan cannot find it. Declared here — with the same guard requirement as the derived set.
@@ -82,10 +83,10 @@ def _prose_entrypoints() -> tuple[dict[str, set[str]], list[str], int]:
             for match in _INVOCATION.finditer(text):
                 raw = match.group(1)
                 where = str(doc.relative_to(REPO_ROOT))
-                if _SCRIPTS_MARKER not in raw:
+                if not _SCRIPTS_MARKER.search(raw):
                     unresolved.append(f"{where}: {raw}")
                     continue
-                rel = raw.split(_SCRIPTS_MARKER)[-1]
+                rel = _SCRIPTS_MARKER.split(raw)[-1]
                 if not (SCRIPTS_ROOT / rel).is_file():
                     unresolved.append(f"{where}: {raw}")
                     continue
