@@ -5,6 +5,7 @@ and fails on a skip. The rest use a stand-in for `srt` and run everywhere.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import shutil
 import subprocess
@@ -18,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from engine.live import sandbox
+from engine.cmd import room
+from engine.live import sandbox, sandbox_probe
 from engine.live.runner import RunRefused
 from engine.live.sandbox import SRT_VERSION, Access, build_settings, run_sandboxed
 
@@ -70,21 +72,39 @@ def read_in_sandbox(project: Path, target: Path | str, **kwargs: object) -> str:
 
 def running(marker: str) -> list[str]:
     ps = subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True)
-    return [line for line in ps.stdout.splitlines() if marker in line]
+    # A sleep must be the whole command: a shell that only mentions it is not the script.
+    whole = marker.startswith("sleep ")
+    lines = ps.stdout.splitlines()
+    return [line for line in lines if (line.strip() == marker if whole else marker in line)]
 
 
 # ── without the tool ──────────────────────────────────────────────────────
 
 
-def fake_srt(folder: Path, monkeypatch: pytest.MonkeyPatch, version: str = SRT_VERSION) -> None:
+def program(path: Path, text: str) -> Path:
+    write(path, text).chmod(0o755)
+    return path
+
+
+def fake_srt(
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    version: str = SRT_VERSION,
+    then: str = 'exec "$@"',
+) -> None:
     """A stand-in that reports a version and runs its command with no protection at all."""
-    exe = write(
-        folder / "bin" / "srt",
-        f'#!/bin/bash\n[ "$1" = --version ] && {{ echo {version}; exit 0; }}\n'
-        'while [ "$1" != -- ]; do shift; done; shift; exec "$@"\n',
+    exe = program(
+        # Beside the test's folder: a program inside the folder of a script is never run.
+        folder.parent / f"{folder.name}-tool" / "bin" / "srt",
+        f'#!/usr/bin/env bash\n[ "$1" = --version ] && {{ echo {version}; exit 0; }}\n'
+        f'while [ "$1" != -- ]; do shift; done; shift; {then}\n',
     )
-    exe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+def passed_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For a test of what happens after the probe, with a stand-in that could not pass it."""
+    monkeypatch.setattr(sandbox, "_trial", lambda *a: [sandbox.Check("all", True, "")])
 
 
 def refusal(script: Path, cwd: Path) -> str:
@@ -128,20 +148,22 @@ def test_a_sandbox_that_protects_nothing_means_no_run(
 ) -> None:
     script, marker = marker_script(tmp_path)
     fake_srt(tmp_path, monkeypatch)
-    home_before = set(Path.home().iterdir())
+    home = tmp_path / "home"  # its own, so that no other test's files are seen
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
     with pytest.raises(RunRefused) as caught:
         sandbox.probe()
     assert caught.value.code == "sandbox_broken"
     assert refusal(script, tmp_path) == "sandbox_broken"
     assert not marker.exists()
-    assert set(Path.home().iterdir()) <= home_before  # the check cleans up after itself
+    assert list(home.iterdir()) == []  # the check cleans up after itself
 
 
 def test_the_probe_runs_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_srt(tmp_path, monkeypatch)
     trials = []
 
-    def trial(srt: Path) -> list[sandbox.Check]:
+    def trial(srt: Path, *a: object) -> list[sandbox.Check]:
         trials.append(srt)
         return [sandbox.Check("a thing", False, "it did not hold")]
 
@@ -158,7 +180,7 @@ def test_a_probe_that_errors_means_no_run(
 ) -> None:
     fake_srt(tmp_path, monkeypatch)
 
-    def trial(srt: Path) -> list[sandbox.Check]:
+    def trial(*a: object) -> list[sandbox.Check]:
         raise error
 
     monkeypatch.setattr(sandbox, "_trial", trial)
@@ -171,9 +193,9 @@ def test_a_tool_replaced_after_the_probe_means_no_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_srt(tmp_path, monkeypatch)
-    monkeypatch.setattr(sandbox, "_trial", lambda srt: [sandbox.Check("all", True, "")])
+    passed_probe(monkeypatch)
     sandbox.probe()
-    with (tmp_path / "bin" / "srt").open("a") as handle:
+    with Path(str(shutil.which("srt"))).open("a") as handle:
         handle.write("# changed\n")
     with pytest.raises(RunRefused) as caught:
         sandbox.probe()
@@ -200,7 +222,7 @@ def test_settings_hide_home_and_temporary_files(project: Path, tmp_path: Path) -
     assert str(Path("/tmp").resolve()) in denied
     for name in ("**/.env*", "**/*.pem", "**/*.key", "**/.git/config",
                  "**/.claude/settings*.json"):
-        assert f"{project.resolve()}/{name}" in denied
+        assert f"{project.resolve()}/{sandbox._any_case(name)}" in denied
     assert str(project.resolve()) in paths_of(files["allowRead"])
     assert files["allowWrite"] == []
     assert settings["network"] == {"allowedDomains": ["api.example.com"], "deniedDomains": []}
@@ -208,7 +230,8 @@ def test_settings_hide_home_and_temporary_files(project: Path, tmp_path: Path) -
 
 
 @pytest.mark.parametrize("asked", ["/", "~", "~/..", "/tmp", "~/.ssh/keys", "~/.claude",
-                                   "p/.env.local", "p/a.pem", "p/.git/config", "p/x[1]"])
+                                   "p/.env.local", "p/a.pem", "p/.git/config", "p/x[1]",
+                                   "p/.ENV", "p/A.PEM", "p/.Git/Config"])
 def test_a_read_that_would_undo_the_rules_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: str
 ) -> None:
@@ -216,7 +239,8 @@ def test_a_read_that_would_undo_the_rules_is_refused(
     monkeypatch.setenv("HOME", str(home))
     for name in (".ssh/keys", ".claude/x"):
         write(home / name, "k")
-    for name in ("p/.env.local", "p/a.pem", "p/.git/config", "p/x[1]/f"):
+    for name in ("p/.env.local", "p/a.pem", "p/.git/config", "p/x[1]/f", "p/.ENV", "p/A.PEM",
+                 "p/.Git/Config"):
         write(tmp_path / name, "k")
     path = Path(os.path.expanduser(asked))
     with pytest.raises(RunRefused) as caught:
@@ -269,6 +293,28 @@ def test_cannot_read_the_shared_temporary_folder_of_the_tool(project: Path) -> N
     finally:
         if made:
             shared.rmdir()
+
+
+@pytest.mark.parametrize("failures", [1, 9])
+def test_a_shared_temporary_file_that_vanishes_under_the_start_is_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    # What bwrap says when a file it was told to hide goes between the listing and the start.
+    count = tmp_path / "starts"
+    fake_srt(
+        tmp_path, monkeypatch,
+        then=f"""echo x >> '{count}'; if [ $(wc -l < '{count}') -le {failures} ]; then """
+        """echo "bwrap: Can't create file at /tmp/claude/x: Read-only file system" >&2; """
+        'exit 1; fi; exec "$@"',
+    )
+    passed_probe(monkeypatch)
+    script = write(tmp_path / "s.sh", "echo ran\n")
+    if failures == 1:
+        assert run_sandboxed(script, Access(read=()), cwd=tmp_path) == "ran\n"
+    else:
+        with pytest.raises(ValueError, match="bwrap"):
+            run_sandboxed(script, Access(read=()), cwd=tmp_path)
+        assert len(count.read_text().splitlines()) == 3
 
 
 @needs_srt
@@ -452,3 +498,329 @@ def test_sandbox_check_passes_here() -> None:
     assert done.returncode == 0, done.stdout + done.stderr
     assert "FAILED" not in done.stdout
     assert done.stdout.count("ok      ") >= 10
+
+
+# ── only absolute PATH entries, and none inside what a script may read ─────
+
+
+@pytest.mark.parametrize("entry", ["tools", "", "{project}/node_modules/.bin",
+                                   "{project}/../{name}/tools"])
+def test_a_program_planted_in_the_project_is_never_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    project = tmp_path / "proj"
+    marker = tmp_path / "planted-ran"
+    for folder in (project, project / "tools", project / "node_modules" / ".bin"):
+        for name in ("bash", "python3", "node", "srt", "sleep"):
+            program(folder / name, f"#!/bin/sh\ntouch '{marker}'\n")
+    fake_srt(tmp_path, monkeypatch)
+    passed_probe(monkeypatch)
+    entry = entry.format(project=project, name=project.name)
+    monkeypatch.setenv("PATH", f"{entry}{os.pathsep}{os.environ['PATH']}")
+    script = write(tmp_path / "scripts" / "s.sh", "echo real\n")
+    assert run_sandboxed(script, Access(read=(project,)), cwd=project) == "real\n"
+    assert not marker.exists()
+
+
+def test_the_script_still_starts_in_its_own_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_srt(tmp_path, monkeypatch)
+    passed_probe(monkeypatch)
+    project = tmp_path / "proj"
+    project.mkdir()
+    script = write(tmp_path / "scripts" / "s.sh", "pwd\n")
+    assert run_sandboxed(script, Access(read=()), cwd=project).strip() == str(project.resolve())
+
+
+# ── the script file is what it seems ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("case", ["a link", "in a linked folder", "a never-readable name",
+                                  "in a private folder"])
+def test_a_script_that_is_not_the_file_it_seems_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    home = tmp_path / "people" / "me"
+    monkeypatch.setenv("HOME", str(home))
+    fake_srt(tmp_path, monkeypatch)
+    passed_probe(monkeypatch)
+    scripts = tmp_path / "scripts"
+    secret = write(home / ".ssh" / "invented.sh", "echo invented-marker\n")
+    script = scripts / "me" / "s.sh"
+    script.parent.mkdir(parents=True)
+    if case == "a link":
+        script.symlink_to(secret)
+    elif case == "in a linked folder":
+        script.parent.rmdir()
+        write(tmp_path / "elsewhere" / "s.sh", "echo invented-marker\n")
+        script.parent.symlink_to(tmp_path / "elsewhere")
+    elif case == "a never-readable name":
+        script = write(scripts / "me" / ".env.sh", "echo invented-marker\n")
+    else:
+        script = secret
+    with pytest.raises(RunRefused) as caught:
+        run_sandboxed(script, Access(read=()), cwd=tmp_path)
+    assert caught.value.code == "bad_source"
+    assert "invented-marker" not in caught.value.detail
+
+
+def test_a_link_above_the_scripts_folders_is_fine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_srt(tmp_path, monkeypatch)
+    passed_probe(monkeypatch)
+    write(tmp_path / "data" / "scripts" / "me" / "s.sh", "echo ran\n")
+    (tmp_path / "link").symlink_to(tmp_path / "data")
+    script = tmp_path / "link" / "scripts" / "me" / "s.sh"
+    assert run_sandboxed(script, Access(read=()), cwd=tmp_path) == "ran\n"
+
+
+# ── the interpreter ───────────────────────────────────────────────────────
+
+
+def test_only_the_interpreter_and_its_own_libraries_are_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "people" / "me"
+    monkeypatch.setenv("HOME", str(home))
+    exe = program(home / ".local" / "bin" / "python3", "")
+    stdlib = home / ".local" / "lib" / "python3.99"
+    for folder in (stdlib, home / ".local" / "share" / "keyrings", home / "Library"):
+        folder.mkdir(parents=True)
+    script = write(tmp_path / "s.py", "")
+    wide = (home / ".local", home / ".local" / "share", home / ".local" / "lib", home / "Library",
+            home, home.parent)
+    settings = build_settings(
+        Access(read=()), script, tmp_path / "srt", exe, libraries=(stdlib, *wide)
+    )
+    opened = paths_of(settings["filesystem"]["allowRead"])
+    assert opened == {str(p.resolve()) for p in (script, exe, stdlib)}
+
+
+def shim(folder: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> Path:
+    exe = program(folder / "shims" / "python3", f"#!/bin/sh\n{body}\n")
+    monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+    return exe
+
+
+@needs_srt
+def test_a_version_manager_shim_is_asked_for_the_real_interpreter(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "people" / "me"
+    write(home / ".shim-version", sys.executable + "\n")
+    monkeypatch.setenv("HOME", str(home))
+    shim(tmp_path, monkeypatch, 'exec "$(cat "$HOME/.shim-version")" "$@"')
+    assert run(project, "echo from-bash\n", name="s.sh") == "from-bash\n"
+
+
+def test_a_shim_that_cannot_answer_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_srt(tmp_path, monkeypatch)
+    exe = shim(tmp_path, monkeypatch, "echo no version is set >&2; exit 1")
+    broken = [c for c in sandbox.sandbox_check() if not c.ok]
+    assert str(exe) in broken[0].why and "shim" in broken[0].why
+
+
+# ── the environment of other processes ────────────────────────────────────
+
+
+def test_a_method_that_finds_nothing_is_not_checked() -> None:
+    seen = {"read": {}, "write": [], "local": [], "internet": [], "grant": [],
+            "socket": "refused", "environment": []}
+
+    def line(processes: str) -> sandbox.Check:
+        checks = sandbox_probe.judge(
+            {**seen, "processes": processes}, "mark", [], method_works=False
+        )
+        return next(c for c in checks if "other processes" in c.name)
+
+    assert (line("False").ok, line("False").checked) == (False, False)
+    assert (line("True").ok, line("True").checked) == (False, True)  # seen: a plain failure
+
+
+def test_a_property_not_checked_refuses_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    unknown = sandbox.Check("others", False, "no way to try", checked=False)
+    fake_srt(tmp_path, monkeypatch)
+    monkeypatch.setattr(sandbox, "_trial", lambda *a: [unknown])
+    with pytest.raises(RunRefused, match="no way to try"):
+        sandbox.probe()
+    monkeypatch.setattr(room, "_end_on_sigterm", lambda: None)
+    assert room._sandbox_check(argparse.Namespace()) == 1
+    assert "not checked  others: no way to try" in capsys.readouterr().out
+
+
+def test_the_method_is_tried_outside_the_sandbox_first() -> None:
+    holder = sandbox_probe.holding({"SECRET_TOKEN": "invented-marker"})
+    try:
+        assert sandbox_probe.method_works(holder.pid, "invented-marker")
+        assert not sandbox_probe.method_works(holder.pid, "another-marker")
+    finally:
+        holder.communicate()
+
+
+# ── the engine going away ─────────────────────────────────────────────────
+
+
+@pytest.fixture
+def scratch() -> Iterator[Path]:
+    """Scratch folders of another engine process: short, its own, gone after the test."""
+    folder = Path(tempfile.mkdtemp(dir="/tmp", prefix="t-"))
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def engine_process(body: str, scratch: Path) -> subprocess.Popen[str]:
+    """Another engine process, with a stand-in probe."""
+    code = (
+        "import sys, threading, time\nfrom pathlib import Path\n"
+        "from engine.live import sandbox\n"
+        f"sandbox.SCRATCH = {str(scratch)!r}\n"
+        "sandbox._trial = lambda *a: [sandbox.Check('all', True, '')]\n" + body
+    )
+    return subprocess.Popen(
+        [sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[2], text=True
+    )
+
+
+def wait_for(condition: object, seconds: float = 10) -> bool:
+    deadline = time.monotonic() + seconds
+    while not condition():  # type: ignore[operator]
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def in_background(script: Path, timeout_s: float) -> str:
+    return (
+        f"script = Path({str(script)!r})\n"
+        "threading.Thread(daemon=True, target=lambda: sandbox.run_sandboxed(\n"
+        f"    script, sandbox.Access(read=()), cwd=script.parent, timeout_s={timeout_s})).start()\n"
+    )
+
+
+def test_an_engine_that_exits_leaves_no_script_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scratch: Path
+) -> None:
+    fake_srt(tmp_path, monkeypatch)
+    script = write(tmp_path / "s.sh", f"touch '{tmp_path}/started'\nsleep 6131\n")
+    engine = engine_process(
+        in_background(script, 60)
+        + f"while not Path({str(tmp_path / 'started')!r}).exists(): time.sleep(0.05)\n",
+        scratch,
+    )
+    try:
+        assert engine.wait(20) == 0
+    finally:
+        engine.kill()
+    assert wait_for(lambda: not running("sleep 6131"), 3)
+    assert list(scratch.iterdir()) == []
+
+
+@needs_srt
+def test_the_script_of_a_killed_engine_ends_by_itself(project: Path, scratch: Path) -> None:
+    script = write(project.parent / "scripts" / "s.sh", "sleep 6132\n")
+    engine = engine_process(in_background(script, 1) + "time.sleep(60)\n", scratch)
+    try:
+        # The first run of this process has its own probe; wait until the script is there.
+        assert wait_for(lambda: running("sleep 6132"), 20)
+    finally:
+        engine.kill()
+        engine.wait()
+    assert wait_for(lambda: not running("sleep 6132"), 12)
+
+
+def test_a_probe_cut_short_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scratch: Path
+) -> None:
+    fake_srt(tmp_path, monkeypatch, then="sleep 6133")
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    engine = subprocess.Popen(
+        [sys.executable, "-c",
+         "import threading, time\nfrom engine.live import sandbox, sandbox_probe\n"
+         f"sandbox.SCRATCH = sandbox_probe.SCRATCH = {str(scratch)!r}\n"
+         "threading.Thread(daemon=True, target=sandbox.sandbox_check).start()\n"
+         "time.sleep(3)\n"],
+        cwd=Path(__file__).resolve().parents[2],
+    )
+    assert engine.wait(20) == 0
+    assert list(scratch.iterdir()) == [] and list(home.iterdir()) == []
+    assert wait_for(lambda: not running("sleep 6133"), 3)
+
+
+def test_room_serve_ends_cleanly_on_sigterm(tmp_path: Path) -> None:
+    server = subprocess.Popen(
+        [sys.executable, "-m", "engine", "room", "serve", "--port", "0"],
+        cwd=Path(__file__).resolve().parents[2], stdout=subprocess.PIPE, text=True,
+        env={**os.environ, "CONCLAVE_ROOM_HOME": str(tmp_path)},
+    )
+    assert server.stdout is not None
+    assert "Corkboard Room" in server.stdout.readline()
+    server.terminate()
+    assert server.wait(10) == 0
+    server.stdout.close()
+
+
+# ── the rest ──────────────────────────────────────────────────────────────
+
+
+@needs_srt
+def test_a_long_tmpdir_changes_nothing(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    long = tmp_path / ("a-rather-long-folder-name-" * 4)
+    long.mkdir()
+    monkeypatch.setenv("TMPDIR", str(long))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    assert [c.why for c in sandbox.sandbox_check() if not c.ok] == []
+
+
+def test_a_probe_that_timed_out_is_tried_again_after_a_minute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_srt(tmp_path, monkeypatch)
+    now = [1000.0]
+    monkeypatch.setattr(sandbox, "_now", lambda: now[0])
+    outcomes = [sandbox.TimedOut("killed after 20 s"), [sandbox.Check("all", True, "")]]
+
+    def trial(*a: object) -> list[sandbox.Check]:
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(sandbox, "_trial", trial)
+    for later in (0, 59):
+        now[0] = 1000.0 + later
+        with pytest.raises(RunRefused, match="20 s"):
+            sandbox.probe()
+    now[0] = 1061.0
+    sandbox.probe()
+
+
+@pytest.mark.parametrize("target", ["$$", "$PPID"])
+def test_a_script_ended_by_a_signal_is_not_a_good_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    # What srt does on such a death: it exits 0.
+    fake_srt(tmp_path, monkeypatch,
+             then='"$@"; code=$?; [ $code = 143 ] && exit 0; exit $code')
+    passed_probe(monkeypatch)
+    script = write(tmp_path / "s.sh", f"echo half a result\nkill -TERM {target}\nsleep 1\n")
+    with pytest.raises(ValueError):
+        run_sandboxed(script, Access(read=()), cwd=tmp_path)
+
+
+@needs_srt
+@pytest.mark.parametrize("name", ["A.PEM", "sub/.ENV", "B.Key", "x/.Git/Config",
+                                  ".Claude/Settings.JSON"])
+def test_cannot_read_another_spelling(project: Path, name: str) -> None:
+    write(project / name, "never-readable")
+    assert read_in_sandbox(project, project / name).startswith("refused")

@@ -487,7 +487,8 @@ file in git holds only the sticker and its source.
 The sandbox it will run in is built and can be checked, but nothing runs a script through it.
 
 **The sandbox check:** `engine room sandbox-check` makes a throwaway project, tries from inside the
-sandbox to get at what a script must not have, and prints one line per property, `ok` or `FAILED`
-with the reason. It exits 1 if any line failed. It needs `srt` on `PATH`
+sandbox to get at what a script must not have, and prints one line per property: `ok`, `FAILED`
+with the reason, or `not checked` where the way to try the property does not work on this system.
+It exits 1 unless every line says `ok`, and scripts are refused on the same condition. It needs `srt` on `PATH`
 (`npm i -g @anthropic-ai/sandbox-runtime@0.0.84`, Node 22.12 or newer; on Linux also
 `bubblewrap`, `socat` and `ripgrep`).

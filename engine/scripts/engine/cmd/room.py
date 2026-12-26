@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,15 @@ from typing import Any
 from enginelib import advisors, paths
 from enginelib.board.registry import RoomRegistry, ensure_project_meta
 from enginelib.board.validators import validate_advisor_slug
+
+
+def _interrupt(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def _end_on_sigterm() -> None:
+    """Let SIGTERM unwind like Ctrl+C, so that running scripts and probe files are cleared."""
+    signal.signal(signal.SIGTERM, _interrupt)
 
 
 def _register(args: Any) -> int:
@@ -56,8 +66,10 @@ def _serve(args: Any) -> int:
     server = create_server(host="127.0.0.1", port=args.port, project_only=project_only)
     bound_host, bound_port = server.server_address[:2]
     host_str = bound_host.decode("ascii") if isinstance(bound_host, bytes) else bound_host
-    print(f"Conclave Corkboard Room: http://{host_str}:{bound_port}", flush=True)
+    _end_on_sigterm()
     try:
+        # Inside the try: who waits for this line may send SIGTERM right after reading it.
+        print(f"Conclave Corkboard Room: http://{host_str}:{bound_port}", flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
@@ -81,9 +93,13 @@ def _sandbox_check(args: Any) -> int:
     from engine.live.sandbox import sandbox_check
 
     args._runlog_verb = "room-sandbox-check"
+    _end_on_sigterm()
     checks = sandbox_check()
     for check in checks:
-        print(f"ok      {check.name}" if check.ok else f"FAILED  {check.name}: {check.why}")
+        if check.ok:
+            print(f"ok      {check.name}")
+        else:
+            print(f"{'FAILED' if check.checked else 'not checked'}  {check.name}: {check.why}")
     failed = not all(check.ok for check in checks)
     if failed:
         print("Agent scripts will not run until every line says ok.")

@@ -266,7 +266,8 @@ The boards and the local page that shows them. What the operator can do with it 
 | Result cache | `enginelib/board/live_cache.py` | Last result, history and failures per item, in `.runtime/live/` |
 | Built-ins | `engine/live/builtins.py`, `suggest.py` | The nine built-in sources and a starter set per role |
 | One run | `engine/live/runner.py` | Choose, execute, check for secrets, store |
-| Sandbox | `engine/live/sandbox.py` | Finding, checking and starting `srt`; the only way an agent's script is run |
+| Sandbox | `engine/live/sandbox.py` | Finding and starting `srt`; the only way an agent's script is run |
+| Sandbox check | `engine/live/sandbox_probe.py` | The throwaway project, the script that tries the sandbox, and the judging |
 | Refresher | `engine/room_server/refresher.py` | What is due, two workers, push to the open page |
 | Commands | `engine/cmd/board.py`, `board_data.py` | `engine board …` and `engine board data …` |
 | Page | `web/`, built into `engine/assets/room_ui/` | The React page; results are drawn as plain text |
@@ -277,10 +278,18 @@ cache call.
 
 The sandbox is `@anthropic-ai/sandbox-runtime` (`srt`), an optional install pinned to one version.
 `run_sandboxed` refuses unless a probe has shown, once in this process, that a script cannot read,
-write or reach what it must not; there is no unprotected run. A script sees nothing of home and
-temporary folders except what it is given, and never `.env*`, `*.pem`, `*.key`, `.git/config` or
-Claude settings inside that. What lies outside those folders (`/etc`, `/opt`, `/srv`) stays
-readable. It starts with a new environment and its whole process group is killed after the run.
+write or reach what it must not; a property that could not be tried refuses as one that failed
+does, and there is no unprotected run. A script sees nothing of home and temporary folders except
+what it is given, and never `.env*`, `*.pem`, `*.key`, `.git/config` or Claude settings inside
+that, in any spelling. What lies outside those folders (`/etc`, `/opt`, `/srv`) stays readable.
+
+- **What runs outside the sandbox** (`srt`, the interpreter asked for its own path) is looked up
+  in the absolute entries of `PATH` that lie outside what the script reads, from a neutral folder.
+- **The script** is refused if it or its folder is a link, so that it is the file its path names.
+- **The interpreter** is asked once for its real file and libraries, so a version manager's shim
+  works and nothing wider than those is opened.
+- **The end of a run:** the whole process group is killed; the engine kills live runs when it
+  exits, and a time limit inside the run holds if the engine is killed outright.
 
 ---
 

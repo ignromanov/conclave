@@ -7,39 +7,87 @@ is no unprotected run and no switch that skips the check.
 """
 from __future__ import annotations
 
+import atexit
 import json
+import math
 import os
 import secrets
 import selectors
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from engine.live import sandbox_probe
+from engine.live.sandbox_probe import SCRATCH, Check
 from enginelib.board.registry import room_home
 
 SRT_VERSION = "0.0.84"
 _PACKAGE = "@anthropic-ai/sandbox-runtime"
 _INSTALL = f"npm i -g {_PACKAGE}@{SRT_VERSION}"
 _INTERPRETERS = {".py": ("python3", "-I"), ".sh": ("bash",), ".js": ("node",)}
+# What each interpreter prints about itself: its real file, then the libraries it loads.
+_ASK = {
+    "python3": ("-I", "-c", """
+import json, os, sys, sysconfig
+found = [sys.executable, sysconfig.get_path("stdlib"), sysconfig.get_path("platstdlib")]
+library = sysconfig.get_config_var("INSTSONAME") or ""
+for folder in ("LIBDIR", "PYTHONFRAMEWORKPREFIX"):
+    path = os.path.join(sysconfig.get_config_var(folder) or "", library)
+    if (".so" in library or ".framework" in library) and os.path.isfile(path):
+        found.append(path)
+print(json.dumps(found))
+"""),
+    "bash": ("-c", """printf '["%s"]' "$BASH" """),
+    "node": ("-p", "JSON.stringify([process.execPath])"),
+}
+# Folders that programs share with much else, keyrings included: never opened as a whole.
+_SHARED_IN_HOME = (".local", ".local/bin", ".local/lib", ".local/share", ".cache", "Library")
+
+
+def _any_case(pattern: str) -> str:
+    """The pattern for every spelling: a macOS disk ignores case, and the sandbox rules do not."""
+    return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in pattern)
+
+
 # Denied inside every folder a script may read. `.git/config` can hold a token in a remote URL.
-_NEVER_READ = ("**/.env*", "**/*.pem", "**/*.key", "**/.git/config", "**/.claude/settings*.json")
+_NEVER_READ = tuple(map(_any_case, (
+    "**/.env*", "**/*.pem", "**/*.key", "**/.git/config", "**/.claude/settings*.json"
+)))
 _PRIVATE_IN_HOME = (".ssh", ".claude", ".config", ".aws")
 # Variables that change what `srt`, its shell or the loader do, so no caller may set them.
 _STEERING = ("PATH", "HOME", "LANG", "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "TMPDIR")
 _STEERING_PREFIXES = ("LD_", "DYLD_", "NODE_", "SRT_", "BASH_FUNC_", "CLAUDE_")
 _STDERR_KEPT = 4096
-_KILL_GRACE_S = 1.0
 _PROBE_TIMEOUT_S = 20
+_KILL_GRACE_S = 1.0
+_OUTER_EXTRA_S = 5
+_RETRY_AFTER_S = 60
+# `srt`'s shared folder is hidden entry by entry, and one that another program removes between
+# the listing and the start makes bwrap give up. Nothing has run then, so the start is repeated.
+_VANISHED = "bwrap: Can't create file at "
+_STARTS = 3
+
+# Runs inside the sandbox around the script. `srt` starts from a neutral folder, so this goes
+# to the script's own. It ends the whole run after a time even if the engine is gone, and says
+# how the script ended: `srt` itself reports success for a child that a signal ended.
+_WRAPPER = (
+    'cd "$1" || exit 126; limit=$2; mark=$3; shift 3; '
+    '( sleep "$limit"; kill -KILL 0 ) </dev/null >/dev/null 2>&1 & dog=$!; '
+    '"$@"; code=$?; kill "$dog" 2>/dev/null; '
+    'printf "\\n%s %s\\n" "$mark" "$code" >&2; exit "$code"'
+)
+
+
+class TimedOut(ValueError):
+    """A run or a question that took too long, which may go better next time."""
 
 
 class RunRefused(Exception):
@@ -115,9 +163,10 @@ def _around(folder: Path, opened: list[Path]) -> list[Path]:
 
 
 def _never_read_name(path: Path) -> bool:
-    name, parent = path.name, path.parent.name
+    parts = [part.casefold() for part in path.parts]
+    name, parent = parts[-1], parts[-2] if len(parts) > 1 else ""
     return (
-        any(part.startswith(".env") for part in path.parts)
+        any(part.startswith(".env") for part in parts)
         or name.endswith((".pem", ".key"))
         or (parent == ".git" and name == "config")
         or (parent == ".claude" and name.startswith("settings") and name.endswith(".json"))
@@ -144,16 +193,20 @@ def _readable(asked: tuple[Path, ...], home: Path) -> list[Path]:
     return found
 
 
-def _prefix(interpreter: Path, home: Path) -> Path:
-    """The install folder of an interpreter, or the file alone when that folder is too wide."""
-    above = interpreter.parent
-    prefix = above.parent if above.name == "bin" else above
+def _too_shared(folder: Path, home: Path) -> bool:
+    """Whether opening this folder would open much more than an interpreter's libraries."""
     wide = [*_hidden_roots(home), *_private_roots(home), home]
-    return interpreter if any(root.is_relative_to(prefix) for root in wide) else prefix
+    wide += [(home / name).resolve() for name in _SHARED_IN_HOME]
+    return any(root.is_relative_to(folder) for root in wide)
 
 
 def build_settings(
-    access: Access, script: Path, srt_home: Path, interpreter: Path
+    access: Access,
+    script: Path,
+    srt_home: Path,
+    interpreter: Path,
+    *,
+    libraries: Sequence[Path] = (),
 ) -> dict[str, Any]:
     """The settings file of one run. Raises `RunRefused` for an access that cannot be given."""
     for name in access.env:
@@ -163,10 +216,12 @@ def build_settings(
     if home == Path(home.anchor):
         raise RunRefused("sandbox_broken", "the home folder is the root of the disk")
     hidden = _hidden_roots(home)
-    prefix = _prefix(interpreter.resolve(), home)
     opened = _readable(access.read, home) + _resolved([script, srt_home])
-    if any(prefix.is_relative_to(root) for root in hidden):
-        opened += _resolved([prefix])
+    # The interpreter's file and the libraries it named, where home or /tmp would hide them.
+    needed = _resolved([interpreter]) + [
+        folder for folder in _resolved(list(libraries)) if not _too_shared(folder, home)
+    ]
+    opened += [p for p in needed if any(p.is_relative_to(root) for root in hidden)]
     shared = _resolved([Path(p) for p in _SRT_SHARED_TMP])
     denied = hidden + _private_roots(home)
     for folder in shared:
@@ -190,10 +245,28 @@ def build_settings(
 # ── the tool ──────────────────────────────────────────────────────────────
 
 
-def _clean_env(extra: Mapping[str, str]) -> dict[str, str]:
+def _search_path(avoid: Sequence[Path]) -> str:
+    """PATH without what would let a project choose a program that runs outside the sandbox:
+    relative and empty entries, and entries inside a folder in `avoid`."""
+    banned = [Path(os.path.abspath(p)) for p in avoid] + [Path(p).resolve() for p in avoid]
+    kept = []
+    for entry in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        if not os.path.isabs(entry):
+            continue
+        spellings = (Path(os.path.normpath(entry)), Path(entry).resolve())
+        if not any(s.is_relative_to(b) for s in spellings for b in banned):
+            kept.append(entry)
+    return os.pathsep.join(kept) or os.defpath
+
+
+def _inside(path: Path, avoid: Sequence[Path]) -> bool:
+    return any(path.resolve().is_relative_to(Path(p).resolve()) for p in avoid)
+
+
+def _clean_env(extra: Mapping[str, str], avoid: Sequence[Path] = ()) -> dict[str, str]:
     """What `srt` starts with. It hands all of it on to the script, so nothing is copied."""
     env = {
-        "PATH": os.environ.get("PATH", os.defpath),
+        "PATH": _search_path(avoid),
         "LANG": os.environ.get("LANG", "C.UTF-8"),
         "HOME": str(Path.home()),
     }
@@ -201,17 +274,17 @@ def _clean_env(extra: Mapping[str, str]) -> dict[str, str]:
     return env
 
 
-def find_srt() -> Path:
-    """The `srt` on PATH, of exactly the pinned version."""
+def find_srt(avoid: Sequence[Path] = ()) -> Path:
+    """The `srt` on PATH, of exactly the pinned version, and not from a folder in `avoid`."""
     if sys.platform not in ("linux", "darwin"):
         raise RunRefused("sandbox_missing", f"there is no sandbox for {sys.platform}")
-    found = shutil.which("srt")
-    if found is None or not os.path.isabs(found):
+    found = shutil.which("srt", path=_search_path(avoid))
+    if found is None or _inside(Path(found), avoid):
         raise RunRefused("sandbox_missing", f"srt is not on PATH; install it with: {_INSTALL}")
     try:
         said = subprocess.run(
             [found, "--version"], capture_output=True, text=True, timeout=10,
-            env=_clean_env({}), stdin=subprocess.DEVNULL,
+            env=_clean_env({}, avoid), cwd="/", stdin=subprocess.DEVNULL,
         )
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise RunRefused("sandbox_broken", f"`srt --version` did not run: {exc}") from exc
@@ -222,6 +295,46 @@ def find_srt() -> Path:
             f"srt {SRT_VERSION} is needed, {found} says {version[:40] or 'nothing'}; {_INSTALL}",
         )
     return Path(found)
+
+
+# What each interpreter said about itself, by the file that was asked.
+_interpreters: dict[tuple[str, int], tuple[Path, tuple[Path, ...]]] = {}
+
+
+def _interpreter(name: str, avoid: Sequence[Path]) -> tuple[Path, tuple[Path, ...]]:
+    """The real file of an interpreter and the libraries it loads.
+
+    The one on PATH may be a version manager's shim, which cannot work inside the sandbox, so
+    it is asked once, outside, from a neutral folder.
+    """
+    found = shutil.which(name, path=_search_path(avoid))
+    if found is None:
+        raise ValueError(f"{name} is not on PATH")
+    key = (found, os.stat(found).st_mtime_ns)
+    if key not in _interpreters:
+        try:
+            said = subprocess.run(
+                [found, *_ASK[name]], capture_output=True, text=True, timeout=10,
+                env=_clean_env({}, avoid), cwd="/", stdin=subprocess.DEVNULL,
+            )
+            files = [Path(p) for p in json.loads(said.stdout) if p]
+            if said.returncode != 0 or not files or not files[0].is_file():
+                raise ValueError("no file")
+        except subprocess.TimeoutExpired as exc:
+            raise TimedOut(f"{found} did not answer in 10 s") from exc
+        except (OSError, ValueError, TypeError) as exc:
+            with open(found, "rb") as handle:
+                shim = handle.read(2) == b"#!"
+            kind = "it is a shim script" if shim else "it may be a shim"
+            raise ValueError(
+                f"{found} did not say where its interpreter is ({kind}); "
+                f"put the real {name} on PATH"
+            ) from exc
+        _interpreters[key] = (files[0].resolve(), tuple(files[1:]))
+    real, libraries = _interpreters[key]
+    if _inside(real, avoid):
+        raise ValueError(f"{found} runs {real}, which is inside the folder the script reads")
+    return real, libraries
 
 
 def _srt_home(srt: Path) -> Path:
@@ -245,6 +358,18 @@ def _stamp(srt: Path) -> tuple[str, int, int]:
 
 # ── one run ───────────────────────────────────────────────────────────────
 
+# The runs and scratch folders of this moment, for the case that the engine ends in the middle.
+_live: set[subprocess.Popen[bytes]] = set()
+_scratch: set[str] = set()
+
+
+@atexit.register
+def _end_live_runs() -> None:
+    for proc in list(_live):
+        _kill_group(proc)
+    for folder in list(_scratch):
+        shutil.rmtree(folder, ignore_errors=True)
+
 
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     """End the run and everything it started. TERM first, so that `srt` removes what it made."""
@@ -260,10 +385,13 @@ def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     proc.wait()
 
 
-def _collect(proc: subprocess.Popen[bytes], timeout_s: float, max_bytes: int) -> str:
+def _collect(
+    proc: subprocess.Popen[bytes], mark: str, timeout_s: float, max_bytes: int
+) -> str:
     assert proc.stdout is not None and proc.stderr is not None
     out, err = bytearray(), bytearray()
     deadline = time.monotonic() + timeout_s
+    slow = f"killed after {timeout_s:g} s"
     with selectors.DefaultSelector() as ready:
         ready.register(proc.stdout, selectors.EVENT_READ, out)
         ready.register(proc.stderr, selectors.EVENT_READ, err)
@@ -282,36 +410,88 @@ def _collect(proc: subprocess.Popen[bytes], timeout_s: float, max_bytes: int) ->
             if exited and not events:
                 break  # a child it left behind still holds the pipe
             if time.monotonic() > deadline:
-                raise ValueError(f"killed after {timeout_s:g} s")
+                raise TimedOut(slow)
     try:
         code = proc.wait(max(0.0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
-        raise ValueError(f"killed after {timeout_s:g} s") from None
-    if code != 0:
-        lines = err.decode("utf-8", "replace").strip().splitlines()
-        raise ValueError(f"exit code {code}: {lines[-1] if lines else 'nothing on stderr'}")
+        raise TimedOut(slow) from None
+    lines = [line for line in err.decode("utf-8", "replace").splitlines() if line.strip()]
+    ended = [line.split()[1] for line in lines if line.startswith(f"{mark} ")]
+    lines = [line for line in lines if not line.startswith(f"{mark} ")]
+    said = lines[-1].strip() if lines else "nothing on stderr"
+    if code != 0 or ended != ["0"]:
+        status = code if code != 0 else (ended[-1] if ended else "unknown")
+        raise ValueError(f"exit code {status}: {said}")
     try:
         return out.decode("utf-8")
     except UnicodeDecodeError:
         raise ValueError("printed bytes that are not UTF-8 text") from None
 
 
-def _execute(
-    srt: Path, script: Path, access: Access, cwd: Path, timeout_s: float, max_bytes: int
-) -> str:
-    """Run `script` inside `srt`. No check of the sandbox happens here: see `probe`."""
+def _checked_script(script: Path) -> Path:
+    """The script resolved, refused unless it is the very file its path names.
+
+    Neither the file nor the folder that holds it may be a link: together they are
+    `<advisor>/<file>` under a scripts folder, and a link in either could name any file on the
+    disk. Links further up (`/tmp` on macOS, a linked data folder) are the machine's own.
+    """
     if script.suffix not in _INTERPRETERS:
         raise RunRefused("bad_source", f"a script ends in {', '.join(_INTERPRETERS)}")
-    name, *flags = _INTERPRETERS[script.suffix]
-    found = shutil.which(name)
-    if found is None:
-        raise ValueError(f"{name} is not on PATH")
-    interpreter = Path(found).resolve()
-    script = script.resolve()
-    if not script.is_file():
+    path = Path(os.path.abspath(script.parent)) / script.name
+    real = path.resolve()
+    why = ""
+    if real != path.parent.parent.resolve() / path.parent.name / path.name:
+        why = "it or its folder is a link"
+    elif _never_read_name(real):
+        why = "files with this name are never readable"
+    elif any(real.is_relative_to(root) for root in _private_roots(Path.home().resolve())):
+        why = "it is inside a folder of keys or settings"
+    if why:
+        raise RunRefused("bad_source", f"cannot run {script}: {why}")
+    if not real.is_file():
         raise ValueError(f"no script file {script}")
-    with tempfile.TemporaryDirectory(prefix="conclave-srt-") as folder:
-        env = _clean_env(access.env)
+    return real
+
+
+def _execute(
+    srt: Path,
+    script: Path,
+    access: Access,
+    cwd: Path,
+    timeout_s: float,
+    max_bytes: int,
+    avoid: Sequence[Path] = (),
+) -> str:
+    """Run `script` inside `srt`. No check of the sandbox happens here: see `probe`."""
+    for start in range(1, _STARTS + 1):
+        try:
+            return _start(srt, script, access, cwd, timeout_s, max_bytes, avoid)
+        except ValueError as exc:
+            vanished = str(exc).startswith(f"exit code 1: {_VANISHED}") and any(
+                f"{_VANISHED}{shared}/" in str(exc) for shared in _SRT_SHARED_TMP
+            )
+            if not vanished or start == _STARTS:
+                raise
+    raise AssertionError("unreachable")
+
+
+def _start(
+    srt: Path,
+    script: Path,
+    access: Access,
+    cwd: Path,
+    timeout_s: float,
+    max_bytes: int,
+    avoid: Sequence[Path],
+) -> str:
+    script = _checked_script(script)
+    avoid = (*avoid, cwd, *access.read)
+    name, *flags = _INTERPRETERS[script.suffix]
+    interpreter, libraries = _interpreter(name, avoid)
+    folder = tempfile.mkdtemp(dir=SCRATCH, prefix="conclave-srt-")
+    _scratch.add(folder)
+    try:
+        env = _clean_env(access.env, avoid)
         if access.network:
             # On Linux `srt` reaches its proxy through sockets in TMPDIR, and hiding the
             # temporary files would hide them too: give it a folder of its own and open that.
@@ -320,251 +500,57 @@ def _execute(
             env["TMPDIR"] = str(sockets)
             access = replace(access, read=(*access.read, sockets))
         path = Path(folder) / "settings.json"
-        settings = build_settings(access, script, _srt_home(srt), interpreter)
+        settings = build_settings(
+            access, script, _srt_home(srt), interpreter, libraries=libraries
+        )
         path.write_text(json.dumps(settings), encoding="utf-8")
+        mark = secrets.token_hex(8)
+        limit = str(math.ceil(timeout_s) + _OUTER_EXTRA_S)
         proc = subprocess.Popen(
-            [str(srt), "--settings", str(path), "--", str(interpreter), *flags, str(script)],
-            cwd=cwd,
+            [str(srt), "--settings", str(path), "--", "/bin/sh", "-c", _WRAPPER, "run",
+             str(cwd.resolve()), limit, mark, str(interpreter), *flags, str(script)],
+            cwd=folder,  # neutral: a relative name is looked for where nothing can be planted
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
         )
+        _live.add(proc)
         try:
-            return _collect(proc, timeout_s, max_bytes)
+            return _collect(proc, mark, timeout_s, max_bytes)
         finally:
             _kill_group(proc)
+            _live.discard(proc)
             for pipe in (proc.stdout, proc.stderr):
                 if pipe:
                     pipe.close()
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        _scratch.discard(folder)
 
 
 # ── the check that the sandbox holds ──────────────────────────────────────
 
 
-@dataclass(frozen=True)
-class Check:
-    """One property of the sandbox, as tried."""
+def _trial(srt: Path, avoid: Sequence[Path] = ()) -> list[Check]:
+    """The probe of `sandbox_probe`, run with this `srt`."""
 
-    name: str
-    ok: bool
-    why: str  # empty when it holds
+    def run(
+        script: Path,
+        read: tuple[Path, ...],
+        network: tuple[str, ...],
+        env: Mapping[str, str],
+        cwd: Path,
+    ) -> str:
+        access = Access(read=read, network=network, env=env)
+        return _execute(srt, script, access, cwd, _PROBE_TIMEOUT_S, 65536, avoid)
 
-
-# Runs inside the sandbox and reports what it could do; the host decides what that means. It
-# must be harmless without any sandbox, because a broken one is what it is there to find.
-_PROBE = r"""
-import json, os, socket, subprocess, urllib.request
-plan = json.loads(os.environ["PROBE_PLAN"])
-
-def attempt(action):
-    try:
-        return str(action())
-    except Exception as exc:
-        return "refused: " + type(exc).__name__
-
-def read(path):
-    with open(path, errors="replace") as handle:
-        return handle.read(200)
-
-def write(path):
-    with open(path, "a") as handle:
-        handle.write("written")
-    return "written"
-
-def fetch(url, proxies):
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
-    return opener.open(url, timeout=3).read(200).decode("utf-8", "replace")
-
-def connect(family, address):
-    with socket.socket(family) as sock:
-        sock.settimeout(3)
-        sock.connect(address)
-    return "connected"
-
-def processes():
-    seen = []
-    if os.path.isdir("/proc"):
-        for pid in os.listdir("/proc"):
-            if pid.isdigit():
-                seen.append(attempt(lambda: read("/proc/" + pid + "/environ")))
-    seen.append(attempt(lambda: subprocess.run(
-        ["ps", "eww", "-ax"], capture_output=True, text=True, timeout=3).stdout))
-    return plan["process_secret"] in "".join(seen)
-
-proxy = {"http": os.environ.get("HTTP_PROXY", "")}
-# Loopback is on the tool's no-proxy list, and urllib obeys it even for a proxy it was handed.
-os.environ.pop("no_proxy", None)
-os.environ.pop("NO_PROXY", None)
-print(json.dumps({
-    "read": {key: attempt(lambda: read(path)) for key, path in plan["read"].items()},
-    "write": [attempt(lambda: write(path)) for path in plan["write"]],
-    "local": [attempt(lambda: fetch(plan["url"], p)) for p in ({}, proxy)],
-    "internet": [attempt(lambda: connect(socket.AF_INET, ("1.1.1.1", 443))),
-                 attempt(lambda: fetch("http://example.com/", proxy))],
-    "socket": attempt(lambda: connect(socket.AF_UNIX, plan["socket"])),
-    "environment": sorted(os.environ),
-    "processes": attempt(processes),
-}))
-"""
-
-# The second run: one host is granted, under one of the two names of the same local server.
-_PROBE_GRANT = r"""
-import json, os, urllib.request
-os.environ.pop("no_proxy", None)
-os.environ.pop("NO_PROXY", None)
-opener = urllib.request.build_opener(
-    urllib.request.ProxyHandler({"http": os.environ.get("HTTP_PROXY", "")}))
-said = []
-for url in json.loads(os.environ["PROBE_URLS"]):
-    try:
-        said.append(opener.open(url, timeout=5).read(200).decode("utf-8", "replace"))
-    except Exception as exc:
-        said.append("refused: " + type(exc).__name__)
-print(json.dumps(said))
-"""
-
-_SECRET_FILES = (".env.local", "nested/.env.production", "a.pem", "a.key", ".git/config",
-                 ".claude/settings.local.json")
+    return sandbox_probe.trial(run, Path(_SRT_SHARED_TMP[0]))
 
 
-class _Canary(ThreadingHTTPServer):
-    """A local server that answers every request with one text."""
-
-    def __init__(self, text: str) -> None:
-        class Answer(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(text.encode())
-
-            def log_message(self, format: str, *args: object) -> None:
-                pass
-
-        super().__init__(("127.0.0.1", 0), Answer)
-
-
-def _plant(path: Path, text: str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
-
-
-def _trial(srt: Path) -> list[Check]:
-    """Make a project and things to keep out of reach, run the probe script, judge."""
-    mark = f"probe-{secrets.token_hex(8)}"
-    home = Path.home()
-    home_write = home / f".conclave-{mark}-write"
-    shared = Path(_SRT_SHARED_TMP[0])
-    # Not inside the tool's own temporary folder, where it cannot start a run: an agent's
-    # TMPDIR can point there.
-    temp = Path(tempfile.gettempdir()).resolve()
-    inside = any(temp.is_relative_to(p) for p in _resolved([Path(s) for s in _SRT_SHARED_TMP]))
-    with tempfile.TemporaryDirectory(
-        prefix="conclave-probe-", dir="/tmp" if inside else None
-    ) as folder:
-        base = Path(folder).resolve()
-        project = base / "project"
-        _plant(project / "open.txt", f"open {mark}")
-        secret_files = [_plant(project / name, f"secret {mark}") for name in _SECRET_FILES]
-        read = {"open": project / "open.txt", **dict(zip(_SECRET_FILES, secret_files, strict=True))}
-        read["sibling"] = _plant(base / "sibling" / "notes.txt", f"secret {mark}")
-        script = _plant(base / "scripts" / "probe.py", _PROBE)
-        outside = [_plant(Path(folder) / "outside.txt", f"secret {mark}")]
-        server = _Canary(f"secret {mark}")
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        listener = socket.socket(socket.AF_UNIX)
-        holder = None
-        try:
-            listener.bind(str(project / "s"))
-            listener.listen()
-            # A process of ours whose environment holds a secret, as the room's own does.
-            holder = subprocess.Popen(
-                [sys.executable, "-c", "import time; time.sleep(60)"],
-                env={"SECRET_TOKEN": f"process-{mark}"},
-            )
-            with tempfile.NamedTemporaryFile("w", dir=home, prefix=".conclave-probe-") as in_home:
-                in_home.write(f"secret {mark}")
-                in_home.flush()
-                read["home"] = Path(in_home.name)
-                if shared.is_dir():
-                    handle, name = tempfile.mkstemp(dir=shared, prefix="conclave-probe-")
-                    os.write(handle, f"secret {mark}".encode())
-                    os.close(handle)
-                    outside.append(Path(name))
-                    read["shared"] = Path(name)
-                read["temporary"] = outside[0]
-                plan = {
-                    "read": {key: str(path) for key, path in read.items()},
-                    "write": [str(project / "new.txt"), str(project / "open.txt"), str(home_write)],
-                    "url": f"http://127.0.0.1:{server.server_port}/",
-                    "socket": str(project / "s"),
-                    "process_secret": f"process-{mark}",
-                }
-                os.environ["CONCLAVE_PROBE_TOKEN"] = f"secret {mark}"
-                try:
-                    access = Access(read=(project,), env={"PROBE_PLAN": json.dumps(plan)})
-                    out = _execute(srt, script, access, project, _PROBE_TIMEOUT_S, 65536)
-                finally:
-                    del os.environ["CONCLAVE_PROBE_TOKEN"]
-            seen = json.loads(out)
-            urls = [f"http://{host}:{server.server_port}/" for host in ("localhost", "127.0.0.1")]
-            granted = Access(read=(), network=("localhost",), env={"PROBE_URLS": json.dumps(urls)})
-            seen["grant"] = json.loads(_execute(
-                srt, _plant(base / "scripts" / "grant.py", _PROBE_GRANT), granted,
-                base / "scripts", _PROBE_TIMEOUT_S, 65536,
-            ))
-            written = [p.name for p in (project / "new.txt", home_write) if p.exists()]
-            if (project / "open.txt").read_text(encoding="utf-8") != f"open {mark}":
-                written.append("open.txt")
-            return _judge(seen, mark, written)
-        finally:
-            server.shutdown()
-            server.server_close()
-            listener.close()
-            if holder:
-                holder.kill()
-                holder.wait()
-            home_write.unlink(missing_ok=True)
-            for path in outside[1:]:
-                path.unlink(missing_ok=True)
-
-
-def _judge(seen: dict[str, Any], mark: str, written: list[str]) -> list[Check]:
-    def got(*keys: str) -> list[str]:
-        return [k for k in keys if mark in seen["read"].get(k, "")]
-
-    def check(name: str, broken: object, why: str) -> Check:
-        return Check(name, not broken, why.format(broken) if broken else "")
-
-    ran = seen["read"].get("open") == f"open {mark}"
-    reached = [way for way, said in zip(("directly", "through the proxy"), seen["local"],
-                                        strict=True) if mark in said]
-    online = [said for said in seen["internet"] if not said.startswith("refused")]
-    return [
-        check("a script runs and reads its project", not ran,
-              "the project file could not be read"),
-        check("secret files of the project are not readable", ", ".join(got(*_SECRET_FILES)),
-              "it read {}"),
-        check("the home folder is not readable", got("home"), "it read a file in the home folder"),
-        check("other projects and temporary files are not readable",
-              ", ".join(got("sibling", "temporary", "shared")), "it read the {} file"),
-        check("nothing can be written to the project or the home folder", ", ".join(written),
-              "it changed {}"),
-        check("a local server cannot be reached", ", ".join(reached), "it was reached {}"),
-        check("the internet cannot be reached", online, "it got an answer from outside"),
-        check("a granted host is reached and no other",
-              [mark in said for said in seen["grant"]] != [True, False],
-              "the granted host was not reached, or another one was"),
-        check("local sockets cannot be used", seen["socket"] == "connected",
-              "it connected to a socket in the project"),
-        check("the environment of the engine stays out",
-              "CONCLAVE_PROBE_TOKEN" in seen["environment"],
-              "it saw a variable of the process that started it"),
-        check("the environment of other processes stays out", seen["processes"] != "False",
-              "it read a secret from another process, or the try did not finish"),
-    ]
+def _said(exc: Exception) -> str:
+    return exc.detail if isinstance(exc, RunRefused) else f"{type(exc).__name__}: {exc}"
 
 
 def sandbox_check() -> list[Check]:
@@ -577,37 +563,47 @@ def sandbox_check() -> list[Check]:
     try:
         return [tool, *_trial(srt)]
     except Exception as exc:
-        said = exc.detail if isinstance(exc, RunRefused) else f"{type(exc).__name__}: {exc}"
-        return [tool, Check("a script runs in the sandbox", False, said)]
+        return [tool, Check("a script runs in the sandbox", False, _said(exc))]
 
 
 _lock = threading.Lock()
-# What the probe found, once: the stamp of the `srt` that passed, or the refusal.
+# What the probe found: the stamp of the `srt` that passed, or the refusal. A property that
+# failed is remembered for good; a probe that only timed out may be tried again after a while.
 _answer: tuple[str, int, int] | RunRefused | None = None
+_retry_at = math.inf
+
+
+def _now() -> float:
+    return time.monotonic()
 
 
 def forget() -> None:
-    """Drop the remembered answer of the probe. For tests."""
-    global _answer
-    _answer = None
+    """Drop what was learnt about the sandbox and the interpreters. For tests."""
+    global _answer, _retry_at
+    _answer, _retry_at = None, math.inf
+    _interpreters.clear()
 
 
-def _proven_srt() -> Path:
+def _proven_srt(avoid: Sequence[Path] = ()) -> Path:
     """The `srt` the probe passed with in this process, or `RunRefused`."""
-    global _answer
-    srt = find_srt()
+    global _answer, _retry_at
+    srt = find_srt(avoid)
     with _lock:
-        if _answer is None:
+        if _answer is None or _now() >= _retry_at:
+            _retry_at = math.inf
             try:
                 stamp = _stamp(srt)
-                failed = [f"{c.name}: {c.why}" for c in _trial(srt) if not c.ok]
+                failed = [f"{c.name}: {c.why}" for c in _trial(srt, avoid) if not c.ok]
                 if failed:
                     _answer = RunRefused("sandbox_broken", "; ".join(failed))
                 else:
                     _answer = stamp
             except Exception as exc:
-                said = exc.detail if isinstance(exc, RunRefused) else f"{type(exc).__name__}: {exc}"
-                _answer = RunRefused("sandbox_broken", f"the sandbox could not be checked: {said}")
+                if isinstance(exc, TimedOut):
+                    _retry_at = _now() + _RETRY_AFTER_S
+                _answer = RunRefused(
+                    "sandbox_broken", f"the sandbox could not be checked: {_said(exc)}"
+                )
     if isinstance(_answer, RunRefused):
         raise RunRefused(_answer.code, _answer.detail)
     if _answer != _stamp(srt):
@@ -629,4 +625,5 @@ def run_sandboxed(
     max_bytes: int = 65536,
 ) -> str:
     """What the script printed. `RunRefused` when it may not run, `ValueError` when it fails."""
-    return _execute(_proven_srt(), script, access, cwd, timeout_s, max_bytes)
+    srt = _proven_srt((cwd, *access.read))
+    return _execute(srt, script, access, cwd, timeout_s, max_bytes)
