@@ -61,6 +61,38 @@ def _is_mine_fallback(path: Path, meta: Mapping[str, Any], advisor: str, roster:
     return not any(f"-{other}-" in path.name for other in roster if other != advisor)
 
 
+def mine(ctx: ScanCtx, roster: Collection[str] | None = None) -> list[tuple[Path, str, str]]:
+    """The open handoffs that are *ctx.advisor*'s, rows as `collect` returns them.
+
+    *roster* is who a handoff can be addressed to. The default asks `known_advisors`, which
+    follows CLAUDE_PROJECT_DIR; a caller serving another project passes its own.
+    """
+    if roster is None:
+        roster = with_meta(
+            known_advisors(ctx.repo_root) | registry_advisors(ctx.repo_root / ".claude" / "skills")
+        )
+    return _owned(ctx, collect(ctx), roster)
+
+
+def _owned(
+    ctx: ScanCtx, items: list[tuple[Path, str, str]], roster: Collection[str]
+) -> list[tuple[Path, str, str]]:
+    owned: list[tuple[Path, str, str]] = []
+    for path, mtime_str, status in items:
+        try:
+            meta: Mapping[str, Any] = frontmatter.load(str(path)).metadata
+        except Exception:
+            meta = {}
+        recipient = _recipient_for_handoff(path, meta, roster)
+        if recipient == ctx.advisor or (
+            recipient is None
+            and ctx.advisor
+            and _is_mine_fallback(path, meta, ctx.advisor, roster)
+        ):
+            owned.append((path, mtime_str, status))
+    return owned
+
+
 def build(ctx: ScanCtx) -> str:
     """Return markdown list of open resume-prompts scoped to *ctx.advisor* (#272)."""
     items = collect(ctx)
@@ -69,25 +101,10 @@ def build(ctx: ScanCtx) -> str:
         return _PLACEHOLDER
 
     roster = with_meta(known_advisors(ctx.repo_root) | registry_advisors(ctx.repo_root / ".claude" / "skills"))
-    mine: list[tuple[Path, str, str]] = []
-    others_count = 0
+    rows = _owned(ctx, items, roster)
+    others_count = len(items) - len(rows)
 
-    for path, mtime_str, status in items:
-        try:
-            meta: Mapping[str, Any] = frontmatter.load(str(path)).metadata
-        except Exception:
-            meta = {}
-        recipient = _recipient_for_handoff(path, meta, roster)
-        if recipient == ctx.advisor:
-            mine.append((path, mtime_str, status))
-        elif recipient is not None:
-            others_count += 1
-        elif ctx.advisor and _is_mine_fallback(path, meta, ctx.advisor, roster):
-            mine.append((path, mtime_str, status))
-        else:
-            others_count += 1
-
-    if not mine:
+    if not rows:
         if others_count > 0:
             return (
                 f"_(no interrupted work for {ctx.advisor}; "
@@ -96,7 +113,7 @@ def build(ctx: ScanCtx) -> str:
         return _PLACEHOLDER
 
     lines: list[str] = []
-    for path, mtime_str, status in mine[:_MAX_ITEMS]:
+    for path, mtime_str, status in rows[:_MAX_ITEMS]:
         rel = path.relative_to(ctx.repo_root)
         lines.append(f"- [{path.name}]({rel}) — status: `{status}` — modified: {mtime_str}")
 

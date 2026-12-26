@@ -1,0 +1,421 @@
+"""The nine built-in stickers, each over a small invented tree."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from engine.live import builtins
+from engine.live.builtins import BUILTINS, Subject
+from enginelib.board.registry import RoomRegistry, ensure_project_meta
+
+ADVISOR = "sage-cto"
+
+
+@dataclass
+class Tree:
+    root: Path
+    data: Path
+    subject: Subject
+
+    def write(self, rel: str, text: str) -> Path:
+        path = self.data / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+
+def _tree(root: Path, advisor: str = ADVISOR) -> Tree:
+    code = root / "code"
+    data = code / ".conclave"
+    data.mkdir(parents=True)
+    (data / "roster.yaml").write_text(
+        "github:\n  owner: acme\n  main_repo: widgets\n", encoding="utf-8"
+    )
+    project_id = ensure_project_meta(data).project_id
+    return Tree(root, data, Subject(project_id, data, code, advisor))
+
+
+@pytest.fixture
+def tree(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONCLAVE_ROOM_HOME", str(tmp_path / "room"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    return _tree(tmp_path / "one")
+
+
+def run(name: str, tree: Tree):
+    return BUILTINS[name].run(tree.subject, {})
+
+
+def test_the_nine_are_registered():
+    assert list(BUILTINS) == [
+        "hot", "queue", "context", "rhythm", "unfinished", "feedback", "specs", "audits", "ci",
+    ]
+    assert {n: b.every for n, b in BUILTINS.items()} == {
+        "hot": "5m", "queue": "15m", "context": "5m", "rhythm": "6h", "unfinished": "1h",
+        "feedback": "1h", "specs": "6h", "audits": "6h", "ci": "15m",
+    }
+    assert all(b.name == n and b.title and b.about for n, b in BUILTINS.items())
+
+
+@pytest.mark.parametrize("name", ["hot", "queue", "context", "rhythm", "unfinished", "feedback", "specs"])
+def test_an_empty_project_is_absent(tree, name):
+    assert run(name, tree).show == "absent"
+
+
+# ── hot ───────────────────────────────────────────────────────────────────
+
+
+def test_hot_skips_empty_lines(tree):
+    tree.write(
+        "agent-memory/hot.md",
+        "# Hot\n\n## Now\n\n\n- [2026-12-23T09:00-0300] helm-ceo: order #355 first\n\n"
+        "## Open threads\n- [2026-12-23T13:00+0000] sage-cto: session open\n\n"
+        "## Watch\n- [2026-12-25T13:00+0000] not: listed\n",
+    )
+    r = run("hot", tree)
+    assert [i.text for i in r.items] == ["sage-cto: session open", "helm-ceo: order #355 first"]
+    assert r.as_of == "2026-12-23T13:00:00Z"
+
+
+def test_hot_keeps_the_newest_ten_and_cuts_long_lines(tree):
+    lines = [f"- [2026-12-01T10:{m:02d}+0000] entry {m} " + "x" * 300 for m in range(12)]
+    tree.write("agent-memory/hot.md", "## Now\n- [not a time] skipped\n" + "\n".join(lines))
+    r = run("hot", tree)
+    assert len(r.items) == 10
+    assert r.items[0].text.startswith("entry 11 ")
+    assert len(r.items[0].text) == 200
+
+
+# ── queue ─────────────────────────────────────────────────────────────────
+
+
+def _snapshot(tree: Tree, items: list, captured: str = "2026-12-26T04:00:00Z") -> None:
+    tree.write(
+        f"agent-memory/gh-cache/{ADVISOR}.md",
+        f'---\ncaptured_at: "{captured}"\n---\n\n```json\n{json.dumps(items)}\n```\n',
+    )
+
+
+def _issue(number: int, *labels: str) -> dict:
+    return {"number": number, "title": f"t{number}", "labels": [{"name": n} for n in labels]}
+
+
+def test_queue_counts_by_priority(tree):
+    _snapshot(tree, [_issue(1, "p1"), _issue(2, "p2"), _issue(3, "p2"), _issue(4)])
+    r = run("queue", tree)
+    assert (r.value, r.note, r.level) == (4, "1 p1, 2 p2, 1 without a priority", "ok")
+    assert r.as_of == "2026-12-26T04:00:00Z"
+
+
+def test_queue_with_a_p0_is_bad(tree):
+    _snapshot(tree, [_issue(1, "p0")])
+    assert run("queue", tree).level == "bad"
+
+
+def test_queue_without_a_snapshot_is_absent_not_zero(tree):
+    assert run("queue", tree).show == "absent"
+
+
+def test_queue_with_a_damaged_snapshot_fails(tree):
+    tree.write(f"agent-memory/gh-cache/{ADVISOR}.md", '---\ncaptured_at: "2026-12-26T04:00:00Z"\n---\n')
+    with pytest.raises(ValueError, match="snapshot"):
+        run("queue", tree)
+
+
+def test_queue_with_torn_json_fails_readably(tree):
+    tree.write(
+        f"agent-memory/gh-cache/{ADVISOR}.md",
+        '---\ncaptured_at: "2026-12-26T04:00:00Z"\n---\n\n```json\n[{\n```\n',
+    )
+    with pytest.raises(ValueError, match="damaged GitHub snapshot"):
+        run("queue", tree)
+
+
+# ── context ───────────────────────────────────────────────────────────────
+
+
+def _assistant(inp: int, created: int, read: int, **extra) -> str:
+    usage = {
+        "input_tokens": inp,
+        "cache_creation_input_tokens": created,
+        "cache_read_input_tokens": read,
+        "output_tokens": 999,
+    }
+    return json.dumps({"type": "assistant", "message": {"usage": usage}, **extra})
+
+
+def _transcript(tree: Tree, session: str, lines: list[str]) -> None:
+    path = tree.root.parent / "claude" / "projects" / "-x" / f"{session}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_context_reads_the_last_usage(tree):
+    registry = RoomRegistry()
+    then = datetime(2026, 12, 1, tzinfo=UTC)
+    registry.record_session(tree.subject.project_id, ADVISOR, "old", now=then)
+    registry.record_session(tree.subject.project_id, ADVISOR, "new", now=then + timedelta(days=1))
+    _transcript(tree, "old", [_assistant(1, 1, 1)])
+    _transcript(
+        tree,
+        "new",
+        [
+            _assistant(5, 5, 5),
+            _assistant(1000, 200000, 96000),
+            _assistant(7, 7, 7, isSidechain=True),
+            _assistant(0, 0, 0),
+            '{"usage": torn',
+        ],
+    )
+    tree.write(f"agent-memory/advisors/briefings/{ADVISOR}.md", "x" * 3072)
+    r = run("context", tree)
+    assert (r.value, r.unit, r.note) == (297000, "tokens", "briefing 3 KB")
+
+
+def test_context_without_a_transcript_is_absent(tree):
+    RoomRegistry().record_session(tree.subject.project_id, ADVISOR, "gone")
+    r = run("context", tree)
+    assert (r.show, r.reason) == ("absent", "no transcript on this machine")
+
+
+# ── rhythm ────────────────────────────────────────────────────────────────
+
+
+def _record(tree: Tree, days_ago: int, advisor: str, slug: str) -> None:
+    day = date.today() - timedelta(days=days_ago)
+    tree.write(
+        f"agent-memory/advisors/sessions/{day}-{advisor}-{slug}.md",
+        f"---\nadvisor: {advisor}\n---\n",
+    )
+
+
+def test_rhythm_counts_sessions_per_week_oldest_first(tree):
+    for days, slug in ((0, "a"), (6, "b"), (7, "c"), (55, "d"), (56, "too-old")):
+        _record(tree, days, ADVISOR, slug)
+    _record(tree, 0, "helm-ceo", "other")
+    r = run("rhythm", tree)
+    assert [p.value for p in r.points] == [1, 0, 0, 0, 0, 0, 1, 2]
+    assert r.points[-1].at == str(date.today() - timedelta(days=6))
+
+
+# ── unfinished ────────────────────────────────────────────────────────────
+
+
+def test_unfinished_lists_my_handoffs_and_checkpoints(tree, monkeypatch, tmp_path):
+    # The process's own project hires nobody the subject knows.
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path / "elsewhere"))
+    (tree.data / ".claude" / "agents").mkdir(parents=True)
+    for who in (ADVISOR, "helm-ceo"):
+        (tree.data / ".claude" / "agents" / f"{who}.md").write_text("", encoding="utf-8")
+    old = date.today() - timedelta(days=40)
+    new = date.today() - timedelta(days=2)
+    tree.write(f"ops/handoffs/{old}-helm-ceo-ask.md", f"# Old ask\n\n**To**: {ADVISOR}\n")
+    # Written by me, addressed to another: not mine.
+    tree.write(f"ops/handoffs/{new}-{ADVISOR}-note.md", "# For Helm\n\n**To**: helm-ceo\n")
+    tree.write(
+        f"agent-memory/advisors/checkpoints/{new}-{ADVISOR}-abc.md",
+        f"---\nowner: {ADVISOR}\n---\n\n- [2026-12-23T09:37-0300] intent: draw the chart ¶\n",
+    )
+    tree.write(
+        f"agent-memory/advisors/checkpoints/{new}-{ADVISOR}-empty.md",
+        f"---\nowner: {ADVISOR}\n---\n",
+    )
+    r = run("unfinished", tree)
+    assert [(i.text, i.note, i.level) for i in r.items] == [
+        ("draw the chart", "2d", "ok"),
+        ("Old ask", "40d", "warn"),
+    ]
+
+
+def test_unfinished_with_nothing_open_is_an_empty_list(tree):
+    (tree.data / "ops" / "handoffs").mkdir(parents=True)
+    r = run("unfinished", tree)
+    assert (r.show, r.items) == ("list", [])
+
+
+# ── feedback ──────────────────────────────────────────────────────────────
+
+
+def test_feedback_is_resolved_of_total(tree):
+    rows = [
+        {"feedback_id": "f1", "item_id": "1", "status": "resolved"},
+        {"feedback_id": "f1", "item_id": "2", "status": "open"},
+    ]
+    tree.write("ops/feedback/_index/index.jsonl", "\n".join(map(json.dumps, rows)))
+    r = run("feedback", tree)
+    assert (r.done, r.total) == (1, 2)
+
+
+def test_feedback_with_a_wrong_row_shape_fails(tree):
+    tree.write("ops/feedback/_index/index.jsonl", "[1]\n")
+    with pytest.raises(ValueError, match="feedback"):
+        run("feedback", tree)
+
+
+# ── specs ─────────────────────────────────────────────────────────────────
+
+
+def _spec(tree: Tree, slug: str, status: str) -> None:
+    tree.write(f"ops/specs/{slug}/spec.md", f"---\nstatus: {status}\n---\n# x\n")
+
+
+def test_specs_counts_the_first_word_of_the_status(tree):
+    _spec(tree, "1", "done (built and merged)")
+    _spec(tree, "2", '"Done, later"')
+    _spec(tree, "3", "in_progress")
+    tree.write("ops/specs/4/spec.md", "# no frontmatter\n")
+    r = run("specs", tree)
+    assert r.columns == ["status", "count"]
+    assert r.rows == [["done", "2"], ["in-progress", "1"], ["no status", "1"]]
+
+
+def test_specs_keeps_twenty_rows(tree):
+    for n in range(25):
+        _spec(tree, str(n), f"s{chr(97 + n)}")
+    r = run("specs", tree)
+    assert len(r.rows) == 20
+    assert r.rows[-1] == ["other", "6"]
+
+
+def test_two_projects_do_not_mix(tree, monkeypatch, tmp_path):
+    other = _tree(tmp_path / "two")
+    _spec(tree, "1", "done")
+    _spec(other, "1", "proposed")
+    _spec(other, "2", "proposed")
+    monkeypatch.setenv("CONCLAVE_AI_ROOT", str(tree.data))
+    assert run("specs", other).rows == [["proposed", "2"]]
+
+
+# ── audits ────────────────────────────────────────────────────────────────
+
+
+def _done(args, code: int, out: str = "", err: str = "") -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(args, code, out, err)
+
+
+def test_audits_lists_the_failing_checks_of_the_subject(tree, monkeypatch, tmp_path):
+    monkeypatch.setenv("CONCLAVE_AI_ROOT", str(tmp_path / "mine"))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path / "mine"))
+    monkeypatch.setenv("ROSTER_FILE", str(tmp_path / "mine.yaml"))
+    seen = []
+
+    def fake(args, **kw):
+        seen.append(kw)
+        assert args[-2] == "audit" and "-P" in args and kw["timeout"] == 10
+        if args[-1] == "bloat":
+            return _done(args, 1, "CRIT: big\n=== Summary: 1 CRIT, 0 WARN ===\n")
+        if args[-1] == "records":
+            return _done(args, 2, "=== Summary: 0 CRIT, 3 WARN ===\n")
+        if args[-1] == "versions":
+            return _done(args, 1, "", "Traceback\nKeyError: 'x'\n")
+        return _done(args, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    r = run("audits", tree)
+    assert {i.text: (i.note, i.level) for i in r.items} == {
+        "bloat": ("=== Summary: 1 CRIT, 0 WARN ===", "bad"),
+        "records": ("=== Summary: 0 CRIT, 3 WARN ===", "warn"),
+        "versions": ("KeyError: 'x'", "bad"),
+    }
+    env = seen[0]["env"]
+    assert env["CONCLAVE_AI_ROOT"] == str(tree.data)
+    assert env["CLAUDE_PROJECT_DIR"] == str(tree.subject.code_root)
+    assert "ROSTER_FILE" not in env
+    assert seen[0]["cwd"] == str(tree.subject.code_root)
+
+
+def test_audits_all_passing_is_one_ok_line(tree, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: _done(args, 0))
+    r = run("audits", tree)
+    assert [(i.text.startswith("all "), i.level) for i in r.items] == [(True, "ok")]
+
+
+def test_audits_run_the_real_engine_over_the_subject(tree, monkeypatch):
+    monkeypatch.setattr(builtins, "_audit_names", lambda: ["specs-registry"])
+    tree.write("ops/specs/900-untraced/spec.md", "---\nstatus: done\n---\n")
+    tree.write("ops/specs/REGISTRY.md", "# Registry\n")
+    r = run("audits", tree)
+    assert [i.text for i in r.items] == ["specs-registry"]
+    assert r.items[0].note.startswith("=== Summary:")
+
+
+def test_audits_timeout_is_a_readable_failure(tree, monkeypatch):
+    def slow(args, **kw):
+        raise subprocess.TimeoutExpired(args, kw["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    with pytest.raises(ValueError, match=r"python -m engine audit \S+: timed out after 10 s"):
+        run("audits", tree)
+
+
+# ── ci ────────────────────────────────────────────────────────────────────
+
+
+def _gh(tmp_path: Path, monkeypatch, script: str) -> None:
+    stub = tmp_path / "bin" / "gh"
+    stub.parent.mkdir()
+    stub.write_text("#!/bin/sh\n" + script, encoding="utf-8")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+def _run(number: int, status: str, conclusion: str | None) -> dict:
+    return {
+        "name": "tests", "run_number": number, "status": status,
+        "conclusion": conclusion, "created_at": "2026-12-25T10:00:00Z",
+    }
+
+
+def test_ci_is_bad_when_the_newest_finished_run_failed(tree, monkeypatch, tmp_path):
+    runs = json.dumps({"workflow_runs": [
+        _run(3, "in_progress", None), _run(2, "completed", "failure"), _run(1, "completed", "success"),
+    ]})
+    _gh(tmp_path, monkeypatch, f"""case "$2" in
+  repos/acme/widgets) echo '{{"default_branch": "trunk"}}';;
+  'repos/acme/widgets/actions/runs?branch=trunk&per_page=5') echo '{runs}';;
+  *) echo "unexpected $2" >&2; exit 1;;
+esac
+""")
+    r = run("ci", tree)
+    assert r.level == "bad"
+    assert [(i.text, i.note, i.level) for i in r.items] == [
+        ("tests #3: in_progress", "2026-12-25", "ok"),
+        ("tests #2: failure", "2026-12-25", "bad"),
+        ("tests #1: success", "2026-12-25", "ok"),
+    ]
+
+
+def test_ci_failure_names_the_command_and_hides_tokens(tree, monkeypatch, tmp_path):
+    monkeypatch.setenv("GH_TOKEN", "sekret-value-123")
+    _gh(tmp_path, monkeypatch, 'echo "bad credentials $GH_TOKEN ghp_abcdefgh12345678" >&2; exit 4\n')
+    with pytest.raises(ValueError) as caught:
+        run("ci", tree)
+    reason = str(caught.value)
+    assert reason.startswith("gh api repos/acme/widgets: exit 4: bad credentials")
+    assert "sekret" not in reason and "ghp_" not in reason
+
+
+def test_ci_timeout_is_a_readable_failure(tree, monkeypatch):
+    def slow(args, **kw):
+        raise subprocess.TimeoutExpired(args, kw["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    with pytest.raises(ValueError, match="gh api repos/acme/widgets: timed out after 10 s"):
+        run("ci", tree)
+
+
+def test_ci_without_a_repository_is_absent(tree):
+    tree.write("roster.yaml", "github:\n  owner:\n")
+    assert run("ci", tree).show == "absent"
+
+
+def test_ci_with_a_malformed_roster_fails(tree):
+    tree.write("roster.yaml", "github: [\n")
+    with pytest.raises(ValueError, match="roster.yaml"):
+        run("ci", tree)
