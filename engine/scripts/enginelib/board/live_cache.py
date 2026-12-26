@@ -1,0 +1,154 @@
+"""enginelib.board.live_cache — the last result of every data sticker on one board.
+
+The runner writes it and the room reads it, from other threads and processes, so a write is
+atomic and made under the board's lock. It lives in `.runtime/`, outside git, and only saves a
+run: what cannot be read in it counts as no result and is written over.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timedelta
+from typing import Annotated, Any, Literal
+
+from pydantic import AfterValidator, BaseModel, Field, FiniteFloat
+
+from enginelib.board.duration import format_iso, parse_iso
+from enginelib.board.files import atomic_write_json
+from enginelib.board.live import Result, Source, every_seconds, parse_result, result_numeric
+from enginelib.board.store import BoardStore
+
+_HISTORY = 60
+_FAILURES_TO_SLOW = 3
+_SLOW = timedelta(hours=1)
+
+
+def _checked_time(raw: str) -> str:
+    try:
+        parse_iso(raw)
+    except OverflowError:  # the offset leaves the years 1..9999
+        raise ValueError("not an ISO 8601 time") from None
+    return raw
+
+
+def _checked_result(data: dict[str, Any]) -> dict[str, Any]:
+    parse_result(json.dumps(data))
+    return data
+
+
+Time = Annotated[str, AfterValidator(_checked_time)]
+
+
+class LiveEntry(BaseModel):
+    source_key: str  # sha256 of the source as canonical JSON
+    status: Literal["ok", "failed", "blocked"]
+    # The last good result, kept through failures.
+    result: Annotated[dict[str, Any], AfterValidator(_checked_result)] | None = None
+    as_of: Time | None = None  # result.as_of, else the time of the good run
+    tried_at: Time
+    reason_code: str = ""
+    reason: str = ""
+    failures: int = 0
+    points: list[tuple[str, FiniteFloat]] = Field(default_factory=list)
+
+
+def source_key(source: Source) -> str:
+    """What a result belongs to: a changed source takes over nothing from the old one."""
+    canonical = json.dumps(source.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def next_due(entry: LiveEntry | None, source: Source, now: datetime) -> datetime:
+    """When the source should run again: `now` or earlier means at once."""
+    if entry is None or entry.source_key != source_key(source):
+        return now
+    tried = parse_iso(entry.tried_at)
+    if tried > now:  # the clock went back: waiting for it could take any time
+        return now
+    wait = timedelta(seconds=every_seconds(source.every))
+    if entry.status == "failed" and entry.failures >= _FAILURES_TO_SLOW:
+        wait = max(wait, _SLOW)
+    return tried + wait
+
+
+class LiveCache:
+    def __init__(self, store: BoardStore, key: str) -> None:
+        self.store = store
+        self.key = store._key(key)
+        self.path = store.runtime_dir / "live" / f"{store._runtime_stem(self.key)}.json"
+
+    def load(self) -> dict[str, LiveEntry]:
+        """Entries by item id. An unreadable file or entry is left out."""
+        try:
+            items = json.loads(self.path.read_text(encoding="utf-8"))["items"].items()
+        except (OSError, ValueError, RecursionError, LookupError, TypeError, AttributeError):
+            return {}
+        entries: dict[str, LiveEntry] = {}
+        for item_id, data in items:
+            try:
+                entries[item_id] = LiveEntry.model_validate(data)
+            except (ValueError, RecursionError):
+                continue
+        return entries
+
+    def good(self, item_id: str, source: Source, result: Result, now: datetime) -> LiveEntry:
+        key = source_key(source)
+        as_of = result.as_of or format_iso(now)
+        number = result_numeric(result)
+        with self.store._lock(self.key):
+            entries = self.load()
+            old = entries.get(item_id)
+            points = old.points if old and old.source_key == key else []
+            if number is not None:
+                points = [*points, (as_of, number)][-_HISTORY:]
+            entry = entries[item_id] = LiveEntry(
+                source_key=key,
+                status="ok",
+                result=result.model_dump(mode="json"),
+                as_of=as_of,
+                tried_at=format_iso(now),
+                points=points,
+            )
+            self._write(entries)
+        return entry
+
+    def bad(
+        self, item_id: str, source: Source, status: str, code: str, reason: str, now: datetime
+    ) -> LiveEntry:
+        """A run that gave nothing: `failed` counts toward slowing down, `blocked` does not."""
+        key = source_key(source)
+        with self.store._lock(self.key):
+            entries = self.load()
+            old = entries.get(item_id)
+            if old and old.source_key != key:
+                old = None
+            failures = old.failures if old else 0
+            entry = entries[item_id] = LiveEntry.model_validate(
+                {
+                    "source_key": key,
+                    "status": status,
+                    "result": old.result if old else None,
+                    "as_of": old.as_of if old else None,
+                    "tried_at": format_iso(now),
+                    "reason_code": code,
+                    # It may quote a script's bytes, which need not be valid text.
+                    "reason": reason.encode("utf-8", "replace").decode("utf-8"),
+                    "failures": failures + (status == "failed"),
+                    "points": old.points if old else [],
+                }
+            )
+            self._write(entries)
+        return entry
+
+    def drop_missing(self, item_ids: set[str]) -> None:
+        """Forget the results of items that are no longer on the board."""
+        with self.store._lock(self.key):
+            entries = self.load()
+            kept = {i: e for i, e in entries.items() if i in item_ids}
+            if len(kept) != len(entries):
+                self._write(kept)
+
+    def _write(self, entries: dict[str, LiveEntry]) -> None:
+        self.store.ensure_runtime_gitignore()
+        items = {i: e.model_dump(mode="json") for i, e in entries.items()}
+        atomic_write_json(self.path, {"items": items})

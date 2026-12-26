@@ -1,0 +1,172 @@
+"""The last results of data stickers: what survives a failure, and when a source is due."""
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from enginelib.board.live import BuiltinSource, parse_result
+from enginelib.board.live_cache import LiveCache, next_due, source_key
+from enginelib.board.store import BoardStore
+
+NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+MINUTE, HOUR = timedelta(minutes=1), timedelta(hours=1)
+
+
+def _source(every: str = "1m", name: str = "open-prs") -> BuiltinSource:
+    return BuiltinSource(type="builtin", name=name, every=every)
+
+
+def _number(value: int):
+    return parse_result(json.dumps({"show": "number", "value": value}))
+
+
+@pytest.fixture
+def cache(tmp_path):
+    return LiveCache(BoardStore(tmp_path), "vera-cto")
+
+
+def _file(tmp_path):
+    return tmp_path / "agent-memory/advisors/boards/.runtime/live/vera-cto.json"
+
+
+def _fail(cache, source, now=NOW, status="failed"):
+    return cache.bad("a", source, status, "exit", "it broke", now)
+
+
+def test_a_good_run_is_kept_across_instances(cache, tmp_path):
+    cache.good("a", _source(), _number(74), NOW)
+    entry = LiveCache(BoardStore(tmp_path), "vera-cto").load()["a"]
+    assert (entry.status, entry.as_of, entry.tried_at) == (
+        "ok", "2026-12-26T12:00:00Z", "2026-12-26T12:00:00Z",
+    )
+    assert entry.source_key == source_key(_source())
+    assert _file(tmp_path).is_file()
+
+
+def test_the_time_the_result_states_wins(cache):
+    result = parse_result('{"show": "number", "value": 1, "as_of": "2026-12-20T00:00:00Z"}')
+    assert cache.good("a", _source(), result, NOW).as_of == "2026-12-20T00:00:00Z"
+
+
+def test_a_failure_keeps_the_last_good_value(cache):
+    cache.good("a", _source(), _number(74), NOW)
+    _fail(cache, _source(), NOW + MINUTE)
+    entry = cache.load()["a"]
+    assert entry.result is not None and entry.result["value"] == 74
+    assert entry.as_of == "2026-12-26T12:00:00Z"
+    assert (entry.status, entry.failures, entry.reason_code, entry.reason) == (
+        "failed", 1, "exit", "it broke",
+    )
+    assert [value for _, value in entry.points] == [74.0]
+
+
+def test_history_keeps_sixty_points(cache):
+    for i in range(61):
+        entry = cache.good("a", _source(), _number(i), NOW + i * MINUTE)
+    assert len(entry.points) == 60
+    assert entry.points[0] == ("2026-12-26T12:01:00Z", 1.0)
+    absent = parse_result('{"show": "absent", "reason": "no data"}')
+    after = cache.good("a", _source(), absent, NOW + 61 * MINUTE)
+    assert after.points == entry.points
+    assert cache.load()["a"].points == entry.points
+
+
+def test_a_new_source_starts_clean(cache):
+    old = cache.good("a", _source(), _number(74), NOW)
+    other = _source(name="open-issues")
+    assert next_due(old, other, NOW) == NOW
+    entry = _fail(cache, other)
+    assert (entry.result, entry.as_of, entry.points, entry.failures) == (None, None, [], 1)
+
+
+def test_a_source_that_never_ran_is_due_now():
+    assert next_due(None, _source(), NOW) == NOW
+
+
+def test_backoff(cache):
+    source = _source()
+    for _ in range(2):
+        entry = _fail(cache, source)
+    assert next_due(entry, source, NOW) == NOW + MINUTE
+    assert next_due(_fail(cache, source), source, NOW) == NOW + HOUR
+    good = cache.good("a", source, _number(1), NOW)
+    assert next_due(good, source, NOW) == NOW + MINUTE
+
+
+def test_backoff_never_shortens_a_long_interval(cache):
+    source = _source("6h")
+    for _ in range(3):
+        entry = _fail(cache, source)
+    assert next_due(entry, source, NOW) == NOW + 6 * HOUR
+
+
+def test_blocked_is_not_a_failure(cache):
+    entry = _fail(cache, _source(), status="blocked")
+    assert (entry.status, entry.failures) == ("blocked", 0)
+    assert next_due(entry, _source(), NOW) == NOW + MINUTE
+
+
+def test_blocked_after_failures_is_due_after_every(cache):
+    for _ in range(3):
+        _fail(cache, _source())
+    entry = _fail(cache, _source(), status="blocked")
+    assert entry.failures == 3
+    assert next_due(entry, _source(), NOW) == NOW + MINUTE
+
+
+def test_a_try_from_the_future_is_due_now(cache):
+    entry = cache.good("a", _source(), _number(1), NOW + HOUR)
+    assert next_due(entry, _source(), NOW) == NOW
+
+
+def test_drop_missing(cache):
+    cache.good("a", _source(), _number(1), NOW)
+    cache.good("b", _source(), _number(2), NOW)
+    cache.drop_missing({"b", "c"})
+    assert set(cache.load()) == {"b"}
+
+
+@pytest.mark.parametrize(
+    "garbage",
+    [b"{", b"\xff\xfe", b"[]", b'{"items": []}', b"[" * 200_000],
+    ids=["cut", "not-utf8", "list", "items-list", "too-deep"],
+)
+def test_damaged_cache_reads_as_empty(cache, tmp_path, garbage):
+    _file(tmp_path).parent.mkdir(parents=True)
+    _file(tmp_path).write_bytes(garbage)
+    assert cache.load() == {}
+    cache.good("a", _source(), _number(1), NOW)
+    assert set(cache.load()) == {"a"}
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        {"tried_at": "yesterday"},
+        {"as_of": "0001-01-01T00:00:00+05:00"},
+        {"result": {"show": "number", "value": "74"}},
+        {"points": [["2026-12-26T12:00:00Z", float("nan")]]},
+        {"status": "fine"},
+    ],
+    ids=["tried-at", "as-of", "result", "nan-point", "status"],
+)
+def test_a_damaged_entry_fails_alone(cache, tmp_path, damage):
+    cache.good("a", _source(), _number(1), NOW)
+    cache.good("b", _source(), _number(2), NOW)
+    data = json.loads(_file(tmp_path).read_text(encoding="utf-8"))
+    data["items"]["a"].update(damage)
+    _file(tmp_path).write_text(json.dumps(data), encoding="utf-8")
+    assert set(cache.load()) == {"b"}
+
+
+def test_a_reason_that_is_not_valid_text_is_still_stored(cache):
+    cache.bad("a", _source(), "failed", "exit", "bad byte \udcff", NOW)
+    assert cache.load()["a"].reason == "bad byte ?"
+
+
+def test_cache_is_ignored_by_git(cache, tmp_path):
+    cache.good("a", _source(), _number(1), NOW)
+    ignore = tmp_path / "agent-memory/advisors/boards/.runtime/.gitignore"
+    assert ignore.read_text(encoding="utf-8") == "*\n"
