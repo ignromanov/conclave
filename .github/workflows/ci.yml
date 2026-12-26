@@ -135,3 +135,46 @@ jobs:
       # exits 5. `enginelib/live_lane.py::verdict` separates them; the reason is printed.
       - name: Live lane
         run: python -m engine test live
+
+  # The sandbox agent scripts run in (Spec 126). Its tests start the real tool and skip
+  # themselves where it is not installed, as in the `suite` job; here it is installed, and a
+  # skip fails the job.
+  sandbox:
+    name: sandbox · srt
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install engine + dev extras
+        run: pip install -e './engine/scripts[dev]'
+
+      # Ubuntu 24.04 runners let AppArmor deny user namespaces to ordinary programs, and
+      # bubblewrap cannot build a sandbox without one. This lifts the restriction on the
+      # throwaway runner only; the engine itself changes no such setting and refuses to run
+      # scripts where the sandbox cannot start.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install the sandbox and its helpers
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq bubblewrap socat ripgrep
+          npm i -g @anthropic-ai/sandbox-runtime@0.0.84
+
+      - name: Sandbox check
+        run: python -m engine room sandbox-check
+
+      - name: Sandbox tests, none skipped
+        shell: bash  # for pipefail
+        run: |
+          python -m pytest -rs engine/scripts/tests/board/test_live_sandbox.py | tee sandbox-tests.log
+          if grep -E 'SKIPPED|[0-9]+ skipped' sandbox-tests.log; then exit 1; fi

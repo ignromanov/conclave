@@ -266,6 +266,7 @@ The boards and the local page that shows them. What the operator can do with it 
 | Result cache | `enginelib/board/live_cache.py` | Last result, history and failures per item, in `.runtime/live/` |
 | Built-ins | `engine/live/builtins.py`, `suggest.py` | The nine built-in sources and a starter set per role |
 | One run | `engine/live/runner.py` | Choose, execute, check for secrets, store |
+| Sandbox | `engine/live/sandbox.py` | Finding, checking and starting `srt`; the only way an agent's script is run |
 | Refresher | `engine/room_server/refresher.py` | What is due, two workers, push to the open page |
 | Commands | `engine/cmd/board.py`, `board_data.py` | `engine board …` and `engine board data …` |
 | Page | `web/`, built into `engine/assets/room_ui/` | The React page; results are drawn as plain text |
@@ -273,6 +274,13 @@ The boards and the local page that shows them. What the operator can do with it 
 One server serves several projects, so a source takes its roots from the board it hangs on and
 never from the process's own project; a code folder nobody recorded is unknown, not guessed. The refresher holds no lock across a run, a broadcast or a
 cache call.
+
+The sandbox is `@anthropic-ai/sandbox-runtime` (`srt`), an optional install pinned to one version.
+`run_sandboxed` refuses unless a probe has shown, once in this process, that a script cannot read,
+write or reach what it must not; there is no unprotected run. A script sees nothing of home and
+temporary folders except what it is given, and never `.env*`, `*.pem`, `*.key`, `.git/config` or
+Claude settings inside that. What lies outside those folders (`/etc`, `/opt`, `/srv`) stays
+readable. It starts with a new environment and its whole process group is killed after the run.
 
 ---
 

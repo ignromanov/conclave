@@ -77,6 +77,19 @@ def _link(args: Any) -> int:
     return 0
 
 
+def _sandbox_check(args: Any) -> int:
+    from engine.live.sandbox import sandbox_check
+
+    args._runlog_verb = "room-sandbox-check"
+    checks = sandbox_check()
+    for check in checks:
+        print(f"ok      {check.name}" if check.ok else f"FAILED  {check.name}: {check.why}")
+    failed = not all(check.ok for check in checks)
+    if failed:
+        print("Agent scripts will not run until every line says ok.")
+    return 1 if failed else 0
+
+
 def register(sub: Any) -> None:
     p = sub.add_parser("room", help="Multi-team Corkboard Room commands (Spec 123).")
     vsub = p.add_subparsers(dest="room_verb", required=True)
@@ -102,6 +115,11 @@ def register(sub: Any) -> None:
     ln.add_argument("--advisor", default="", help="Whose board (default: ADVISOR_NAME).")
     ln.add_argument("--port", type=int, default=8420, help="The port `room serve` runs on.")
     ln.set_defaults(func=_link)
+
+    sc = vsub.add_parser(
+        "sandbox-check", help="Check that the sandbox agent scripts run in holds on this machine."
+    )
+    sc.set_defaults(func=_sandbox_check)
 
     sv = vsub.add_parser("serve", help="Serve the local Corkboard Room on 127.0.0.1.")
     sv.add_argument("--port", type=int, default=8420)

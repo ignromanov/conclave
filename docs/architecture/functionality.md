@@ -425,6 +425,7 @@ engine board data list                             # the built-in sources
 engine board data suggest --advisor <advisor>      # a starter set for the role
 engine board data add --advisor <advisor> --builtin <name> [--title T] [--every 15m]
 engine board data run <item-id> --advisor <advisor>   # run once and print the result
+engine room sandbox-check                          # does the script sandbox hold on this machine
 ```
 
 The nine built-ins, with the interval each starts with:
@@ -482,5 +483,11 @@ file in git holds only the sticker and its source.
 - `engine board pin` suggests a data sticker when a note carries two or more typed numbers
   (dates and times of day do not count); never on `pin --project`.
 
-**Scripts of an agent's own cannot be run yet.** A `script` source is read and shown as blocked
-until there is a sandbox to run it in.
+**Scripts of an agent's own cannot be run yet.** A `script` source is read and shown as blocked.
+The sandbox it will run in is built and can be checked, but nothing runs a script through it.
+
+**The sandbox check:** `engine room sandbox-check` makes a throwaway project, tries from inside the
+sandbox to get at what a script must not have, and prints one line per property, `ok` or `FAILED`
+with the reason. It exits 1 if any line failed. It needs `srt` on `PATH`
+(`npm i -g @anthropic-ai/sandbox-runtime@0.0.84`, Node 22.12 or newer; on Linux also
+`bubblewrap`, `socat` and `ripgrep`).

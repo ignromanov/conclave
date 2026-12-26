@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Literal
 
 from engine.live.builtins import BUILTINS, Subject
+from engine.live.sandbox import RunRefused
 from enginelib.board.duration import format_iso
 from enginelib.board.live import (
     Result,
@@ -21,15 +22,6 @@ from enginelib.board.store import BoardStore
 from enginelib.board.validators import check_no_secrets
 
 _REASON_MAX = 300
-
-
-class RunRefused(Exception):
-    """A source that was not run: `code` is `sandbox_missing`, `needs_grant` or `bad_source`."""
-
-    def __init__(self, code: str, detail: str) -> None:
-        super().__init__(detail)
-        self.code = code
-        self.detail = detail
 
 
 def run_source(subject: Subject, source: Source) -> Result:
