@@ -1,7 +1,7 @@
 // A real "engine room serve", two throwaway projects, the installed Chrome.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -249,6 +249,29 @@ try {
   await called;
   await page.waitForFunction(() => !document.querySelector('.calls, .changed'), null, { timeout: 5000 });
   step('a figure at work moves the parts it names; a question plays once; Motion turns it all off');
+  await page.keyboard.press('Escape');
+  await kai(alpha).waitFor();
+
+  await kai(alpha).waitFor();
+  await page.locator('main [data-open="' + beta.pid + '/sage-cto"]').click();
+  const sticker = (title) => page.locator('.live .item', { has: page.getByText(title, { exact: true }) });
+  const queued = sticker('Queue').locator('.lf-hero b');
+  await queued.filter({ hasText: /^3$/ }).waitFor({ timeout: 10000 });
+  await sticker('Specs').locator('.lf-table', { hasText: 'approved' }).waitFor({ timeout: 10000 });
+  step('data stickers show what the server read');
+  // The interval is 15 minutes, so only the button can bring the new value this soon.
+  const snapshot = join(beta.root, 'agent-memory', 'gh-cache', 'sage-cto.md');
+  writeFileSync(snapshot, readFileSync(snapshot, 'utf8').replace(/\[\{.*\}\]/, JSON.stringify([1, 2, 3, 4, 5].map((number) => ({ number, title: 'Issue ' + number, labels: [] })))));
+  await page.evaluate(() => { window.notReloaded = true; });
+  await sticker('Queue').getByRole('button').click();
+  await page.locator('dialog .lf-refresh').click();
+  await page.locator('dialog .lf-hero b', { hasText: /^5$/ }).waitFor({ timeout: 10000 });
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.equal(await queued.textContent(), '5');
+  assert.equal(await page.evaluate(() => window.notReloaded), true);
+  assert.equal(dirty(beta), '');
+  step('Refresh brings the new value without a reload, and the boards stay clean in git');
   await page.keyboard.press('Escape');
   await kai(alpha).waitFor();
 

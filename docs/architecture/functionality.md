@@ -405,3 +405,65 @@ Forge evolve) or falsifies it (→ demote, keep in index with `lesson-failed` st
 Human approval is required before any skill or contract is mutated. This is the confidence-
 graduated authority principle: deterministic signal → auto-act; oracle-confirmed recurring
 pattern → propose; skill/contract edit → always human-gated.
+
+---
+
+## 10. Corkboard Room and Data Stickers
+
+**What it does:** Each advisor has a board of notes, and the project has a shared one. The
+Corkboard Room shows them in a local web page, where the operator reads, comments, reacts and
+hangs notes. A **data sticker** is a card with a `source`: its value is read by the engine and
+kept fresh, so nobody types a number that goes stale.
+
+**Skill:** `conclave:advisor-board`
+
+**Invocation:**
+
+```
+engine room serve                                  # the page, on the loopback address
+engine board data list                             # the built-in sources
+engine board data suggest --advisor <advisor>      # a starter set for the role
+engine board data add --advisor <advisor> --builtin <name> [--title T] [--every 15m]
+engine board data run <item-id> --advisor <advisor>   # run once and print the result
+```
+
+The nine built-ins, with the interval each starts with:
+
+| Name | Shows | Shape | Every |
+|------|-------|-------|-------|
+| `hot` | Newest live entries of `hot.md` | list | 5m |
+| `queue` | Open issues by priority, from the GitHub snapshot | number | 15m |
+| `context` | Size of the last session's context | number | 5m |
+| `rhythm` | Sessions per week, last 8 weeks | series | 6h |
+| `unfinished` | Handoffs and sessions never closed | list | 1h |
+| `feedback` | Feedback items resolved | progress | 1h |
+| `specs` | Specs by status | table | 6h |
+| `audits` | Failing engine checks | list | 6h |
+| `ci` | Latest runs on the default branch (needs `gh`) | list | 15m |
+
+A result has one of six shapes: number, progress, series, list, table, or `absent` with a
+reason. What could not be measured is `absent`, never zero.
+
+**When a source runs:**
+
+- The room server refreshes what is due, two at a time, and only while a page is open. The
+  interval is `1m` to `24h`; after three failures in a row it stretches to at least an hour.
+- The **Refresh** button of an opened sticker runs it at once.
+- A failed run keeps the last good value and says why. A value older than two intervals is
+  marked as out of date.
+- A result that looks like it holds a secret is refused.
+
+**Where results live:** `agent-memory/advisors/boards/.runtime/live/`, one file per board, outside
+git. It holds the last result, up to 60 history points of a number, and the failures. The board
+file in git holds only the sticker and its source.
+
+**What an agent sees:** no run is started by reading.
+
+- `engine board read` prints the value, its age and what went wrong with the last run.
+- Session start prints one `own-data:` line when the advisor has data stickers: how many, and how
+  many are bad, failed, blocked or unreadable.
+- A comment made in the page keeps the value the sticker showed at that moment.
+- `engine board pin` suggests a data sticker when a note carries typed numbers.
+
+**Scripts of an agent's own cannot be run yet.** A `script` source is read and shown as blocked
+until there is a sandbox to run it in.

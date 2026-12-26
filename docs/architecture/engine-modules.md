@@ -254,6 +254,28 @@ Explicitly an internal operator/debugging instrument, **not** a product-facing S
 
 ---
 
+### Corkboard Room (outside the numbered modules)
+
+The boards and the local page that shows them. What the operator can do with it →
+[`functionality.md`](functionality.md) §10.
+
+| Part | Where (under `engine/scripts/` unless noted) | What it owns |
+|------|------|------|
+| Storage | `enginelib/board/` | Boards, items, comments, layout; no printing, argument parsing or HTTP |
+| Data sticker shapes | `enginelib/board/live.py` | Sources, results, intervals, staleness, the text an agent reads |
+| Result cache | `enginelib/board/live_cache.py` | Last result, history and failures per item, in `.runtime/live/` |
+| Built-ins | `engine/live/builtins.py`, `suggest.py` | The nine built-in sources and a starter set per role |
+| One run | `engine/live/runner.py` | Choose, execute, check for secrets, store |
+| Refresher | `engine/room_server/refresher.py` | What is due, two workers, push to the open page |
+| Commands | `engine/cmd/board.py`, `board_data.py` | `engine board …` and `engine board data …` |
+| Page | `web/`, built into `engine/assets/room_ui/` | The React page; results are drawn as plain text |
+
+One server serves several projects, so a source takes its roots from the board it hangs on and
+never from the process's own project. The refresher holds no lock across a run, a broadcast or a
+cache call.
+
+---
+
 ## Build-order graph
 
 The build order from R2 — four parallel chains that converge at C-009:
