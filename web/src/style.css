@@ -109,6 +109,39 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 .ondark .empty .btn{background:#f6f4e6;border-color:#f6f4e6;color:#231c15}
 .ondark .empty{color:#f6f4e6}
 
+/* A data sticker: the value is what is read from across the room, the rest is quiet. Every line is cut, none leaves the paper. */
+.lf{min-width:0;font-family:var(--body);line-height:1.25}
+.lf :is(p,th,td,.lf-text,.lf-side){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lf .lf-hero{display:flex;flex-wrap:wrap;column-gap:calc(8*var(--u));align-items:baseline;font-family:var(--sign);font-size:calc(24*var(--u))}
+.lf-hero :is(b,span){max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.lf-hero b{font-size:calc(66*var(--u));line-height:1.05}
+.lf-hero.long b{font-size:calc(44*var(--u))}
+.lf-hero span{color:#5a4d3e}
+.lf-bar{height:calc(10*var(--u));margin:calc(4*var(--u)) 0 calc(2*var(--u));border-radius:calc(5*var(--u));background:#cfe0f5;overflow:hidden}
+.lf-bar i{display:block;height:100%;background:#2a78d6}
+.sheet .lf-spark{margin-top:calc(2*var(--u));overflow:visible}
+.lf-spark path{fill:none;stroke:#2a78d6;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.lf-spark circle{fill:#2a78d6;stroke:var(--paper);stroke-width:2}
+.lf-list li{gap:calc(7*var(--u));font-size:calc(21*var(--u));line-height:1.35}
+.sheet .lf-list li>span{display:block}
+.sheet .lf-list li span span{display:inline}
+.lf-list .lf-level{flex:none}
+.lf-text{flex:1;min-width:0}
+.lf-side{flex:none;max-width:40%;font-size:.82em;color:#5a4d3e}
+.lf-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:calc(20*var(--u));text-align:left}
+.lf-table :is(th,td){padding:0 calc(6*var(--u)) 0 0;text-align:left}
+.lf-table th{font-weight:400;font-size:.82em;color:#5a4d3e;border-bottom:1px solid var(--rule)}
+.lf .lf-none{white-space:normal;font:700 calc(30*var(--u))/1.2 var(--sign)}
+.lf :is(.lf-why,.lf-more,.lf-note,.lf-age){font-size:calc(17*var(--u));color:#5a4d3e}
+.lf .lf-note{margin-top:calc(3*var(--u));color:#231c15}
+.lf-level{font-weight:700;font-size:.9em}
+.lf-level.warn{color:#7a4f00}.lf-level.bad{color:#a3341f}
+.lf .lf-state{margin-top:calc(3*var(--u));font-size:calc(18*var(--u));font-weight:700;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.lf-state.failed{color:#a3341f}
+.lf .lf-age{margin-top:calc(4*var(--u))}
+.lf .lf-age.stale{font-weight:700;color:#231c15}
+.live .lf :is(.lf-why,.lf-more,.lf-note,.lf-age,.lf-state){font-size:max(12px,calc(17*var(--u)))}
+
 /* project board */
 .brief{background:var(--paper);padding:calc(24*var(--u));box-shadow:0 calc(3*var(--u)) calc(7*var(--u)) rgba(35,20,5,.3)}
 .brief .name{margin:0;font:700 calc(46*var(--u))/1 var(--sign)}

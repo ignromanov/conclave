@@ -3,10 +3,10 @@ import type { CSSProperties } from 'react';
 import { asProblem, call } from './api';
 import { Personal, Shared } from './Board';
 import { Dialogs, ProblemText } from './Dialogs';
-import { findOwner, isWhole, stationKey, stationsOf, wholeBoard, WorldProvider } from './room';
+import { findOwner, isWhole, patchLive, stationKey, stationsOf, wholeBoard, WorldProvider } from './room';
 import type { Dialog, Owner, World } from './room';
 import { measure, tidy } from './tidy';
-import type { Problem, Room } from './types';
+import type { LiveEvent, Problem, Room } from './types';
 import { Troubles, Wall } from './Wall';
 import { knownLang, LANGUAGES, needsYou, stateWord, translator } from './words';
 
@@ -37,16 +37,24 @@ function movesAtFirst(): boolean {
   try { return localStorage.getItem('room-motion') !== 'off'; } catch { return true; }
 }
 
-/** The room, read again on every change the server reports and once a minute, since states age by themselves. */
+/** The room, read again on every change the server reports and once a minute, since states age by themselves.
+    The value of a data sticker is pushed by itself and patched in. */
 function useRoom() {
   const [room, setRoom] = useState<Room | null>(null), [readAt, setReadAt] = useState(0), [lost, setLost] = useState(false);
-  const text = useRef('');
+  const text = useRef(''), shown = useRef<Room | null>(null);
+  // Values pushed while a reload is on its way: its answer may have been read before them.
+  const flights = useRef(new Set<LiveEvent[]>());
+  const put = useCallback((next: Room) => {
+    const raw = JSON.stringify(next);
+    if (raw !== text.current) { text.current = raw; shown.current = next; setRoom(next); }
+  }, []);
   const reload = useCallback(async () => {
+    const pushed: LiveEvent[] = [];
+    flights.current.add(pushed);
     try {
-      const next = await call<Room>('GET', '/api/room'), raw = JSON.stringify(next);
-      if (raw !== text.current) { text.current = raw; setRoom(next); }
+      put(pushed.reduce(patchLive, await call<Room>('GET', '/api/room')));
       setReadAt(Date.now()); setLost(false);
-    } catch { setLost(true); }
+    } catch { setLost(true); } finally { flights.current.delete(pushed); }
   }, []);
   useEffect(() => {
     let soon = 0;
@@ -54,6 +62,11 @@ function useRoom() {
     events.onopen = hurry;
     events.onerror = () => setLost(true);
     for (const name of ['board_updated', 'registry_updated']) events.addEventListener(name, hurry);
+    events.addEventListener('data_updated', (e) => {
+      const event: LiveEvent = JSON.parse((e as MessageEvent<string>).data);
+      for (const pushed of flights.current) pushed.push(event);
+      if (shown.current) put(patchLive(shown.current, event));
+    });
     const minute = setInterval(reload, 60000);
     reload();
     return () => { events.close(); clearInterval(minute); clearTimeout(soon); };

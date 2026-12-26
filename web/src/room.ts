@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import { isQuiet } from './words';
-import type { BoardData, BrokenStation, Item, ProjectBoard, Room, Station, Team } from './types';
+import type { BoardData, BrokenStation, Item, LiveEvent, ProjectBoard, Room, Station, Team } from './types';
 import type { T } from './words';
 
 export type Dialog = { kind: 'item'; key: string; id: string } | { kind: 'archive' | 'summary'; key: string }
@@ -36,6 +36,24 @@ export function findOwner(room: Room, key: string): Owner | null {
 }
 export const stationsOf = (room: Room, pid: string, only = false) =>
   room.stations.filter(isWhole).filter((s) => s.project_id === pid && (!only || s.state.effective_state !== 'offline'));
+
+/** The room with one data sticker's value replaced; the same room when it has no such sticker. */
+export function patchLive(room: Room, { project_id, board, item_id, live }: LiveEvent): Room {
+  const patch = <B extends BoardData>(data: B): B => (data.items.some((it) => it.id === item_id) ? { ...data, live: { ...data.live, [item_id]: live } } : data);
+  let found = false;
+  const put = <B extends BoardData>(data: B): B => {
+    const next = patch(data);
+    found ||= next !== data;
+    return next;
+  };
+  const stations = room.stations.map((s) => (isWhole(s) && s.project_id === project_id && s.advisor === board ? put(s) : s));
+  const teams = room.teams.map((team) => {
+    const shared = board === project_id && team.project_id === project_id ? wholeBoard(team) : null;
+    const next = shared && put(shared);
+    return next && next !== shared ? { ...team, project_board: next } : team;
+  });
+  return found ? { ...room, stations, teams } : room;
+}
 
 export const shownItems = (data: BoardData, present: boolean) => data.items.filter((it) => !present || !it.hidden_from_peers);
 
