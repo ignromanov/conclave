@@ -157,6 +157,9 @@ class BoardItem(BaseModel):
     hidden_from_peers: bool = False
     comments: list[BoardComment] = Field(default_factory=list)
     reactions: list[BoardReaction] = Field(default_factory=list)
+    #: What fills a data sticker (spec 126). Kept raw, whatever it is, and checked by
+    #: `live.read_source`: a typed field would let one bad source damage the whole board file.
+    source: dict[str, Any] | Any = None
     created_at: str
     updated_at: str
     expires_at: str | None = None

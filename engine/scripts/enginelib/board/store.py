@@ -35,6 +35,7 @@ from enginelib.board.layout import (
     natural_size,
     overlap_area,
 )
+from enginelib.board.live import read_source
 from enginelib.board.models import (
     DEFAULT_SESSION_TTL_HOURS,
     REACTIONS,
@@ -74,7 +75,7 @@ _EDITABLE = frozenset(
 _THEME_FIELDS = frozenset(
     {"surface", "tint", "frame", "fastener", "lettering", "accent", "motto", "backdrop_svg"}
 )
-_SCRUBBED: dict[str, Any] = {"title": "[purged]", "body": "[purged]", "checklist": None, "tags": [], "comments": []}
+_SCRUBBED: dict[str, Any] = {"title": "[purged]", "body": "[purged]", "checklist": None, "tags": [], "comments": [], "source": None}
 
 
 def _new_id(prefix: str) -> str:
@@ -95,6 +96,15 @@ def refuse_secrets(*texts: str) -> None:
         )
 
 
+def _strings(value: Any) -> list[str]:
+    """Every string in a raw value, keys included."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = [*value.keys(), *value.values()]
+    return [s for part in value for s in _strings(part)] if isinstance(value, list) else []
+
+
 def _check_item(item: BoardItem) -> None:
     if item.hidden_from_peers and item.scope == "permanent":
         raise ValueError(
@@ -102,8 +112,13 @@ def _check_item(item: BoardItem) -> None:
             "(permanent items are git-tracked; keep it session-scoped or make it public)"
         )
     refuse_secrets(
-        item.title, item.body, *item.tags, *(entry.text for entry in item.checklist or [])
+        item.title,
+        item.body,
+        *item.tags,
+        *(entry.text for entry in item.checklist or []),
+        *_strings(item.source),
     )
+    read_source(item)
     if item.kind == "sketch_svg":
         svg_errors = validate_sketch_svg(item.body)
         if svg_errors:
@@ -530,7 +545,7 @@ class BoardStore:
             )
         kept: dict[str, Any] = {
             f: getattr(new, f)
-            for f in ("color", "tags", "kind", "frame", "hidden_from_peers")
+            for f in ("color", "tags", "kind", "frame", "hidden_from_peers", "source")
             if f in given
         }
         if kept.get("kind", current.kind) != "sketch_svg":
