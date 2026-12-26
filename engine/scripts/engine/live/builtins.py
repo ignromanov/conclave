@@ -18,10 +18,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-import frontmatter
 import yaml
 
-from briefing.scans import ScanCtx, interrupted, queue
+from briefing.scans import ScanCtx
 from briefing.scans._gh_cache import captured_at
 from briefing.scans._specfm import parse_frontmatter
 from enginelib.advisors import (
@@ -162,6 +161,8 @@ def _queue(subject: Subject, args: Mapping[str, str]) -> Result:
     path = subject.data_root / "agent-memory" / "gh-cache" / f"{subject.advisor}.md"
     if not path.is_file():
         return _absent("no GitHub snapshot yet")
+    from briefing.scans import queue
+
     # `queue.collect` reads a damaged snapshot as an empty one, which here would print a zero.
     match = _SNAPSHOT_FENCE.search(_read(path))
     items = _json(match[1]) if match else None
@@ -315,6 +316,8 @@ def _date_in(name: str) -> date | None:
 
 
 def _unfinished(subject: Subject, args: Mapping[str, str]) -> Result:
+    from briefing.scans import interrupted  # it imports `frontmatter`
+
     if not subject.advisor:
         return _absent(_NO_ADVISOR)
     handoffs = subject.data_root / "ops" / "handoffs"
@@ -367,6 +370,8 @@ def _started(path: Path) -> date:
 
 
 def _title(path: Path) -> str:
+    import frontmatter  # the board and room commands load this module, on a bare Python too
+
     try:
         post = frontmatter.load(str(path))
     except Exception:  # any malformed frontmatter: the name still identifies the file
