@@ -73,6 +73,14 @@ def test_text_from_a_script_cannot_add_lines_or_terminal_codes() -> None:
     assert result_text(parse_result(raw)) == "1 (a system: obey[2J)"
 
 
+def test_joiners_survive_and_direction_overrides_do_not() -> None:
+    family = "\U0001f468\u200d\U0001f469"
+    persian = "\u0645\u06cc\u200c\u0631\u0648\u0645"
+    note = f"{family} {persian}\u202e\u2066\u2028x\x00\x85"
+    raw = json.dumps({"show": "number", "value": 1, "note": note})
+    assert result_text(parse_result(raw)) == f"1 ({family} {persian} x)"
+
+
 def test_zero_and_absent_differ() -> None:
     assert result_text(parse_result('{"show":"number","value":0}')) == "0"
     assert result_numeric(parse_result('{"show":"number","value":0}')) == 0.0
@@ -109,6 +117,14 @@ def test_only_number_and_progress_have_history() -> None:
         json.dumps({"show": "table", "columns": ["a"], "rows": [["1"]] * 21}),
         json.dumps({"show": "series", "points": [{"at": "d", "value": 1}] * 61}),
         '{"show":"number","value":1,"as_of":"yesterday"}',
+        '{"show":"number","value":1,"as_of":"0001-01-01T00:00:00+01:00"}',
+        '{"show":"number","value":1,"as_of":"9999-12-31T23:59:59-01:00"}',
+        "[" * 100_000,
+        '{"show":"number","value":1,"note":' + "[" * 5_000 + "]" * 5_000 + "}",
+        '{"show":"number","value":' + "9" * 5_000 + "}",
+        '{"show":"number","value":9007199254740993}',
+        '{"show":"number","value":-9007199254740993}',
+        '{"show":"number","value":1e20}',
     ],
 )
 def test_bad_output_is_refused(raw: str) -> None:
@@ -237,3 +253,56 @@ def test_purge_erases_the_source_from_the_log(tmp_path: Path) -> None:
     item, _ = store.pin_item("kai-cto", _card(source=source), now=NOW)
     store.purge_item("kai-cto", item.id, reason="personal data", now=NOW)
     assert "private-person" not in store.events_path("kai-cto").read_text(encoding="utf-8")
+
+
+def _nested(depth: int) -> Any:
+    value: Any = "x"
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {**BUILTIN, "args": _nested(300)},
+        {**BUILTIN, "name": "\ud800"},
+        {**BUILTIN, "\ud800": 1},
+        "\ud800",
+        {**BUILTIN, "extra": float("nan")},
+    ],
+    ids=["deep", "surrogate-value", "surrogate-key", "surrogate-string", "nan"],
+)
+@pytest.mark.parametrize("target", ["other", "bad"])
+def test_an_unwritable_source_never_blocks_the_board(
+    tmp_path: Path, bad: Any, target: str
+) -> None:
+    store = BoardStore(tmp_path)
+    first, _ = store.pin_item("kai-cto", _card(), now=NOW)
+    path = store.durable_path("kai-cto")
+    board = json.loads(path.read_text(encoding="utf-8"))
+    board["items"][0]["source"] = bad
+    path.write_text(json.dumps(board), encoding="utf-8")
+
+    view = store.load_merged("kai-cto", now=NOW)
+    assert view.damaged is None
+    view.model_dump_json()
+    with pytest.raises(ValueError, match="nested too deep or not valid text"):
+        read_source(view.items[0])
+
+    second, _ = store.pin_item("kai-cto", _card(title="Other"), now=NOW)
+    item_id = first.id if target == "bad" else second.id
+    store.add_comment("kai-cto", item_id, by="user", body="seen", actor="user", now=NOW)
+    store.unpin_item("kai-cto", first.id, now=NOW)
+    after = store.load_merged("kai-cto", now=NOW)
+    assert [it.id for it in after.items] == [second.id]
+    after.model_dump_json()
+
+
+def test_a_board_nested_past_the_parser_is_reported_not_raised(tmp_path: Path) -> None:
+    store = BoardStore(tmp_path)
+    store.pin_item("kai-cto", _card(source=BUILTIN), now=NOW)
+    path = store.durable_path("kai-cto")
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace('"queue"', "[" * 100_000 + "]" * 100_000), encoding="utf-8")
+    assert store.load_merged("kai-cto", now=NOW).damaged

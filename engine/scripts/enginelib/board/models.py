@@ -1,6 +1,7 @@
 """enginelib.board.models — Pydantic v2 data models for Spec 123 (v1 lean slice)."""
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -26,6 +27,11 @@ HEX_COLOR = r"^#[0-9a-fA-F]{6}$"
 #: Persisted records keep fields they do not know, so an older engine rewriting a newer
 #: board cannot strip it.
 _KEEP_UNKNOWN = ConfigDict(extra="allow")
+
+#: Stands in for a `source` that could not be written out again; `live.read_source` refuses it.
+UNREADABLE_SOURCE: dict[str, str] = {"type": "unreadable"}
+#: A real source is three levels deep; pydantic stops serializing at a few hundred.
+_MAX_SOURCE_DEPTH = 32
 
 SurfaceKind = Literal["plain", "cork", "kraft", "chalkboard", "whiteboard"]
 ItemKind = Literal["sticky", "card", "checklist", "sketch_svg"]
@@ -137,6 +143,14 @@ class BoardReaction(BaseModel):
     created_at: str
 
 
+def _shallow(value: Any, depth: int = 0) -> bool:
+    if depth > _MAX_SOURCE_DEPTH:
+        return False
+    if isinstance(value, dict):
+        value = [*value.keys(), *value.values()]
+    return not isinstance(value, (list, tuple)) or all(_shallow(v, depth + 1) for v in value)
+
+
 class BoardItem(BaseModel):
     """What hangs on a board. Its place sits beside it, in the `positions` of the same file."""
 
@@ -159,10 +173,22 @@ class BoardItem(BaseModel):
     reactions: list[BoardReaction] = Field(default_factory=list)
     #: What fills a data sticker (spec 126). Kept raw, whatever it is, and checked by
     #: `live.read_source`: a typed field would let one bad source damage the whole board file.
-    source: dict[str, Any] | Any = None
+    source: Any = None
     created_at: str
     updated_at: str
     expires_at: str | None = None
+
+    @field_validator("source")
+    @classmethod
+    def _source_can_be_written(cls, value: Any) -> Any:
+        """Every write and view serializes the whole board, so one item's source must not fail."""
+        if _shallow(value):
+            try:
+                json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                return value
+            except (TypeError, ValueError):
+                pass
+        return dict(UNREADABLE_SOURCE)
 
     @model_validator(mode="after")
     def _sticker_is_a_drawing(self) -> BoardItem:

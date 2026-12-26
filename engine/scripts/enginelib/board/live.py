@@ -15,7 +15,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from enginelib.board.duration import parse_iso
 from enginelib.board.files import explain, validated
-from enginelib.board.models import BoardItem
+from enginelib.board.models import UNREADABLE_SOURCE, BoardItem
 
 _EVERY_RE = re.compile(r"([1-9][0-9]*)([mh])")
 _MIN_EVERY_S, _MAX_EVERY_S = 60, 24 * 3600
@@ -84,6 +84,8 @@ def read_source(item: BoardItem) -> Source | None:
         return None
     if (item.kind, item.scope, item.author) != ("card", "permanent", "agent"):
         raise ValueError("a source is allowed only on a permanent agent card")
+    if raw == UNREADABLE_SOURCE:
+        raise ValueError("bad source: nested too deep or not valid text")
     kind = raw.get("type") if isinstance(raw, dict) else None
     model = _SOURCES.get(kind) if isinstance(kind, str) else None
     if model is None:
@@ -100,7 +102,7 @@ def read_source(item: BoardItem) -> Source | None:
 def _checked_time(raw: str) -> str:
     try:
         parse_iso(raw)
-    except ValueError:
+    except (ValueError, OverflowError):  # overflow: the offset leaves the years 1..9999
         raise ValueError("not an ISO 8601 time") from None
     return raw
 
@@ -112,10 +114,14 @@ def _not_blank(raw: str) -> str:
 
 
 Text = Annotated[str, Field(max_length=200)]
+def _exact_in_the_page(value: float) -> float:
+    if not -(2**53) <= value <= 2**53:  # false for NaN and infinity too
+        raise ValueError("number out of range")
+    return value
+
+
 # Whole numbers stay whole, so 74 does not read back as 74.0.
-Number = (
-    Annotated[int, Field(ge=-(2**53), le=2**53)] | Annotated[float, Field(allow_inf_nan=False)]
-)
+Number = Annotated[int | float, AfterValidator(_exact_in_the_page)]
 Level = Literal["ok", "warn", "bad"]
 
 
@@ -230,8 +236,12 @@ def is_stale(as_of: str, every_s: int, now: datetime) -> bool:
 
 
 def _plain(text: str) -> str:
-    """A script's text on one line, so it cannot forge lines or drive the terminal."""
-    return "".join(c for c in " ".join(text.split()) if c.isprintable())
+    """A script's text on one line, so it cannot forge lines or drive the terminal.
+
+    Controls and direction overrides are not printable and go. The two joiners are not
+    either, but emoji, Persian and Indic text need them.
+    """
+    return "".join(c for c in " ".join(text.split()) if c.isprintable() or c in "\u200c\u200d")
 
 
 def _with_unit(value: float, unit: str) -> str:

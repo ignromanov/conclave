@@ -62,7 +62,7 @@ def read_model(path: Path, model: type[ModelT]) -> ModelT | None:
         raise BoardDamagedError(path, explain(exc)) from None
     try:
         return model.model_validate(json.loads(text))
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise BoardDamagedError(path, explain(exc)) from None
 
 
