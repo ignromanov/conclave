@@ -304,6 +304,15 @@ class LiveRefresher:
             return found
         return item, found[0], _subject(board, found[1])
 
+    def script_file(self, project_id: str, key: str, item_id: str) -> str | None:
+        """The script an item names, even where the item cannot run it."""
+        board = self._board(project_id, key)
+        item = board.item(item_id) if board else None
+        raw = item.source if item else None
+        if not isinstance(raw, dict) or raw.get("type") != "script":
+            return None
+        return raw["file"] if isinstance(raw.get("file"), str) else None
+
     def access_changed(self, project_id: str, file: str, *, withdrawn: bool) -> None:
         """Run every sticker of this script again. After a withdrawal each says at once that it
         is blocked, before a worker is free to find that out."""

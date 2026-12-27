@@ -312,6 +312,9 @@ try {
 
   await review.click();
   await access.getByRole('button', { name: 'Allow this access' }).click();
+  // The value of the earlier run is still on the sticker, so it says nothing: wait for the grant itself.
+  await access.waitFor({ state: 'detached' });
+  await drafts.locator('.lf-state', { hasText: 'needs access' }).waitFor({ state: 'detached', timeout: 30000 });
   await ran.waitFor({ timeout: 30000 });
   appendFileSync(join(beta.root, 'agent-memory', 'advisors', 'boards', 'scripts', 'sage-cto', 'drafts.py'), '# one more line \u200b\n');
   await drafts.getByRole('button', { name: /^Open/ }).click();

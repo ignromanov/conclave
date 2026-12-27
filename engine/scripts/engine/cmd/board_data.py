@@ -7,7 +7,7 @@ from typing import Any
 
 from engine.cmd.board import _board_args, _target, _warn
 from engine.live.builtins import BUILTINS, Subject
-from engine.live.runner import read_script, run_item
+from engine.live.runner import read_paths, read_script, run_item
 from engine.live.sandbox import RunRefused
 from engine.live.suggest import ROLE_IDEAS, STARTER
 from enginelib.board import BoardItem, format_iso, utc_now
@@ -104,6 +104,7 @@ def _script_card(args: Any, subject: Subject) -> tuple[str, str, dict[str, Any]]
     check_needs(source.needs)
     try:
         read_script(subject, source)
+        read_paths(subject, source.needs)
     except RunRefused as exc:
         raise ValueError(exc.detail) from None
     return args.title, f"Script {source.file}", source.model_dump(mode="json")

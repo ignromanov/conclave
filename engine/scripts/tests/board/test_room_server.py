@@ -667,16 +667,12 @@ def asking(room, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_source_shows_what_the_script_asks_and_where_its_paths_lead(asking) -> None:
-    (asking.root / "seen").symlink_to(asking.root / "notes")
-    other = asking.hang({"read": ["seen"]})
     code, got = asking.call("GET", f"{asking.url}/source")
     assert code == 200
     assert (got["text"], got["sha256"], got["needs"]) == (_BODY, asking.sha(), _NEEDS)
     assert (got["granted"], got["had_grant"], got["changed"], got["before"]) == (False, False, None, None)
     assert (got["file"], got["advisor"]) == ("kai-cto/ci.py", "kai-cto")
     assert got["reads"] == [{"said": "notes", "leads": str((asking.root / "notes").resolve())}]
-    linked = asking.call("GET", f"{asking.board}/items/{other}/source")[1]
-    assert linked["reads"][0]["leads"] == str((asking.root / "notes").resolve())
     assert not asking.book.exists()
 
 
@@ -834,3 +830,53 @@ def test_the_result_of_a_run_that_outlives_its_grant_is_dropped(asking, monkeypa
     release.set()
     live = asking.view()
     assert (live["status"], live["result"], live["reason"]["code"]) == ("blocked", None, "needs_grant")
+
+
+def test_a_read_path_through_a_link_cannot_be_granted(asking) -> None:
+    seen = {**_NEEDS, "read": ["seen"]}
+    (asking.root / "seen").symlink_to(asking.root / "notes")
+    url = f"{asking.board}/items/{asking.hang(seen)}"
+    for code, got in (asking.call("GET", f"{url}/source"), asking.allow(seen, path=url)):
+        assert (code, got["error"]["code"]) == (400, "bad_needs")
+        assert str((asking.root / "notes").resolve()) in got["error"]["detail"]
+    assert not asking.book.exists()
+
+
+@pytest.mark.parametrize(("broken", "code"), [
+    ("gone", "not_found"), ("linked", "not_found"), ("bytes", "not_text"),
+    ("no_needs", "no_needs"), ("bad_needs", "bad_needs"), ("bad_source", "bad_source"),
+])
+def test_a_grant_can_be_withdrawn_when_the_script_cannot_be_shown(
+    asking, tmp_path: Path, broken: str, code: str
+) -> None:
+    assert asking.allow()[0] == 200
+    asking.view()
+    board = asking.store.durable_path("kai-cto")
+    saved = json.loads(board.read_text(encoding="utf-8"))
+    source = next(it for it in saved["items"] if it["id"] == asking.item)["source"]
+    if broken == "gone":
+        asking.script.unlink()
+    elif broken == "linked":
+        asking.script.rename(tmp_path / "moved.py")
+        asking.script.symlink_to(tmp_path / "moved.py")
+    elif broken == "bytes":
+        asking.script.write_bytes(b"print(1) # \xff\n")
+    elif broken == "no_needs":
+        source["needs"] = {}
+    elif broken == "bad_needs":
+        source["needs"] = {"network": ["localhost"]}
+    else:
+        source["every"] = "never"
+    board.write_text(json.dumps(saved), encoding="utf-8")
+    status, got = asking.call("GET", f"{asking.url}/source")
+    assert status == 200, got
+    assert (got["file"], got["had_grant"], got["unshown"]["code"]) == ("kai-cto/ci.py", True, code)
+    assert "text" not in got and "sha256" not in got
+    assert asking.call("DELETE", f"{asking.url}/grant") == (200, {"granted": False})
+    assert json.loads(asking.book.read_text(encoding="utf-8"))["grants"] == []
+    assert asking.call("GET", f"{asking.url}/source")[0] != 200  # and with no grant, as before
+
+
+def test_a_script_that_asks_for_nothing_has_nothing_to_show_for_a_grant(asking) -> None:
+    status, got = asking.call("GET", f"{asking.board}/items/{asking.hang({})}/source")
+    assert (status, got["error"]["code"]) == (400, "no_needs")

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { asProblem, call } from './api';
 import { Sheet } from './Dialogs';
 import { ProblemText } from './Live';
@@ -17,43 +17,68 @@ export interface ScriptInfo {
   /** What `changed` and `before` are told against: what was on screen, or the last grant. */
   compared: 'shown' | 'grant' | null; changed: string | null; before: Needs | null;
 }
+// The answer for a script that was allowed and can no longer be shown: only the grant can be dealt with.
+interface Unshown { file: string; had_grant: true; unshown: Problem }
 
-// Controls, format characters (zero-width and direction marks among them), line separators and whatever else draws as nothing.
-const HIDDEN = /((?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}])/u;
+// Controls, format characters (zero-width and direction marks among them), line separators and whatever
+// else draws as nothing; also every space but the plain one, which a shell takes for part of a word.
+const HIDDEN = /((?![\n\t ])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800])/u;
 
 /** Untrusted text, with every character that would not be seen written out as its code. */
 function Marked({ text }: { text: string }) {
   return <>{text.split(HIDDEN).map((part, i) => (i % 2 ? <mark key={i}>{'U+' + part.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}</mark> : part))}</>;
 }
 
-/** A script or its diff, whole: long lines are folded, a long file scrolls. */
-function Code({ text, label, diff }: { text: string; label: string; diff?: boolean }) {
-  const lines = diff ? text.split('\n') : [];
-  return <pre className="code" tabIndex={0} role="region" aria-label={label}>
-    {diff ? lines.map((line, i) => <span key={i} className={line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : undefined}><Marked text={i < lines.length - 1 ? line + '\n' : line} /></span>) : <Marked text={text} />}
+// Where a line ends on screen: at every end an interpreter may see, so that nothing after one hides in it.
+const ENDS = /(?<=\n|\u2028|\u2029|\r(?!\n))/;
+// The ends that a browser would not break at by itself, after the mark.
+const UNDRAWN = /[\r\u2028\u2029]$/;
+const linesOf = (text: string) => (text ? text.split(ENDS) : []);
+/** CR LF throughout, which is said once instead of marked on every line. */
+const crlfText = (text: string) => text.includes('\r\n') && !/(^|[^\r])\n/.test(text);
+// The same for a diff: every line with something on it ends in CR, on both sides.
+const crlfDiff = (lines: string[]) => {
+  const full = lines.filter((line) => line.length > 1 && !line.startsWith('@@'));
+  return full.length > 0 && full.every((line) => line.endsWith('\r'));
+};
+
+/** The whole script, numbered beside its text; long lines are folded, a long file scrolls. */
+function Source({ text, label }: { text: string; label: string }) {
+  return <pre className="code source" tabIndex={0} role="region" aria-label={label}>
+    {linesOf(text).map((line, i) => <span key={i} className="line" data-n={i + 1}><Marked text={line} />{UNDRAWN.test(line) && '\n'}</span>)}
+  </pre>;
+}
+
+function Diff({ lines, label }: { lines: string[]; label: string }) {
+  return <pre className="code diff" tabIndex={0} role="region" aria-label={label}>
+    {lines.map((line, i) => <span key={i} className={'line' + (line.startsWith('+') ? ' add' : line.startsWith('-') ? ' del' : '')}>
+      {linesOf(line).map((part, k, parts) => <Fragment key={k}><Marked text={part} />{k < parts.length - 1 && '\n'}</Fragment>)}
+      {i < lines.length - 1 && '\n'}
+    </span>)}
   </pre>;
 }
 
 export function AccessSheet({ owner, item, onClose }: { owner: Owner; item: Item; onClose(done: boolean): void }) {
   const world = useWorld(), { t, reload } = world, path = owner.path + '/items/' + item.id;
-  const [info, setInfo] = useState<ScriptInfo | null>(null), [problem, setProblem] = useState<Problem | null>(null);
+  const [answer, setAnswer] = useState<ScriptInfo | Unshown | null>(null), [problem, setProblem] = useState<Problem | null>(null);
   const [again, setAgain] = useState(false), [busy, setBusy] = useState(false), working = useRef(false), done = useRef(false);
-  const load = (since?: string) => call<ScriptInfo>('GET', path + '/source' + (since ? '?since=' + since : ''))
-    .then((found) => { setInfo(found); }, (error) => { setInfo(null); setProblem(asProblem(error)); });
+  const info = answer && !('unshown' in answer) ? answer : null, gone = answer && 'unshown' in answer ? answer : null;
+  const load = (since?: string) => call<ScriptInfo | Unshown>('GET', path + '/source' + (since ? '?since=' + since : ''))
+    .then((found) => { setAnswer(found); }, (error) => { setAnswer(null); setProblem(asProblem(error)); });
   useEffect(() => { load(); }, []);
 
   const send = async (method: 'POST' | 'DELETE', close: () => void) => {
     // The state alone would let a second click through before the button is drawn disabled.
-    if (working.current || !info) return;
+    if (working.current || !answer) return;
     working.current = true; setBusy(true); setProblem(null);
     try {
-      await call(method, path + '/grant', method === 'POST' ? { sha256: info.sha256, needs: info.needs } : undefined);
+      await call(method, path + '/grant', method === 'POST' && info ? { sha256: info.sha256, needs: info.needs } : undefined);
       done.current = true;
       await reload();
       close();
     } catch (error) {
       const refused = asProblem(error);
-      if (refused.code === 'source_changed') { await load(info.sha256); setAgain(true); } else setProblem(refused);
+      if (refused.code === 'source_changed' && info) { await load(info.sha256); setAgain(true); } else setProblem(refused);
     }
     working.current = false; setBusy(false);
   };
@@ -63,14 +88,32 @@ export function AccessSheet({ owner, item, onClose }: { owner: Owner; item: Item
   const listed = (kind: 'network' | 'secrets') => (info!.needs[kind].length
     ? <ul>{info!.needs[kind].map((value) => <li key={value}><code><Marked text={value} /></code> {fresh(kind, value)}</li>)}</ul>
     : <p className="dim">{t('access.' + kind + '.none')}</p>);
-  const hidden = !!info && [info.text, ...info.needs.read, ...info.reads.map((r) => r.leads)].some((text) => HIDDEN.test(text));
+  const crlf = !!info && crlfText(info.text), text = info ? (crlf ? info.text.replace(/\r\n/g, '\n') : info.text) : '';
+  let diff = info?.compared && info.changed ? info.changed.replace(/^--- before\n\+\+\+ now\n/, '').split('\n') : [];
+  if (crlfDiff(diff)) diff = diff.map((line) => line.replace(/\r$/, ''));
+  // One note, above the first block that holds any.
+  const hiddenInDiff = diff.some((line) => HIDDEN.test(line));
+  const hidden = hiddenInDiff || (!!info && [text, ...info.needs.read, ...info.reads.map((r) => r.leads)].some((part) => HIDDEN.test(part)));
+  const note = <p className="warn"><span aria-hidden="true">⚠ </span>{t('access.hidden')}</p>;
+  const hanger = info?.advisor ?? item.by, file = answer?.file;
 
   return <Sheet label={t('access.title')} tone="access" onClose={() => onClose(done.current)}>{(close) => <div className="paper">
     <h2>{t('access.title')}</h2>
-    {info && <p><Marked text={t('access.who', { name: nameOf(world, owner.pid, info.advisor), title: item.title || t('note'), file: info.file })} /></p>}
+    {answer && <>
+      {hanger && <p>{t('access.who', { name: nameOf(world, owner.pid, hanger) })}</p>}
+      {/* The title is the agent's to choose: it stands apart, so that it cannot pass for the file. */}
+      <dl>
+        <dt>{t('access.sticker')}</dt><dd><q><Marked text={item.title || t('note')} /></q></dd>
+        <dt>{t('access.file')}</dt><dd className="file"><code><Marked text={file!} /></code></dd>
+      </dl>
+    </>}
     {info && <p className="state">{t(info.granted ? 'access.granted' : info.had_grant ? 'access.stale' : 'access.first')}</p>}
+    {gone && <>
+      <p className="state">{t('access.kept')}</p>
+      <p className="warn" role="alert">{t('access.unshown.' + gone.unshown.code)} <small><Marked text={gone.unshown.detail} /></small></p>
+    </>}
     {again && <p className="warn" role="alert">{t('access.again')}</p>}
-    {!info && !problem && <p className="dim">{t('access.loading')}</p>}
+    {!answer && !problem && <p className="dim">{t('access.loading')}</p>}
     {info && <>
       <h3>{t('access.network')}</h3>
       {listed('network')}
@@ -84,17 +127,19 @@ export function AccessSheet({ owner, item, onClose }: { owner: Owner; item: Item
       <p className="dim">{t('access.limits')}</p>
       {dropped.length > 0 && <p><Marked text={t('access.dropped', { list: dropped.join(', ') })} /></p>}
       {info.needs.network.length > 0 && <p className="warn"><span aria-hidden="true">⚠ </span>{t('access.warning', { hosts: info.needs.network.join(', ') })}</p>}
-      {info.compared && info.changed && <><h3>{t('access.changed.' + info.compared)}</h3><Code diff text={info.changed.replace(/^--- before\n\+\+\+ now\n/, '')} label={t('access.changed.' + info.compared)} /></>}
+      {hiddenInDiff && note}
+      {diff.length > 0 && <><h3>{t('access.changed.' + info.compared)}</h3><Diff lines={diff} label={t('access.changed.' + info.compared)} /></>}
       {!info.granted && info.compared && !info.changed && <p>{t('access.same')}</p>}
       <h3>{t('access.source')}</h3>
-      {hidden && <p className="warn"><span aria-hidden="true">⚠ </span>{t('access.hidden')}</p>}
-      <Code text={info.text} label={t('access.source')} />
+      {hidden && !hiddenInDiff && note}
+      <p className="dim">{t('access.lines', { n: linesOf(text).length })}{crlf && ' · ' + t('access.crlf')}</p>
+      <Source text={text} label={t('access.source')} />
     </>}
     {problem && <ProblemText problem={problem} />}
-    {info && <div className="row">
-      {!info.granted && <button className="btn" type="button" disabled={busy} onClick={() => send('POST', close)}>{t('access.allow')}</button>}
-      {info.had_grant && <button className="btn ghost" type="button" disabled={busy} onClick={() => send('DELETE', close)}>{t('access.withdraw')}</button>}
-      {!info.granted && <button className="plain" type="button" onClick={close}>{t('access.later')}</button>}
+    {answer && <div className="row">
+      {info && !info.granted && <button className="btn" type="button" disabled={busy} onClick={() => send('POST', close)}>{t('access.allow')}</button>}
+      {answer.had_grant && <button className="btn ghost" type="button" disabled={busy} onClick={() => send('DELETE', close)}>{t('access.withdraw')}</button>}
+      {!info?.granted && <button className="plain" type="button" onClick={close}>{t('access.later')}</button>}
     </div>}
   </div>}</Sheet>;
 }

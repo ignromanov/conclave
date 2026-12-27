@@ -225,9 +225,9 @@ export function LiveOpen({ owner, item, view, onAsk }: { owner: Owner; item: Ite
   if (!filtered) shown = result;
   const history = view.points.length >= 2 && result !== null && result.show !== 'series';
   const unit = result && 'unit' in result ? result.unit : '';
-  const source = (item.source ?? {}) as { type?: unknown; name?: unknown; file?: unknown; needs?: unknown };
-  // A script that asks for something can be given it, or have it taken back.
-  const asks = source.type === 'script' && Object.values(source.needs ?? {}).some((v) => Array.isArray(v) && v.length > 0);
+  const source = (item.source ?? {}) as { type?: unknown; name?: unknown; file?: unknown };
+  // Every script keeps the way to its access: a grant may be left from what it asked for before.
+  const asks = source.type === 'script' && typeof source.file === 'string';
   const waits = view.reason?.code === 'needs_grant' && status === 'blocked';
   const name = [source.name, source.file].find((v): v is string => typeof v === 'string');
   const every = view.every_s === null ? '' : view.every_s % 3600 ? t('live.every.m', { n: view.every_s / 60 }) : t('live.every.h', { n: view.every_s / 3600 });
@@ -258,7 +258,7 @@ export function LiveOpen({ owner, item, view, onAsk }: { owner: Owner; item: Ite
         {view.reason?.install && <small>{t('live.install')} <code>{view.reason.install}</code></small>}</dd></>}
     </dl>
     {/* One button in both looks, so that the focus stays on it when the sticker starts to run. */}
-    {onAsk && asks && view.reason?.code !== 'bad_source' && <button className={waits ? 'btn lf-ask' : 'plain lf-access'} type="button" onClick={onAsk}>{t(waits ? 'access.review' : 'access.its')}</button>}
+    {onAsk && asks && <button className={waits ? 'btn lf-ask' : 'plain lf-access'} type="button" onClick={onAsk}>{t(waits ? 'access.review' : 'access.its')}</button>}
     <button className="btn ghost lf-refresh" type="button" disabled={waiting} onClick={refresh}>{t(waiting ? 'live.refreshing' : 'live.refresh')}</button>
     {problem && <ProblemText problem={problem} />}
   </div>;

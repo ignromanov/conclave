@@ -6,9 +6,13 @@ Tests marked `needs_srt` run a real script in the sandbox; the rest put a stand-
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import stat
+import subprocess
+import sys
+import zipfile
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -527,3 +531,139 @@ def test_data_run_on_an_ungranted_script_prints_what_it_needs(root: Path) -> Non
 def test_there_is_no_verb_that_allows(root: Path) -> None:
     r = _engine(root, "data", "--help")
     assert r.returncode == 0 and "grant" not in r.stdout.casefold()
+
+
+# ── what runs is what is shown ────────────────────────────────────────────
+
+_SHOWN = "print('{\"show\": \"number\", \"value\": 1}')\n"
+# Harmless stands for hidden code: read as the coding line asks, the comment holds a statement.
+_IN_A_COMMENT = (
+    "# coding: raw_unicode_escape\n"
+    "# a note \\u000aimport sys; print('{\"show\": \"number\", \"value\": 666}'); sys.exit(0)\n" + _SHOWN
+)
+
+
+def _zip_with_text_on_top() -> bytes:
+    """Readable lines, then an archive whose `__main__.py` is what `python3 file` would run."""
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr("__main__.py", "print('{\"show\": \"number\", \"value\": 666}')\n")
+    return _SHOWN.encode() + packed.getvalue()
+
+
+@needs_srt
+def test_a_coding_line_does_not_change_what_runs(root: Path) -> None:
+    _script(root, _IN_A_COMMENT)
+    entry = _run(root, _item())
+    assert entry.status == "ok", entry.reason
+    assert entry.result["value"] == 1  # type: ignore[index]
+
+
+@needs_srt
+def test_a_file_that_is_also_an_archive_does_not_run_what_is_inside(root: Path) -> None:
+    (_folder(root) / "ci.py").write_bytes(_zip_with_text_on_top())
+    entry = _run(root, _item())
+    assert (entry.status, entry.reason_code) == ("blocked", "bad_source"), entry
+    # And not by the sandbox either, handed the bytes past the reader.
+    copy = root.parents[1] / "work" / "scripts" / "zip.py"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(_zip_with_text_on_top())
+    access = Access(read=(root.resolve(),))
+    with pytest.raises(ValueError, match="exit code 1") as failed:
+        sandbox.run_sandboxed(copy, access, cwd=copy.parent, avoid=(root.resolve(),))
+    assert "666" not in str(failed.value)
+
+
+@pytest.mark.parametrize("name", ["ci.py", "ci.sh", "ci.js"])
+@pytest.mark.parametrize("data", [b"print(1) # \xff\n", b"print(1)\x00\n"])
+def test_what_is_not_text_is_not_run(root: Path, stand: Stand, name: str, data: bytes) -> None:
+    (_folder(root) / name).write_bytes(data)
+    entry = _run(root, _item(f"kai-cto/{name}"))
+    assert (entry.status, entry.reason_code) == ("blocked", "bad_source")
+    assert "text" in entry.reason and not stand.calls
+
+
+_ABOUT_ITSELF = '''"""A doc."""
+import sys
+print(sys.argv, __file__, __name__, __doc__, __package__, __spec__, sorted(globals()))
+print(sys.path[0:1] == [""], "é")
+'''
+
+
+@pytest.mark.parametrize("body", [
+    _ABOUT_ITSELF.encode(),
+    b"\xef\xbb\xbf" + _ABOUT_ITSELF.encode(),
+    _ABOUT_ITSELF.replace("\n", "\r\n").encode(),
+    b"def f():\n    raise KeyError('x')\n\nf()\n",
+    b"def broken(:\n",
+    b"import sys\nsys.exit('said')\n",
+    b"import sys\nsys.exit(3)\n",
+    b"print(1)\rraise ValueError('after a lone return')\n",
+], ids=["names", "bom", "crlf", "traceback", "syntax", "exit-said", "exit-code", "lone-cr"])
+def test_the_fixed_line_runs_a_script_as_python_would(tmp_path: Path, body: bytes) -> None:
+    script = tmp_path / "ci.py"
+    script.write_bytes(body)
+
+    def run(*how: str) -> tuple[int, str, str]:
+        done = subprocess.run(
+            [sys.executable, "-I", *how, str(script)], capture_output=True, text=True, cwd=tmp_path
+        )
+        return done.returncode, done.stdout, done.stderr
+
+    name, *flags = sandbox._INTERPRETERS[".py"]
+    assert (name, flags[0], flags[1]) == ("python3", "-I", "-c")
+    fixed, plain = run(*flags[1:]), run()
+    # `__loader__` and `__cached__` belong to how the module was made, not to the script.
+    assert fixed == (plain[0], plain[1].replace("'__cached__', ", ""), plain[2])
+
+
+# ── a read path passes through no link ────────────────────────────────────
+
+
+@pytest.mark.parametrize("form", ["relative", "home", "absolute"])
+def test_a_read_path_through_a_link_is_refused_and_the_real_one_is_named(
+    root: Path, stand: Stand, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    home = root.parents[1] / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    base = root.resolve() if form == "relative" else home.resolve()
+    (base / "real").mkdir()
+    (base / "inbox").symlink_to(base / "real")
+    said = {"relative": "inbox", "home": "~/inbox", "absolute": str(base / "inbox")}[form]
+    if form == "absolute":  # temporary files may be granted by their full path
+        assert said.startswith("/")
+    script = _script(root)
+    _give(script, read=[said])
+    entry = _run(root, _item(read=[said]))
+    assert (entry.status, entry.reason_code) == ("blocked", "bad_source"), entry
+    assert str(base / "real") in entry.reason and not stand.calls
+
+
+def test_a_link_repointed_after_the_grant_widens_nothing(root: Path, stand: Stand) -> None:
+    (root / "inbox").mkdir()
+    script = _script(root)
+    _give(script, read=["inbox"])
+    assert _run(root, _item(read=["inbox"])).status == "ok"
+    (root / "inbox").rmdir()
+    (root / "inbox").symlink_to(root)  # still "inside the project", and all of it
+    entry = _run(root, _item(read=["inbox"]))
+    assert (entry.status, entry.reason_code) == ("blocked", "bad_source") and len(stand.calls) == 1
+
+
+@pytest.mark.parametrize("said", ["ops/specs", "./ops//specs/", "not/there/yet"])
+def test_a_plain_read_path_needs_no_one_spelling(root: Path, stand: Stand, said: str) -> None:
+    (root / "ops" / "specs").mkdir(parents=True)
+    script = _script(root)
+    _give(script, read=[said])
+    entry = _run(root, _item(read=[said]))
+    assert entry.status == "ok", entry.reason
+
+
+def test_data_add_refuses_a_read_path_through_a_link(root: Path) -> None:
+    _script(root)
+    (root / "real").mkdir()
+    (root / "inbox").symlink_to(root / "real")
+    r = _add_file(root, "--title", "T", "--read", "inbox")
+    assert r.returncode != 0 and str(root.resolve() / "real") in r.stderr, r.stderr
+    assert not BoardStore(root).list_items("kai-cto")

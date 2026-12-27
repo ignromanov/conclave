@@ -43,6 +43,10 @@ _SECRET_MIN = 8
 _SCRIPT_MAX = 1024 * 1024
 
 
+class NotText(RunRefused):
+    """A script that is not UTF-8 text: what it would run cannot be shown."""
+
+
 class SecretPrinted(ValueError):
     """A run whose output holds a secret."""
 
@@ -79,6 +83,13 @@ def read_script(subject: Subject, source: ScriptSource) -> bytes:
             data = handle.read(_SCRIPT_MAX + 1)
         if len(data) > _SCRIPT_MAX:
             raise refused("it is larger than 1 MiB")
+        # An interpreter may read other bytes than a reader is shown: bash drops a NUL.
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            text = "\0"
+        if "\0" in text:
+            raise NotText("bad_source", f"cannot run the script {source.file}: it is not UTF-8 text")
         return data
     except FileNotFoundError:
         raise refused("there is no such file") from None
@@ -89,8 +100,16 @@ def read_script(subject: Subject, source: ScriptSource) -> bytes:
             os.close(descriptor)
 
 
+def _written(said: str, data_root: Path) -> Path:
+    """Where a read path leads if no link is on its way."""
+    if said == "~" or said.startswith("~/"):
+        said = f"{Path.home().resolve()}/{said[2:]}"
+    return Path(os.path.normpath(data_root / said))  # an absolute `said` replaces the root
+
+
 def read_paths(subject: Subject, needs: Needs) -> tuple[Path, ...]:
-    """The granted read paths, resolved now: a link may have been made since the grant."""
+    """The read paths as the run gets them. None may pass through a link: what the operator
+    allowed is what was written, and a link can be pointed elsewhere at any time."""
     roots = [Path(r).resolve() for r in (subject.data_root, subject.code_root) if r]
     found = []
     for said in needs.read:
@@ -101,6 +120,8 @@ def read_paths(subject: Subject, needs: Needs) -> tuple[Path, ...]:
             if relative and not any(path.is_relative_to(root) for root in roots):
                 raise ValueError("it leads out of the project")
             check_needs(Needs(read=[str(path)]))
+            if path != _written(said, roots[0]):
+                raise ValueError(f"a link is on the way; write {path} instead")
         except (OSError, RuntimeError, ValueError) as exc:
             raise RunRefused("bad_source", f"cannot give read access to {said!r}: {exc}") from None
         found.append(path)

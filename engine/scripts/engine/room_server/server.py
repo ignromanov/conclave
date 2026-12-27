@@ -564,9 +564,8 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             self._send_bytes(200, "image/svg+xml; charset=utf-8", svg.encode("utf-8"))
         elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "source":
             self._check_same_origin()  # a script is for our own page to read
-            _item, source, subject = self._data_sticker(r)
             since = parse_qs(urlparse(self.path).query).get("since", [""])[0]
-            self._send_json(200, access.describe(subject, source, self.server.shown, since))
+            self._send_json(200, self._source_view(r, since))
         elif r.rest:
             raise _HttpError(404, "not found")
         else:
@@ -593,6 +592,17 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             )
         return item, source, subject
 
+    def _source_view(self, r: _Route, since: str) -> dict[str, Any]:
+        try:
+            _item, source, subject = self._data_sticker(r)
+            return access.describe(subject, source, self.server.shown, since)
+        except access.AccessRefused as exc:
+            project = r.project.project_id
+            file = self.server.refresher.script_file(project, r.key, r.rest[1])
+            if file is None or GrantBook().last(project, file) is None:
+                raise
+            return access.unshown(file, exc)
+
     def _allow(self, r: _Route) -> None:
         body = self._read_json()
         sha256 = body.get("sha256")
@@ -611,14 +621,17 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
         self._send_json(200, {"granted": True})
 
     def _withdraw(self, r: _Route) -> None:
-        _item, source, subject = self._data_sticker(r)
-        if not isinstance(source, ScriptSource):
+        # Taking back needs no runnable sticker and no readable script: only the file's name.
+        project = r.project.project_id
+        file = self.server.refresher.script_file(project, r.key, r.rest[1])
+        if file is None:
+            self._data_sticker(r)  # says what is wrong: no such sticker, or one that cannot run
             raise access.AccessRefused(400, "builtin", "a built-in needs no grant")
         try:
-            GrantBook().revoke(subject.project_id, source.file)
+            GrantBook().revoke(project, file)
         except BoardDamagedError as exc:
             raise access.AccessRefused(500, "grants_damaged", str(exc)) from None
-        self.server.refresher.access_changed(subject.project_id, source.file, withdrawn=True)
+        self.server.refresher.access_changed(project, file, withdrawn=True)
         self._send_json(200, {"granted": False})
 
     def _serve_spa(self, route: str) -> None:

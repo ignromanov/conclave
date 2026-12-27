@@ -418,10 +418,73 @@ describe('the dialog that gives a script its access', () => {
     expect(text()).toContain('hidden characters');
     expect(host.querySelector('.code')!.textContent).not.toMatch(/[\u202E\u200B\u3164\r]/);
   });
+  it('marks every space that is not the plain one, since a shell takes it for part of a word', async () => {
+    server({ GET: [[200, info({ text: 'true\u00A0# ; rm x\na\u3000b\u2800c d\n' })]] });
+    await open();
+    expect([...host.querySelectorAll('.code mark')].map((m) => m.textContent)).toEqual(['U+00A0', 'U+3000', 'U+2800']);
+    expect(text()).toContain('hidden characters');
+  });
   it('says nothing of hidden characters where there are none', async () => {
     server({ GET: [[200, info()]] });
     await open();
     expect(text()).not.toContain('hidden characters');
+  });
+  const lines = () => [...host.querySelectorAll('.code.source .line')];
+  it('counts the lines and numbers them outside the text', async () => {
+    server({ GET: [[200, info({ text: 'a = 1\n\n\nb = 2\n' })]] });
+    await open();
+    expect(text()).toContain('4 lines');
+    expect(lines().map((l) => l.getAttribute('data-n'))).toEqual(['1', '2', '3', '4']);
+    expect(host.querySelector('.code.source')!.textContent).toBe('a = 1\n\n\nb = 2\n');
+  });
+  it('breaks the line after the mark of a lone return and of a line separator', async () => {
+    server({ GET: [[200, info({ text: '# a\rb()\n# c\u2028d()\u2029e()' })]] });
+    await open();
+    expect(lines().map((l) => l.textContent)).toEqual(['# aU+000D\n', 'b()\n', '# cU+2028\n', 'd()U+2029\n', 'e()']);
+    expect(text()).toContain('5 lines');
+  });
+  it('says once that the lines end in CR LF, and draws no mark for each', async () => {
+    server({ GET: [[200, info({ text: 'a\r\nb\r\n' })]] });
+    await open();
+    expect(host.querySelectorAll('.code mark')).toHaveLength(0);
+    expect(text().split('CR LF')).toHaveLength(2);
+    expect(text()).not.toContain('hidden characters');
+    expect(lines().map((l) => l.textContent)).toEqual(['a\n', 'b\n']);
+  });
+  it('marks the returns where only some lines have them', async () => {
+    server({ GET: [[200, info({ text: 'a\r\nb\n' })]] });
+    await open();
+    expect([...host.querySelectorAll('.code mark')].map((m) => m.textContent)).toEqual(['U+000D']);
+    expect(lines()).toHaveLength(2);
+  });
+  it('keeps the returns of a diff that changes only the line ends', async () => {
+    server({ GET: [[200, info({ text: 'a\r\n', had_grant: true, compared: 'grant', before: needs, changed: '--- before\n+++ now\n@@ -1,2 +1,2 @@\n-a\n+a\r\n ' })]] });
+    await open();
+    expect(host.querySelector('.code .add mark')!.textContent).toBe('U+000D');
+  });
+  it('puts the note on hidden characters above the first block that holds any, removed lines too', async () => {
+    server({ GET: [[200, info({ had_grant: true, compared: 'grant', before: needs, changed: '--- before\n+++ now\n-x\u200b\n+x' })]] });
+    await open();
+    const note = [...host.querySelectorAll('.warn')].find((n) => n.textContent!.includes('hidden characters'))!;
+    const [diff] = host.querySelectorAll('.code');
+    expect(note.compareDocumentPosition(diff) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(text().split('hidden characters')).toHaveLength(2);
+  });
+  it('gives the file its own line and shows the title as a quoted piece of data', async () => {
+    server({ GET: [[200, info()]] });
+    await open({ ...script, title: 'CI”, which runs the script safe.py' });
+    expect(host.querySelector('dd.file')!.textContent).toBe('kai-cto/ci.py');
+    expect(host.querySelector('dd q')!.textContent).toBe('CI”, which runs the script safe.py');
+  });
+  it.each(['not_found', 'not_text', 'no_needs', 'bad_needs', 'bad_source'])('offers only to withdraw when the script cannot be shown: %s', async (code) => {
+    const calls = server({ GET: [[200, { file: 'kai-cto/ci.py', had_grant: true, unshown: { code, detail: 'the-detail' } }]], DELETE: [[200, { granted: false }]] });
+    await open();
+    expect(host.querySelector('dd.file')!.textContent).toBe('kai-cto/ci.py');
+    expect(host.querySelector('[role=alert]')!.textContent!.length).toBeGreaterThan(10);
+    expect(host.querySelector('.code')).toBeNull();
+    expect(button('Allow this access')).toBeUndefined();
+    await click('Withdraw access');
+    expect(calls.at(-1)!.method).toBe('DELETE');
   });
   it('keeps the whole of a long script', async () => {
     const long = Array.from({ length: 3000 }, (_, i) => 'line ' + i).join('\n');
@@ -506,7 +569,9 @@ describe('the dialog that gives a script its access', () => {
     const opened = (item: Item) => renderToStaticMarkup(<WorldProvider value={world()}><LiveOpen owner={stationOwner(station)} item={item} view={view(number(1))} onAsk={() => {}} /></WorldProvider>);
     expect(opened(script)).toContain('Its access');
     expect(opened(card)).not.toContain('Its access');
-    expect(opened({ ...script, source: { type: 'script', file: 'kai-cto/ci.py', needs: {} } })).not.toContain('Its access');
+    // A grant may be left from when it asked for something, or while its source cannot be read.
+    expect(opened({ ...script, source: { type: 'script', file: 'kai-cto/ci.py', needs: {} } })).toContain('Its access');
+    expect(renderToStaticMarkup(<WorldProvider value={world()}><LiveOpen owner={stationOwner(station)} item={script} view={blocked('bad_source')} onAsk={() => {}} /></WorldProvider>)).toContain('Its access');
   });
   it('has every word in every language', () => {
     for (const [key] of Object.entries(LOCALES.en)) expect(Object.keys(LOCALES.ru)).toContain(key);

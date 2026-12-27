@@ -11,7 +11,7 @@ import threading
 from typing import Any
 
 from engine.live.builtins import BUILTINS, Subject
-from engine.live.runner import read_paths, read_script
+from engine.live.runner import NotText, read_paths, read_script
 from engine.live.sandbox import RunRefused
 from enginelib.board.duration import format_iso, utc_now
 from enginelib.board.grants import Grant, GrantBook, check_needs, same_needs
@@ -52,14 +52,21 @@ class Shown:
 def _script(subject: Subject, source: ScriptSource) -> tuple[bytes, str]:
     try:
         data = read_script(subject, source)
+    except NotText as exc:
+        raise AccessRefused(400, "not_text", exc.detail) from None
     except RunRefused as exc:
         raise AccessRefused(404, "not_found", exc.detail) from None
-    try:
-        return data, data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise AccessRefused(
-            400, "not_text", f"{source.file} is not UTF-8 text, so it cannot be shown"
-        ) from None
+    return data, data.decode("utf-8")
+
+
+def _asked(source: ScriptSource) -> None:
+    if source.needs.is_empty():
+        raise AccessRefused(400, "no_needs", "this script asks for no access")
+
+
+def unshown(file: str, why: AccessRefused) -> dict[str, Any]:
+    """What is left to show of a granted script that cannot be read: its grant can be taken back."""
+    return {"file": file, "had_grant": True, "unshown": {"code": why.code, "detail": str(why)}}
 
 
 def _reads(subject: Subject, needs: Needs) -> list[dict[str, str]]:
@@ -89,6 +96,7 @@ def describe(subject: Subject, source: Source, shown: Shown, since: str = "") ->
             raise AccessRefused(404, "not_found", f"no built-in {source.name!r}")
         return {"builtin": builtin.name, "about": builtin.about}
     data, text = _script(subject, source)
+    _asked(source)
     reads = _reads(subject, source.needs)
     sha256 = hashlib.sha256(data).hexdigest()
     book = GrantBook()
@@ -119,8 +127,7 @@ def allow(subject: Subject, source: Source, sha256: str, needs: Needs) -> str:
     if not isinstance(source, ScriptSource):
         raise AccessRefused(400, "builtin", "a built-in needs no grant")
     data, text = _script(subject, source)
-    if source.needs.is_empty():
-        raise AccessRefused(400, "no_needs", "this script asks for no access")
+    _asked(source)
     _reads(subject, source.needs)
     if hashlib.sha256(data).hexdigest() != sha256 or not same_needs(source.needs, needs):
         raise AccessRefused(409, "source_changed", "the script or what it asks has changed")

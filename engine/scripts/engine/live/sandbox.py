@@ -43,7 +43,30 @@ _PACKAGE = "@anthropic-ai/sandbox-runtime"
 _LAUNCHER = Path(__file__).with_name("srt_macos.mjs")
 _REFUSED = "conclave-srt-refused: "  # how that launcher says it started nothing
 INSTALL = f"npm i -g {_PACKAGE}@{SRT_VERSION}"
-_INTERPRETERS = {".py": ("python3", "-I"), ".sh": ("bash",), ".js": ("node",)}
+# Python is never handed the file as a program: it would obey a coding line, which turns a comment
+# into code, and would run the `__main__.py` of a file that is also an archive. This fixed line
+# reads it as UTF-8 text and runs that text, in every other way as a run of the file would.
+_PYTHON_BOOT = """\
+def _run():
+    import sys
+    del sys.argv[0]
+    path = sys.argv[0]
+    with open(path, "rb") as handle:
+        text = handle.read().decode("utf-8-sig")
+    names = globals()
+    del names["_run"]
+    names["__file__"] = path
+    try:
+        exec(compile(text, path, "exec", dont_inherit=True), names)
+    except SystemExit:
+        raise
+    except BaseException as error:
+        # Without the frame of this line, so that the traceback is the script's own.
+        sys.excepthook(type(error), error.with_traceback(error.__traceback__.tb_next), error.__traceback__)
+        raise SystemExit(1) from None
+_run()
+"""
+_INTERPRETERS = {".py": ("python3", "-I", "-c", _PYTHON_BOOT), ".sh": ("bash",), ".js": ("node",)}
 # What each interpreter prints about itself: its real file, then the libraries it loads.
 _ASK = {
     "python3": ("-I", "-c", """

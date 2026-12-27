@@ -209,9 +209,16 @@ dialog .lf-access{display:block;margin:0 0 10px -4px}
 .access .new{margin-left:6px;padding:0 6px;border:1px solid currentColor;border-radius:2px;font-size:13px}
 .access .warn{border-left:5px solid #a3341f;background:#fbeae6;color:#231c15;padding:8px 12px}
 /* In the order the characters are stored: letters written right to left must not rearrange a line of code. */
-.access .code{margin:0;max-height:42dvh;overflow:auto;padding:10px 12px;border:1px solid var(--rule);background:#f4efe4;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;direction:ltr;unicode-bidi:bidi-override}
-.access .code span{display:block}
-.access .code .add{background:#dcefdc}.access .code .del{background:#f6dcd6}
+.access .code{margin:0;max-height:42dvh;overflow:auto;padding:10px 12px;border:1px solid var(--rule);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;direction:ltr;unicode-bidi:bidi-override}
+.access .code .line{display:block;padding-left:2ch;text-indent:-2ch;tab-size:4}
+/* The numbers are drawn beside the text, so they are neither selected nor copied with it. */
+.access .code.source .line{position:relative;padding-left:7ch}
+.access .code.source .line::before{content:attr(data-n);position:absolute;left:0;width:4ch;text-indent:0;text-align:right;color:#7a6a55}
+.access dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0}
+.access dt{color:#54483a}.access dd{margin:0;min-width:0}
+/* A shadow at the lower edge while there is more below; at the end the cover scrolls over it. */
+.access .code{background:linear-gradient(#f4efe400,#f4efe4 70%) bottom/100% 36px no-repeat local,linear-gradient(#231c1500,#231c1566) bottom/100% 14px no-repeat scroll,#f4efe4}
+.access .code .add{background:#2e9b3a26}.access .code .del{background:#c8402a26}
 .access mark{padding:0 3px;border-radius:2px;background:#7a1f10;color:#fff;font-size:12px}
 .access .row{margin-top:10px}
 .about{color:#54483a;font-size:14px;overflow-wrap:break-word}
