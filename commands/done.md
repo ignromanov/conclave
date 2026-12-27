@@ -134,10 +134,10 @@ Non-zero → the review is missing, still a draft or invalid. Fix it before cont
      [--ref-session <session-id>] [--ref-decision <slug>] [--ref-issue AI#N]
    ```
 
-3b. **(Optional)** If your board is active, refresh its status card and leave at most one closing
-   observation (`skills/advisor-board/SKILL.md`). If the operator owes you an answer:
-   `board state waiting --speech "<question>"`. If the project's standing changed, rewrite the shared
-   summary (`python3 -m engine board summary --as <advisor-id>`).
+3b. **(Optional)** If your board is active, refresh its status card
+   (`skills/advisor-board/SKILL.md`). No questions there: they go to chat, unfinished work into a
+   handoff. If the project's standing changed, rewrite the shared summary
+   (`python3 -m engine board summary --as <advisor-id>`).
 
 4. Close the session (write the reflexion first, see below):
    ```bash

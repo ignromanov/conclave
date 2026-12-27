@@ -499,7 +499,8 @@ def test_session_start_counts_the_data_stickers_and_runs_nothing(
 ) -> None:
     root = _project(tmp_path)
     store = BoardStore(root)
-    assert session_init._step_own_data("kai-cto", root) is None
+    hint = session_init._step_own_data("kai-cto", root)
+    assert hint and hint.startswith("  own-data: no data sticker yet") and "\n" not in hint
 
     stickers = [_sticker(store) for _ in range(5)]
     cache = LiveCache(store, "kai-cto")
@@ -594,6 +595,10 @@ def test_pin_on_the_shared_board_gives_no_hint(tmp_path: Path) -> None:
         ("open p0:10 p1:25", True),
         ("standup 09:30, review 17:45:10", False),
         ("from 9:00 to 18:00", False),
+        ("see #285 and #296, AI#16", False),
+        ("shipped 1.9.3, next is 1.10.0", False),
+        ("2026-12-26: v1.10 after PR #456", False),
+        ("#285 left 74 open, 6 urgent", True),
     ],
 )
 def test_the_hint_takes_a_time_for_no_number_and_a_priority_count_for_one(body, hinted):

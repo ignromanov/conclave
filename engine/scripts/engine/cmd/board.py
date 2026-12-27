@@ -325,15 +325,18 @@ def _items(args: Any) -> int:
 _NUMBER = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*(?!\w)")
 
 
-#: An ISO date or a time of day is one mark on a calendar, not numbers that go stale.
-_WHEN = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?|(?<![\w:])\d{1,2}:[0-5]\d(?::[0-5]\d)?")
+#: A date, a time of day, an issue (`#12`) or a release (`1.9.3`) is a name, not a figure that goes stale.
+_NAMES = re.compile(
+    r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?|(?<![\w:])\d{1,2}:[0-5]\d(?::[0-5]\d)?"
+    r"|#\d+|(?<![\w.])\d+(?:\.\d+){2,}"
+)
 
 
 def _number_hint(item: BoardItem) -> list[str]:
     if item.kind == "sketch_svg":
         return []
     text = "\n".join([item.body, *(entry.text for entry in item.checklist or [])])
-    if len(_NUMBER.findall(_WHEN.sub(" ", text))) < 2:
+    if len(_NUMBER.findall(_NAMES.sub(" ", text))) < 2:
         return []
     return [
         "numbers typed into a note go stale: a `board data` sticker keeps them fresh "

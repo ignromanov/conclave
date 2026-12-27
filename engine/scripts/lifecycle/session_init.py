@@ -1079,8 +1079,10 @@ def _step_own_data(advisor: str, root: Path) -> str | None:
         store = BoardStore(root)
         view = store.load_merged(advisor)
         stickers = [it for it in view.items if it.source is not None]
-        if view.damaged or not stickers:
+        if view.damaged:
             return None  # a damaged board is reported by `own-board`
+        if not stickers:
+            return "  own-data: no data sticker yet — show your work live (skill advisor-board, section 1)"
         live = LiveCache(store, advisor).load()
         bad = failed = blocked = unreadable = 0
         for item in stickers:

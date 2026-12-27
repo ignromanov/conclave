@@ -480,8 +480,14 @@ file in git holds only the sticker and its source.
 - Session start prints one `own-data:` line when the advisor has data stickers: how many, and how
   many are bad, failed, blocked or unreadable.
 - A comment made in the page keeps the value the sticker showed at that moment.
+- Session start says in one `own-data:` line when an advisor has no data sticker at all.
 - `engine board pin` suggests a data sticker when a note carries two or more typed numbers
-  (dates and times of day do not count); never on `pin --project`.
+  (dates, times of day, issue numbers like `#12` and releases like `1.9.3` do not count); never on
+  `pin --project`. It does not refuse the note.
+- The board shows data and work. It carries no questions, requests or tasks: questions go to chat
+  and unfinished work to a handoff. The states `waiting`, `stuck`, `objecting` and `handoff` are
+  poses; the page points out only an `error`. The operator's notes and comments reach the advisor
+  as context and are not offered as tasks by themselves.
 
 **Scripts of an agent's own** (`source.type: script`) run in a sandbox. One that asks for nothing
 beyond the default runs at once. One with `needs` (hosts, secret names, files to read) shows
