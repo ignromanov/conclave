@@ -1,7 +1,8 @@
 """enginelib.board.grants — what the operator allowed a script beyond the default sandbox.
 
-A grant covers one project, one script file, the hash of its bytes and the exact set of its
-needs (Spec 126, 5.4). The book lives in the room's home, outside every repository, so nothing
+A grant covers one project at one DATA root, one script file, the hash of its bytes and the exact
+set of its needs (Spec 126, 5.4). The project id alone would not do: it is read from a file in git,
+so another folder can carry it. The book lives in the room's home, outside every repository, so nothing
 that comes through git can grant itself access. It allows nothing on doubt: a book that cannot
 be read, is damaged or has another version is empty to a reader, and no writer replaces it.
 
@@ -98,6 +99,7 @@ class Grant(BaseModel):
     model_config = ConfigDict(extra="forbid")  # a field this engine does not know may narrow it
 
     project_id: str
+    data_root: str = ""  # resolved; a record without one matches no project
     file: str
     sha256: str
     needs: Needs
@@ -197,8 +199,14 @@ def same_needs(one: Needs, other: Needs) -> bool:
     )
 
 
+def _is_of(grant: Grant, project_id: str, data_root: Path | str, file: str) -> bool:
+    return bool(grant.data_root) and (grant.project_id, grant.data_root, grant.file) == (
+        project_id, str(Path(data_root).resolve()), file
+    )
+
+
 class GrantBook:
-    """`grants.json` in the room's home, at most one grant for each script of each project.
+    """`grants.json` in the room's home, at most one grant for each script of each project folder.
 
     `give` and `revoke` read and write under one lock, so engines working at once lose neither.
     Both raise `BoardDamagedError` over a book they cannot read. The file is private from its
@@ -208,9 +216,11 @@ class GrantBook:
     def __init__(self, home: Path | None = None) -> None:
         self.path = (Path(home) if home is not None else room_home()) / "grants.json"
 
-    def allows(self, project_id: str, file: str, sha256: str, needs: Needs) -> bool:
+    def allows(
+        self, project_id: str, data_root: Path | str, file: str, sha256: str, needs: Needs
+    ) -> bool:
         """Whether exactly these bytes with exactly these needs were granted, and still may be."""
-        grant = self.last(project_id, file)
+        grant = self.last(project_id, data_root, file)
         if grant is None or grant.sha256 != sha256 or not same_needs(grant.needs, needs):
             return False
         try:
@@ -219,34 +229,34 @@ class GrantBook:
             return False
         return True
 
-    def last(self, project_id: str, file: str) -> Grant | None:
+    def last(self, project_id: str, data_root: Path | str, file: str) -> Grant | None:
         """The grant of this script as it was given, whether or not the script still matches."""
         try:
             grants = self._read()
         except BoardDamagedError:
             return None
-        found = [g for g in grants if (g.project_id, g.file) == (project_id, file)]
+        found = [g for g in grants if _is_of(g, project_id, data_root, file)]
         return found[-1] if found else None
 
     def give(self, grant: Grant) -> None:
-        """Keep this grant in place of any earlier one of the same script."""
+        """Keep this grant in place of any earlier one of the same script in the same folder."""
         check_needs(grant.needs)
         with with_lock(lock_path_for(self.path)):
-            self._write([*self._without(self._read(), grant.project_id, grant.file), grant])
+            kept = [
+                g for g in self._read()
+                if not _is_of(g, grant.project_id, grant.data_root, grant.file)
+            ]
+            self._write([*kept, grant])
 
-    def revoke(self, project_id: str, file: str) -> bool:
+    def revoke(self, project_id: str, data_root: Path | str, file: str) -> bool:
         """Take the grant back; `False` when there was none."""
         with with_lock(lock_path_for(self.path)):
             grants = self._read()
-            kept = self._without(grants, project_id, file)
+            kept = [g for g in grants if not _is_of(g, project_id, data_root, file)]
             if len(kept) == len(grants):
                 return False
             self._write(kept)
         return True
-
-    @staticmethod
-    def _without(grants: list[Grant], project_id: str, file: str) -> list[Grant]:
-        return [g for g in grants if (g.project_id, g.file) != (project_id, file)]
 
     def _read(self) -> list[Grant]:
         book = read_model(self.path, _Book)

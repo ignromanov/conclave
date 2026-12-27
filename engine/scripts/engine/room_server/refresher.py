@@ -249,9 +249,16 @@ class LiveRefresher:
                 continue
             source, advisor = found
             every_s = interval_s(source)
-            if next_due(current_entry(entries, item.id, source), source, now, every_s) > now:
-                continue
             job = (board.project.project_id, board.key, item.id)
+            entry = current_entry(entries, item.id, source)
+            with self._changed:
+                last = self._attempts.get(job)
+            # A blocked result this room has not tried itself is due at once: what refused it
+            # may be mended by now, as by installing the sandbox and starting the room again.
+            untried = not (last and last.of(source, advisor))
+            blocked = entry is not None and entry.status == "blocked"
+            if not (blocked and untried) and next_due(entry, source, now, every_s) > now:
+                continue
             with self._changed:
                 if job in self._pending or self._stopped.is_set():
                     continue
@@ -406,10 +413,11 @@ class LiveRefresher:
 
         # A grant given or taken back during the run makes its result nobody's.
         book, file = GrantBook(), source.file if isinstance(source, ScriptSource) and _asks(source) else ""
-        had = book.last(project_id, file) if file else None
+        root = board.project.data_root
+        had = book.last(project_id, root, file) if file else None
 
         def still_there() -> bool:
-            if self._stopped.is_set() or (had and book.last(project_id, file) != had):
+            if self._stopped.is_set() or (had and book.last(project_id, root, file) != had):
                 return False
             try:
                 current = board.item(item_id)

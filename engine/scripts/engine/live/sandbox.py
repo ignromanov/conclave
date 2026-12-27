@@ -133,8 +133,8 @@ class NotStarted(ValueError):
 class RunRefused(Exception):
     """A source that was not run.
 
-    `code` is `sandbox_missing`, `sandbox_version`, `sandbox_broken`, `needs_grant` or
-    `bad_source`.
+    `code` is `sandbox_missing`, `sandbox_version`, `sandbox_broken`, `needs_grant`,
+    `secret_missing`, `bad_source` or `registry`.
     """
 
     def __init__(self, code: str, detail: str) -> None:
@@ -247,6 +247,19 @@ def _too_shared(folder: Path, home: Path) -> bool:
     return any(root.is_relative_to(folder) for root in wide)
 
 
+# Where the system's own programs and files are, on Linux and macOS.
+_SYSTEM = (
+    "/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/private/etc", "/dev", "/proc", "/sys",
+    "/System", "/Library",
+)
+
+
+def _cannot_be_hidden(folder: Path, run_files: Sequence[Path]) -> bool:
+    """Whether hiding this folder would take the system or the interpreter with it: the disk
+    root always does."""
+    return any(p.is_relative_to(folder) for p in (*_resolved(list(map(Path, _SYSTEM))), *run_files))
+
+
 def build_settings(
     access: Access,
     script: Path,
@@ -255,11 +268,15 @@ def build_settings(
     *,
     libraries: Sequence[Path] = (),
     hide: Sequence[Path] = (),
+    others: Sequence[Path] = (),
 ) -> dict[str, Any]:
     """The settings file of one run. Raises `RunRefused` for an access that cannot be given.
 
     `hide` is the project's folders: a script sees of them only what `access.read` names, also
-    where no rule about home or temporary folders covers them."""
+    where no rule about home or temporary folders covers them. `others` is the folders of the
+    room's other projects, hidden the same way, except one that holds the system or the
+    interpreter: no script would start, so what only the standard rules hide of it stays
+    readable."""
     for name in access.env:
         if name in STEERING or name.startswith(STEERING_PREFIXES):
             raise RunRefused("bad_source", f"the variable {name} cannot be given to a script")
@@ -269,6 +286,9 @@ def build_settings(
     own = _resolved(list(hide))
     if any(p == Path(p.anchor) for p in own):
         raise RunRefused("bad_source", "a folder of the project is the root of the disk")
+    run_files = _resolved([interpreter, *libraries])
+    own += [p for p in _resolved(list(others)) if not _cannot_be_hidden(p, run_files)]
+    own = list(dict.fromkeys(own))
     hidden = _hidden_roots(home) + own
     opened = _readable(access.read, home) + _resolved([script, srt_home])
     # The interpreter's file and the libraries it named, where home or /tmp would hide them.
@@ -562,6 +582,7 @@ def _execute(
     max_bytes: int,
     avoid: Sequence[Path] = (),
     hide: Sequence[Path] = (),
+    others: Sequence[Path] = (),
 ) -> str:
     """Run `script` inside `srt`. No check of the sandbox happens here: see `probe`."""
     script = _checked_script(script)
@@ -574,7 +595,7 @@ def _execute(
     while True:
         try:
             return _start(
-                srt, script, access, cwd, command, libraries, avoid, hide, deadline,
+                srt, script, access, cwd, command, libraries, avoid, hide, others, deadline,
                 timeout_s, max_bytes,
             )
         except NotStarted:
@@ -594,6 +615,7 @@ def _start(
     libraries: Sequence[Path],
     avoid: Sequence[Path],
     hide: Sequence[Path],
+    others: Sequence[Path],
     deadline: float,
     timeout_s: float,
     max_bytes: int,
@@ -608,10 +630,14 @@ def _start(
             sockets = Path(folder) / "sockets"
             sockets.mkdir()
             env["TMPDIR"] = str(sockets)
+            # Node's `fetch` and `http` pass the proxy variables by unless told (22.21, 24).
+            # `srt`, itself a Node program, gets none of those variables, so this is inert there.
+            env["NODE_USE_ENV_PROXY"] = "1"
             access = replace(access, read=(*access.read, sockets.resolve()))
         path = Path(folder) / "settings.json"
         settings = build_settings(
-            access, script, _srt_home(srt), Path(command[0]), libraries=libraries, hide=hide
+            access, script, _srt_home(srt), Path(command[0]), libraries=libraries, hide=hide,
+            others=others,
         )
         path.write_text(json.dumps(settings), encoding="utf-8")
         mark = secrets.token_hex(8)
@@ -741,6 +767,7 @@ def run_sandboxed(
     *,
     cwd: Path,
     avoid: tuple[Path, ...],
+    others: tuple[Path, ...] = (),
     timeout_s: float = 10,
     max_bytes: int = 65536,
 ) -> str:
@@ -748,7 +775,8 @@ def run_sandboxed(
 
     `avoid` is the project's folders: no program that runs outside the sandbox is taken from
     them, whatever `cwd` and `access.read` are, and the script reads of them only what
-    `access.read` names.
+    `access.read` names. `others` is hidden from the script the same way, as far as it can be
+    (`build_settings`), and takes no part in the choice of programs.
     """
     srt = _proven_srt((*avoid, cwd, *access.read))
-    return _execute(srt, script, access, cwd, timeout_s, max_bytes, avoid, hide=avoid)
+    return _execute(srt, script, access, cwd, timeout_s, max_bytes, avoid, avoid, others)

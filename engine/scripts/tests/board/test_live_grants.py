@@ -29,9 +29,13 @@ def _asked() -> Needs:
                   read=["notes", "data/counts.json"])
 
 
+ROOT = "/invented/alpha/.conclave"
+OTHER_ROOT = "/invented/beta/.conclave"
+
+
 def _grant(project: str = "prj_1", file: str = "sage-cto/ci.py", **changed) -> Grant:
     fields = {
-        "project_id": project, "file": file, "sha256": SHA, "needs": _asked(),
+        "project_id": project, "data_root": ROOT, "file": file, "sha256": SHA, "needs": _asked(),
         "granted_at": "2026-12-27T10:00:00Z", "text": "print('hi')\n",
     }
     return Grant(**{**fields, **changed})
@@ -58,7 +62,7 @@ def _file(home: Path) -> Path:
 
 
 def _allows(book: GrantBook, **changed) -> bool:
-    asked = {"project_id": "prj_1", "file": "sage-cto/ci.py", "sha256": SHA, "needs": _asked()}
+    asked = {"project_id": "prj_1", "data_root": ROOT, "file": "sage-cto/ci.py", "sha256": SHA, "needs": _asked()}
     return book.allows(**{**asked, **changed})
 
 
@@ -67,13 +71,13 @@ def _allows(book: GrantBook, **changed) -> bool:
 
 def test_nothing_is_allowed_before_a_grant(book):
     assert not _allows(book)
-    assert book.last("prj_1", "sage-cto/ci.py") is None
+    assert book.last("prj_1", ROOT, "sage-cto/ci.py") is None
 
 
 def test_a_grant_allows_what_was_granted_in_another_book(book, home):
     book.give(_grant())
     assert _allows(GrantBook())
-    assert GrantBook(home / ".conclave" / "room").last("prj_1", "sage-cto/ci.py") == _grant()
+    assert GrantBook(home / ".conclave" / "room").last("prj_1", ROOT, "sage-cto/ci.py") == _grant()
 
 
 def test_order_and_duplicates_of_needs_do_not_matter(book):
@@ -114,7 +118,7 @@ def test_a_new_grant_replaces_the_old_one_of_that_file(book):
     book.give(_grant(sha256=OTHER_SHA, text="print('new')\n"))
     assert not _allows(book)
     assert _allows(book, sha256=OTHER_SHA)
-    assert book.last("prj_1", "sage-cto/ci.py").text == "print('new')\n"
+    assert book.last("prj_1", ROOT, "sage-cto/ci.py").text == "print('new')\n"
     assert _allows(book, file="sage-cto/other.py")
 
 
@@ -126,15 +130,15 @@ def test_the_kept_text_does_not_decide(book):
 def test_revoke_takes_back_only_that_grant(book):
     book.give(_grant())
     book.give(_grant(project="prj_2"))
-    assert book.revoke("prj_1", "sage-cto/ci.py")
+    assert book.revoke("prj_1", ROOT, "sage-cto/ci.py")
     assert not _allows(book)
-    assert book.last("prj_1", "sage-cto/ci.py") is None
+    assert book.last("prj_1", ROOT, "sage-cto/ci.py") is None
     assert _allows(book, project_id="prj_2")
-    assert not book.revoke("prj_1", "sage-cto/ci.py")
+    assert not book.revoke("prj_1", ROOT, "sage-cto/ci.py")
 
 
 def test_revoke_in_an_empty_book_writes_nothing(book, home):
-    assert not book.revoke("prj_1", "sage-cto/ci.py")
+    assert not book.revoke("prj_1", ROOT, "sage-cto/ci.py")
     assert not _file(home).exists()
 
 
@@ -195,7 +199,7 @@ def test_a_change_is_on_the_disk_before_it_is_reported(book, home, monkeypatch):
     book.give(_grant())
     assert done == ["file", "replace", "folder"]
     done.clear()
-    assert book.revoke("prj_1", "sage-cto/ci.py")
+    assert book.revoke("prj_1", ROOT, "sage-cto/ci.py")
     assert done == ["file", "replace", "folder"]
     done.clear()
     atomic_write_text(home / "other.json", "{}")
@@ -212,9 +216,9 @@ def test_a_folder_that_will_not_sync_does_not_unmake_a_change(book, home, monkey
 
     monkeypatch.setattr(os, "fsync", failing)
     book.give(_grant())
-    assert book.last("prj_1", "sage-cto/ci.py") is not None
-    assert book.revoke("prj_1", "sage-cto/ci.py")
-    assert book.last("prj_1", "sage-cto/ci.py") is None
+    assert book.last("prj_1", ROOT, "sage-cto/ci.py") is not None
+    assert book.revoke("prj_1", ROOT, "sage-cto/ci.py")
+    assert book.last("prj_1", ROOT, "sage-cto/ci.py") is None
 
 
 def _entry(**changed) -> dict:
@@ -233,11 +237,11 @@ def test_a_damaged_or_foreign_file_allows_nothing_and_stays(book, home, content)
     _file(home).parent.mkdir(parents=True)
     _file(home).write_bytes(content)
     assert not _allows(book)
-    assert book.last("prj_1", "sage-cto/ci.py") is None
+    assert book.last("prj_1", ROOT, "sage-cto/ci.py") is None
     with pytest.raises(BoardDamagedError, match="nothing was written"):
         book.give(_grant())
     with pytest.raises(BoardDamagedError):
-        book.revoke("prj_1", "sage-cto/ci.py")
+        book.revoke("prj_1", ROOT, "sage-cto/ci.py")
     assert _file(home).read_bytes() == content
 
 
@@ -259,7 +263,7 @@ def test_writers_at_once_lose_nothing(book):
     for file in old:
         book.give(_grant(file=file))
     with ThreadPoolExecutor(8) as pool:
-        jobs = [pool.submit(GrantBook().revoke, "prj_1", file) for file in old]
+        jobs = [pool.submit(GrantBook().revoke, "prj_1", ROOT, file) for file in old]
         jobs += [pool.submit(GrantBook().give, _grant(file=file)) for file in new]
         for job in jobs:
             job.result()
@@ -276,8 +280,8 @@ who = sys.argv[1]
 print("ready", flush=True)
 sys.stdin.readline()
 for n in range(40):
-    GrantBook().revoke("prj_1", f"{who}/old{n}.py")
-    GrantBook().give(Grant(project_id="prj_1", file=f"{who}/new{n}.py", sha256="a" * 64,
+    GrantBook().revoke("prj_1", "/invented/alpha/.conclave", f"{who}/old{n}.py")
+    GrantBook().give(Grant(project_id="prj_1", data_root="/invented/alpha/.conclave", file=f"{who}/new{n}.py", sha256="a" * 64,
                            needs=Needs(), granted_at="2026-12-27T10:00:00Z", text=""))
 """
 
@@ -306,8 +310,8 @@ def test_two_processes_lose_nothing(book):
     assert [proc.returncode for proc in running] == [0, 0]
     for who in ("one", "two"):
         for n in range(40):
-            assert book.last("prj_1", f"{who}/old{n}.py") is None
-            assert book.last("prj_1", f"{who}/new{n}.py") is not None
+            assert book.last("prj_1", ROOT, f"{who}/old{n}.py") is None
+            assert book.last("prj_1", ROOT, f"{who}/new{n}.py") is not None
 
 
 # ── what may be asked for ─────────────────────────────────────────────────
@@ -488,3 +492,30 @@ def test_a_folder_inside_a_worktree_of_claude_is_still_given(tmp_path):
 def test_the_config_of_a_submodule_is_never_readable(path):
     with pytest.raises(ValueError, match="never readable"):
         check_needs(_needs(read=[path]))
+
+
+# ── the root it was given at ──────────────────────────────────────────────
+
+
+def test_another_root_with_the_same_id_and_bytes_is_not_allowed(book):
+    book.give(_grant())
+    assert not _allows(book, data_root=OTHER_ROOT)
+    assert book.last("prj_1", OTHER_ROOT, "sage-cto/ci.py") is None
+
+
+def test_two_roots_with_one_id_keep_a_grant_each(book):
+    book.give(_grant())
+    book.give(_grant(data_root=OTHER_ROOT, sha256=OTHER_SHA))
+    assert _allows(book) and _allows(book, data_root=OTHER_ROOT, sha256=OTHER_SHA)
+    assert book.revoke("prj_1", OTHER_ROOT, "sage-cto/ci.py")
+    assert _allows(book) and not _allows(book, data_root=OTHER_ROOT, sha256=OTHER_SHA)
+
+
+def test_a_record_without_a_root_never_matches(book, home):
+    book.give(_grant())
+    path = _file(home)
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    del stored["grants"][0]["data_root"]
+    path.write_text(json.dumps(stored), encoding="utf-8")
+    for root in (ROOT, "", ".", str(Path.cwd())):
+        assert not _allows(book, data_root=root)

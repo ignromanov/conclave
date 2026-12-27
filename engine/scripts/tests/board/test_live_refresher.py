@@ -13,10 +13,11 @@ import pytest
 
 from engine.live.builtins import BUILTINS, Builtin
 from engine.live.runner import run_item
+from engine.live.sandbox import RunRefused
 from engine.room_server.refresher import LiveRefresher
 from engine.room_server.watcher import FileChangeWatcher
 from enginelib.board import BoardItem, BoardStore, format_iso
-from enginelib.board.live import NumberResult
+from enginelib.board.live import NumberResult, read_source
 from enginelib.board.live_cache import LiveCache
 from enginelib.board.project_store import ProjectBoardStore
 from enginelib.board.registry import ProjectEntry, RoomRegistry
@@ -497,3 +498,39 @@ def test_a_project_without_a_known_code_root_has_none_in_its_subject(room, sourc
     room.live.tick()
     room.settle()
     assert [s.code_root for s in source.subjects] == [None]
+
+
+# ── a blocked result ──────────────────────────────────────────────────────
+
+
+def _cached_as_blocked(room, item_id) -> None:
+    item = next(it for it in room.store.list_items("kai-cto") if it.id == item_id)
+    declared = read_source(item)
+    LiveCache(room.store, "kai-cto").bad(
+        item_id, declared, "blocked", "sandbox_missing", "no srt", room.now
+    )
+
+
+def test_a_stored_blocked_result_is_tried_when_the_room_starts(room):
+    item_id = room.pin()
+    _cached_as_blocked(room, item_id)
+
+    assert room.live.tick() == 1
+    room.settle()
+    assert room.cached()[item_id].status == "ok"
+
+
+def test_a_sticker_that_stays_blocked_waits_for_its_interval(room, monkeypatch):
+    def refused(subject, args):
+        raise RunRefused("sandbox_missing", "no srt")
+
+    monkeypatch.setitem(BUILTINS, "fake", Builtin("fake", "Fake", "fake", "15m", refused))
+    item_id = room.pin()
+    _cached_as_blocked(room, item_id)
+    assert room.live.tick() == 1
+    room.settle()
+
+    for _ in range(3):
+        assert room.live.tick() == 0
+    room.now += timedelta(minutes=15)
+    assert room.live.tick() == 1

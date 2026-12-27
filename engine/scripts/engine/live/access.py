@@ -8,6 +8,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import threading
+from pathlib import Path
 from typing import Any
 
 from engine.live.builtins import BUILTINS, Subject
@@ -35,16 +36,16 @@ class Shown:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._seen: dict[tuple[str, str, str], tuple[str, Needs]] = {}
+        self._seen: dict[tuple[str, ...], tuple[str, Needs]] = {}
 
-    def keep(self, key: tuple[str, str, str], text: str, needs: Needs) -> None:
+    def keep(self, key: tuple[str, ...], text: str, needs: Needs) -> None:
         with self._lock:
             self._seen.pop(key, None)
             self._seen[key] = (text, needs)
             while len(self._seen) > _SHOWN_MAX:
                 del self._seen[next(iter(self._seen))]
 
-    def get(self, key: tuple[str, str, str]) -> tuple[str, Needs] | None:
+    def get(self, key: tuple[str, ...]) -> tuple[str, Needs] | None:
         with self._lock:
             return self._seen.get(key)
 
@@ -102,8 +103,8 @@ def describe(subject: Subject, source: Source, shown: Shown, since: str = "") ->
     reads = _reads(subject, source.needs)
     sha256 = hashlib.sha256(data).hexdigest()
     book = GrantBook()
-    grant = book.last(subject.project_id, source.file)
-    at = (subject.project_id, source.file)
+    grant = book.last(subject.project_id, subject.data_root, source.file)
+    at = (subject.project_id, str(subject.data_root), source.file)
     base = shown.get((*at, since)) if since else None
     compared = "shown" if base else "grant" if grant else None
     if base is None and grant:
@@ -116,7 +117,9 @@ def describe(subject: Subject, source: Source, shown: Shown, since: str = "") ->
         "sha256": sha256,
         "needs": source.needs.model_dump(mode="json"),
         "reads": reads,
-        "granted": book.allows(subject.project_id, source.file, sha256, source.needs),
+        "granted": book.allows(
+            subject.project_id, subject.data_root, source.file, sha256, source.needs
+        ),
         "had_grant": grant is not None,
         "compared": compared,
         "changed": _diff(base[0], text) if base else None,
@@ -136,6 +139,7 @@ def allow(subject: Subject, source: Source, sha256: str, needs: Needs) -> str:
     GrantBook().give(
         Grant(
             project_id=subject.project_id,
+            data_root=str(Path(subject.data_root).resolve()),
             file=source.file,
             sha256=sha256,
             needs=source.needs,

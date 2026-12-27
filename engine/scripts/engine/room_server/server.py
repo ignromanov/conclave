@@ -599,7 +599,7 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
         except access.AccessRefused as exc:
             project = r.project.project_id
             file = self.server.refresher.script_file(project, r.key, r.rest[1])
-            if file is None or GrantBook().last(project, file) is None:
+            if file is None or GrantBook().last(project, r.project.data_root, file) is None:
                 raise
             return access.unshown(file, exc)
 
@@ -633,7 +633,7 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
         if file != shown:
             raise access.AccessRefused(409, "source_changed", "the sticker now runs another script")
         try:
-            GrantBook().revoke(project, file)
+            GrantBook().revoke(project, r.project.data_root, file)
         except BoardDamagedError as exc:
             raise access.AccessRefused(500, "grants_damaged", str(exc)) from None
         self.server.refresher.access_changed(project, file, withdrawn=True)

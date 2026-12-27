@@ -152,6 +152,11 @@ class RoomRegistry:
     def _save_unlocked(self, data: RegistryData) -> None:
         atomic_write_json(self.path, data.model_dump(mode="json"))
 
+    def all_projects(self) -> list[ProjectEntry]:
+        """For a caller that must not take a registry it cannot read for an empty one: raises
+        `BoardDamagedError` or `OSError`. A registry that was never written holds no project."""
+        return self._load_unlocked().projects
+
     def load(self) -> RegistryData:
         """For readers: a damaged registry reads as empty, and an open session is as fresh as its
         transcript.

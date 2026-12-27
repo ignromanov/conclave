@@ -22,6 +22,7 @@ from engine.live.builtins import BUILTINS, Subject
 from engine.live.sandbox import Access, RunRefused, run_sandboxed
 from engine.live.sandbox_probe import SCRATCH
 from enginelib.board.duration import format_iso
+from enginelib.board.files import BoardDamagedError
 from enginelib.board.grants import GrantBook, check_needs
 from enginelib.board.live import (
     Needs,
@@ -35,6 +36,7 @@ from enginelib.board.live import (
 )
 from enginelib.board.live_cache import LiveCache, LiveEntry, source_key
 from enginelib.board.models import BoardItem
+from enginelib.board.registry import RoomRegistry, code_root_of
 from enginelib.board.store import BoardStore
 from enginelib.board.validators import check_no_secrets
 
@@ -223,13 +225,38 @@ def _checked_output(output: str, forms: set[str]) -> Result:
     return result
 
 
-def _run_copy(source: ScriptSource, data: bytes, access: Access, avoid: tuple[Path, ...]) -> str:
+def _room_roots() -> tuple[Path, ...]:
+    """The DATA and CODE roots of every project the room knows, which a script is to see nothing
+    of. Read for each run, so a project registered later counts from the next one."""
+    registry = RoomRegistry()
+    try:
+        roots: list[Path] = []
+        for entry in registry.all_projects():
+            data_root = Path(entry.data_root)
+            code_root = code_root_of(data_root, entry.code_root)
+            roots += [data_root, *([code_root] if code_root else [])]
+    except (BoardDamagedError, OSError) as exc:
+        raise RunRefused(
+            "registry",
+            f"cannot tell which folders to hide: {registry.path} cannot be read "
+            f"({type(exc).__name__})",
+        ) from None
+    return tuple(dict.fromkeys(roots))
+
+
+def _run_copy(
+    source: ScriptSource,
+    data: bytes,
+    access: Access,
+    avoid: tuple[Path, ...],
+    others: tuple[Path, ...],
+) -> str:
     """Run a private copy of the bytes that were checked, from a folder of its own."""
     with tempfile.TemporaryDirectory(dir=SCRATCH, prefix="conclave-script-") as folder:
         copy = Path(folder) / source.file.partition("/")[2]
         with open(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
             handle.write(data)
-        return run_sandboxed(copy, access, cwd=copy.parent, avoid=avoid)
+        return run_sandboxed(copy, access, cwd=copy.parent, avoid=avoid, others=others)
 
 
 def _run_script(subject: Subject, source: ScriptSource) -> Result:
@@ -248,7 +275,7 @@ def _run_script(subject: Subject, source: ScriptSource) -> Result:
         except ValueError as exc:
             raise RunRefused("bad_source", str(exc)) from None
         sha256 = hashlib.sha256(data).hexdigest()
-        if not GrantBook().allows(subject.project_id, source.file, sha256, needs):
+        if not GrantBook().allows(subject.project_id, data_root, source.file, sha256, needs):
             raise RunRefused("needs_grant", "the operator has not allowed what this script asks for")
         read, network = read_paths(subject, needs), tuple(needs.network)
         given = _secrets(needs.secrets)
@@ -256,8 +283,10 @@ def _run_script(subject: Subject, source: ScriptSource) -> Result:
     if code_root:
         env["CONCLAVE_CODE"] = str(code_root)
     forms = _forms(given.values())
+    others = _room_roots()
     try:
-        output = _run_copy(source, data, Access(read=read, network=network, env=env), project)
+        access = Access(read=read, network=network, env=env)
+        output = _run_copy(source, data, access, project, others)
         return _checked_output(output, forms)
     except SecretPrinted:
         raise
@@ -330,11 +359,14 @@ def run_item(
     now: datetime,
     *,
     still_there: Callable[[], bool] | None = None,
+    keep_blocked: bool = True,
 ) -> LiveEntry:
     """Run the item's source and keep what came of it. Never raises.
 
-    `still_there` is asked after the run: when it says no, nothing is written. The cache takes
-    the board's lock, so the caller must not hold it.
+    `still_there` is asked after the run: when it says no, nothing is written. Without
+    `keep_blocked` a run that may not start is not stored either: it can be true of the caller's
+    shell alone, and the cache is the room's. The cache takes the board's lock, so the caller must
+    not hold it.
     """
     try:
         source = read_source(item)
@@ -369,6 +401,8 @@ def run_item(
         return _unstored(now, "failed", "check", said, source)
     if not there:
         return _unstored(now, "blocked", "discarded", "removed or changed while it ran", source)
+    if status == "blocked" and result is None and not keep_blocked:
+        return _unstored(now, "blocked", code, reason, source)
     try:
         cache = LiveCache(store, key)
         if result is not None and not reason:

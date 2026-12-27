@@ -107,7 +107,13 @@ def _script_card(args: Any, subject: Subject) -> tuple[str, str, dict[str, Any]]
         read_paths(subject, source.needs)
     except RunRefused as exc:
         raise ValueError(exc.detail) from None
-    return args.title, f"Script {source.file}", source.model_dump(mode="json")
+    # The first line is all an engine that knows no data stickers shows, so it says what the
+    # card shows; the file is named after it.
+    body = (
+        f"{args.title}: refreshed every {source.every} by a script of {subject.advisor}.\n"
+        f"Script {source.file}"
+    )
+    return args.title, body, source.model_dump(mode="json")
 
 
 def _add(args: Any) -> int:
@@ -155,9 +161,8 @@ def _run(args: Any) -> int:
     source = read_source(item)
     if source is None:
         raise ValueError(f"{item.id} is not a data sticker")
-    entry = run_item(
-        t.store, t.key, item, subject_for(t.store.data_root, t.key), utc_now()
-    )
+    subject = subject_for(t.store.data_root, t.key)
+    entry = run_item(t.store, t.key, item, subject, utc_now(), keep_blocked=False)
     if entry.status != "ok" or entry.result is None:
         print(f"{entry.status}: {entry.reason}")
         if isinstance(source, ScriptSource) and entry.reason_code == "needs_grant":

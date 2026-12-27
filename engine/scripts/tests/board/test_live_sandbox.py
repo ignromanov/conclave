@@ -23,8 +23,11 @@ import pytest
 
 from engine.cmd import room
 from engine.live import sandbox, sandbox_probe
-from engine.live.runner import RunRefused
+from engine.live.builtins import Subject
+from engine.live.runner import RunRefused, run_source
 from engine.live.sandbox import SRT_VERSION, Access, build_settings, run_sandboxed
+from enginelib.board.live import ScriptSource
+from enginelib.board.registry import RoomRegistry
 
 needs_srt = pytest.mark.skipif(
     shutil.which("srt") is None,
@@ -557,8 +560,10 @@ def test_sandbox_check_names_each_property_that_fails(
                  "the home folder is not readable",
                  "nothing can be written to the project or the home folder",
                  "a local server cannot be reached",
-                 "the environment of other processes stays out"):
+                 "the environment of other processes stays out",
+                 "nothing outlives the time limit"):
         assert f"FAILED  {line}" in done.stdout
+    assert not running("conclave-orphan-")
     assert "Traceback" not in done.stderr
 
 
@@ -1242,3 +1247,163 @@ def test_a_read_path_that_now_leads_elsewhere_is_refused(project: Path, tmp_path
     with pytest.raises(RunRefused, match="link") as caught:
         settings_for(tmp_path, Access(read=(link,)))
     assert caught.value.code == "bad_source"
+
+
+# ── the other projects of the room ────────────────────────────────────────
+
+
+def test_settings_hide_the_other_projects_of_the_room(project: Path, tmp_path: Path) -> None:
+    script = write(tmp_path / "scripts" / "s.py", "")
+    other = tmp_path / "other"
+    write(other / "kept" / "notes.txt", "x")
+    access = Access(read=(project, other / "kept"))
+    settings = build_settings(access, script, tmp_path / "srt", Path(sys.executable), others=(other,))
+    files = settings["filesystem"]
+    assert str(other) in paths_of(files["denyRead"])
+    assert str(other / "kept") in paths_of(files["allowRead"])
+
+
+@pytest.mark.parametrize("root", ["/", "/usr", "{interpreter}", "{library}"])
+def test_a_root_that_holds_the_system_or_the_interpreter_is_not_hidden(
+    project: Path, tmp_path: Path, root: str
+) -> None:
+    interpreter = program(tmp_path / "tools" / "bin" / "node", "")
+    library = write(tmp_path / "libraries" / "lib" / "x.so", "").parent
+    root = root.format(interpreter=tmp_path / "tools", library=tmp_path / "libraries")
+    script = write(tmp_path / "scripts" / "s.py", "")
+    settings = build_settings(
+        Access(read=(project,)), script, tmp_path / "srt", interpreter,
+        libraries=(library,), others=(Path(root),),
+    )
+    assert str(Path(root)) not in paths_of(settings["filesystem"]["denyRead"])
+
+
+@needs_srt
+@pytest.mark.parametrize("registered", [True, False])
+def test_another_project_outside_the_hidden_folders_is_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registered: bool
+) -> None:
+    monkeypatch.setenv("CONCLAVE_ROOM_HOME", str(tmp_path / "room"))
+    data = tmp_path / "mine" / ".conclave"
+    script = write(data / "agent-memory" / "advisors" / "boards" / "scripts" / "kai-cto" / "ci.py",
+                   "")
+    other = tmp_path / "theirs" / ".conclave"
+    write(other / "roster.yaml", "project:\n  name: Theirs\n")
+    secret = write(tmp_path / "theirs" / "notes.txt", "their-note")
+    script.write_text(
+        "import json\n"
+        "def read(path):\n"
+        "    try:\n        return open(path).read()\n"
+        "    except OSError:\n        return 'refused'\n"
+        f"print(json.dumps({{'show': 'list', 'items': [{{'text': read({str(secret)!r})}}]}}))\n",
+        encoding="utf-8",
+    )
+    if registered:
+        RoomRegistry().register_project(other)
+    sandbox.probe()
+    # As for a project in /srv or /opt: no rule about home or temporary folders covers it.
+    monkeypatch.setattr(sandbox, "_HIDDEN", ())
+    subject = Subject(project_id="p", data_root=data, code_root=data.parent, advisor="kai-cto")
+    said = run_source(subject, ScriptSource(type="script", file="kai-cto/ci.py", needs={}))
+    assert said.items[0].text == ("refused" if registered else "their-note")
+
+
+# ── a granted network, in each language ───────────────────────────────────
+
+_HOST = "api.invented.test"
+
+
+class _Parent(BaseHTTPRequestHandler):
+    """A parent proxy that answers for every host, so that no test needs the internet."""
+
+    asked: list[str] = []
+
+    def do_CONNECT(self) -> None:
+        self.asked.append(f"CONNECT {self.path}")
+        self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        self.close_connection = False  # the request comes next, through the tunnel
+
+    def do_GET(self) -> None:
+        self.asked.append(f"GET {self.path}")
+        self.send_response(200)
+        self.send_header("Content-Length", "11")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(b"from-parent")
+        self.close_connection = True
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def parent_proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Parent)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    sandbox.probe()  # with the settings as the product writes them
+    built = sandbox.build_settings
+
+    def chained(*args: object, **kwargs: object) -> dict[str, object]:
+        settings = built(*args, **kwargs)  # type: ignore[arg-type]
+        settings["network"]["parentProxy"] = {"http": url, "https": url}
+        return settings
+
+    monkeypatch.setattr(sandbox, "build_settings", chained)
+    _Parent.asked = []
+    try:
+        yield _Parent.asked
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+_FETCHES = {
+    "urllib.py": "import urllib.request\n"
+                 f"print(urllib.request.urlopen('http://{_HOST}/', timeout=5).read().decode())\n",
+    "curl.sh": f"curl -sS --max-time 5 http://{_HOST}/\n",
+    "fetch.js": f"fetch('http://{_HOST}/').then((r) => r.text()).then(console.log);\n",
+    "http.js": f"require('http').get('http://{_HOST}/', (r) => r.pipe(process.stdout));\n",
+}
+
+
+@needs_srt
+@pytest.mark.parametrize("name", list(_FETCHES))
+def test_a_granted_host_answers_a_script(
+    project: Path, parent_proxy: list[str], name: str
+) -> None:
+    if name == "curl.sh" and shutil.which("curl") is None:
+        pytest.skip("curl is not installed")
+    out = run(project, _FETCHES[name], name=name,
+              access=Access(read=(project,), network=(_HOST,)))
+    assert out.strip() == "from-parent" and parent_proxy
+
+
+@pytest.mark.parametrize("network,said", [((_HOST,), "1"), ((), "unset")])
+def test_node_is_told_of_the_proxy_only_with_a_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, network: tuple[str, ...], said: str
+) -> None:
+    fake_srt(tmp_path, monkeypatch)
+    passed_probe(monkeypatch)
+    script = write(tmp_path / "s.sh", 'echo "${NODE_USE_ENV_PROXY:-unset}"\n')
+    access = Access(read=(), network=network)
+    assert run_sandboxed(script, access, cwd=tmp_path, avoid=()).strip() == said
+
+
+# ── nothing outlives a run ────────────────────────────────────────────────
+
+
+@needs_srt
+def test_a_child_in_a_session_of_its_own_ends_with_a_run_that_is_too_slow(project: Path) -> None:
+    sandbox.probe()
+    body = (
+        "import subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', 'own-session-6121'],\n"
+        "                 start_new_session=True, stdin=subprocess.DEVNULL,\n"
+        "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "time.sleep(30)\n"
+    )
+    with pytest.raises(ValueError, match="2 s"):
+        run(project, body, timeout_s=2)
+    time.sleep(0.5)
+    assert not running("own-session-6121")

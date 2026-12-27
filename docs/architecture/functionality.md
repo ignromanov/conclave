@@ -490,7 +490,9 @@ the hosts it may reach, the secrets it is given and the files of yours it may re
 where each leads), warns that the script can send what it reads to those hosts, and shows the whole
 script with numbered lines, with every character that would not be seen (control, zero-width and direction marks, private-use
 and unassigned ones, unusual spaces) written out as its code, and what changed since you allowed it. **Allow this access** holds for that project, that file, its
-exact contents and that set of needs: change any of them and the sticker asks again. **Withdraw
+exact contents and that set of needs: change any of them and the sticker asks again. It also holds only
+for the project's DATA folder it was given at: a project moved or cloned elsewhere asks again, though it
+carries the same id, and two folders with one id keep a permission each. **Withdraw
 access**, also reached from the opened sticker by **Its access**, blocks it at once; it stays
 possible when the script is gone, is no longer text or asks for nothing. A withdrawal names the script
 the dialog showed: when the sticker runs another by then, nothing is withdrawn and the dialog shows the
@@ -498,6 +500,23 @@ new one. Access is given
 only in the room, on the operator's press; there is no command for it, and an agent must not call
 the room to give it. Permissions are kept in `grants.json` in the room's folder of your home; secret
 values are never stored.
+
+**What a script cannot see:** home folders and temporary files, and the DATA and code folders of every
+project the room has registered, its own included, except what it may read. A project inside a folder
+the script may read is read with it. A folder that holds the system or the interpreter (the disk root,
+`/usr`) is not hidden, since no script would start: what lies there stays readable. A project the room
+has never registered, outside home and temporary folders, is not hidden either; one registered later
+counts from the next run. When the registry cannot be read, no script runs.
+
+**Network from Node:** the only way out of the sandbox is a proxy. Python and `curl` find it by
+themselves; Node's `fetch` and `http`/`https` do only when told, which the engine does
+(`NODE_USE_ENV_PROXY=1`, only for a run with network). Node understands that from 22.21 on the 22
+line and from 24.5 on (`fetch` alone from 24.0). An older Node passes the proxy by, and a `.js` script
+fails there with `getaddrinfo EAI_AGAIN`.
+
+**A blocked sticker** is tried again when the room starts and when its permission changes, and else at
+its interval. `board data run` shows why a run is blocked in the caller's shell and leaves the room's
+stored result as it was.
 
 A script is a UTF-8 text file without NUL bytes, or it is not run. What runs is that text: Python is
 given it by a fixed line rather than the file, so a coding line or an archive in the same file cannot
@@ -510,6 +529,9 @@ nor at any run: write the real path.
 **The sandbox check:** `engine room sandbox-check` makes a throwaway project, tries from inside the
 sandbox to get at what a script must not have, and prints one line per property: `ok`, `FAILED`
 with the reason, or `not checked` where the way to try the property does not work on this system.
+One line, `nothing outlives the time limit`, starts a child in a session of its own and looks for it
+after the run. Linux ends it with the sandbox. macOS has nothing that does, so there the line is
+expected to say `FAILED`, and scripts are refused until the engine can end such a child.
 It exits 1 unless every line says `ok`, and scripts are refused on the same condition. It needs `srt` on `PATH`
 (`npm i -g @anthropic-ai/sandbox-runtime@0.0.84`, Node 22.12 or newer; on Linux also
 `bubblewrap`, `socat` and `ripgrep`).

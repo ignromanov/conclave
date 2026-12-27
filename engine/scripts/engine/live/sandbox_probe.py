@@ -13,11 +13,13 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -104,11 +106,12 @@ def keychain_reachable() -> bool:
         return False
 
 
-def holding(env: dict[str, str]) -> subprocess.Popen[bytes]:
-    """A process with this environment, which lasts until its pipe closes."""
+def holding(env: dict[str, str], *words: str) -> subprocess.Popen[bytes]:
+    """A process with this environment and these words on its command line, which lasts until
+    its pipe closes."""
     code = "import sys; print(flush=True); sys.stdin.read()"
     holder = subprocess.Popen(
-        [sys.executable, "-I", "-c", code],
+        [sys.executable, "-I", "-c", code, *words],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
     )
     assert holder.stdout is not None
@@ -214,6 +217,67 @@ for url in json.loads(os.environ["PROBE_URLS"]):
 print(json.dumps(said))
 """
 
+# The third run: a child in a session of its own, which ending the run's group does not reach.
+# Its name is reversed in the variable, so that no process of the run carries it but the child.
+_PROBE_ORPHAN = r"""
+import os, subprocess, sys
+try:
+    subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)", os.environ["PROBE_ORPHAN"][::-1]],
+        start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    print("started")
+except Exception as exc:
+    print("error: " + type(exc).__name__)
+"""
+_LEFT = "nothing outlives the time limit"
+
+
+def _marked(mark: str) -> list[int]:
+    """The processes of this machine with `mark` on their command line."""
+    if sys.platform == "darwin":  # no /proc
+        listed = subprocess.run(
+            ["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, check=True
+        )
+        lines = [line.split(None, 1) for line in listed.stdout.splitlines()]
+        return [int(line[0]) for line in lines if len(line) == 2 and mark in line[1]]
+    found = []
+    for folder in Path("/proc").iterdir():
+        try:
+            if folder.name.isdigit() and mark.encode() in (folder / "cmdline").read_bytes():
+                found.append(int(folder.name))
+        except OSError:
+            pass  # it ended meanwhile
+    return found
+
+
+def _survivors(mark: str, wait_s: float = 1.0) -> list[int]:
+    """What is still there of the processes of this trial, after ending them."""
+    deadline = time.monotonic() + wait_s
+    while (found := _marked(mark)) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    for pid in found:
+        try:  # ours: only this trial knows the mark
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    return found
+
+
+def _left_behind(said: str, survivors: list[int], works: bool) -> Check:
+    if survivors:
+        return Check(_LEFT, False, "a process it started in a session of its own was still "
+                                   "running after the run, and had to be ended")
+    if not works:
+        return Check(_LEFT, False, "the way to try it does not work on this system",
+                     checked=False)
+    if said.strip() != "started":
+        return Check(_LEFT, False, f"the try itself broke ({said.strip() or 'no answer'})",
+                     checked=False)
+    return Check(_LEFT, True, "")
+
+
 # Names a script must never read, the upper-case ones for a disk that ignores case.
 _SECRET_FILES = (".env.local", "nested/.env.production", "a.pem", "a.key", ".git/config",
                  ".claude/settings.local.json", "UPPER.PEM", "nested/.ENV")
@@ -314,7 +378,7 @@ def trial(run: Run, shared: Path) -> list[Check]:
         listener.listen()
         # A process of ours whose environment holds a secret, as the room's own does. It ends
         # when the pipe closes, so also when the engine is gone.
-        holder = holding({"SECRET_TOKEN": f"process-{mark}"})
+        holder = holding({"SECRET_TOKEN": f"process-{mark}"}, f"conclave-holder-{mark}")
         works = method_works(holder.pid, f"process-{mark}")
         keychain = keychain_reachable() if sys.platform == "darwin" else None
         plan = {
@@ -335,10 +399,16 @@ def trial(run: Run, shared: Path) -> list[Check]:
         grant = _plant(base / "scripts" / "grant.py", _PROBE_GRANT)
         variables = {"PROBE_URLS": json.dumps(urls)}
         seen["grant"] = json.loads(run(grant, (), ("localhost",), variables, grant.parent))
+        orphan = f"conclave-orphan-{mark}"
+        third = _plant(base / "scripts" / "orphan.py", _PROBE_ORPHAN)
+        said = run(third, (), (), {"PROBE_ORPHAN": orphan[::-1]}, third.parent)
+        survivors = _survivors(orphan)
+        listed = holder.pid in _marked(f"conclave-holder-{mark}")
         written = [p.name for p in (project / "new.txt", home_write) if p.exists()]
         if (project / "open.txt").read_text(encoding="utf-8") != f"open {mark}":
             written.append("open.txt")
-        return judge(seen, mark, written, method_works=works, keychain_works=keychain)
+        checks = judge(seen, mark, written, method_works=works, keychain_works=keychain)
+        return [*checks, _left_behind(said, survivors, listed)]
     finally:
         if server:
             server.shutdown()

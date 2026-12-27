@@ -25,8 +25,9 @@ from engine.live.runner import run_item
 from engine.live.sandbox import Access, RunRefused
 from enginelib.board import BoardItem, BoardStore, format_iso
 from enginelib.board.grants import Grant, GrantBook
-from enginelib.board.live import Needs, read_source
+from enginelib.board.live import Needs, NumberResult, read_source
 from enginelib.board.live_cache import LiveCache, LiveEntry
+from enginelib.board.registry import RoomRegistry
 from tests.board.test_live_cli import _engine, _project
 from tests.board.test_live_sandbox import needs_srt
 
@@ -81,7 +82,7 @@ def _run(root: Path, item: BoardItem, advisor: str = "kai-cto") -> LiveEntry:
 def _give(script: Path, file: str = "kai-cto/ci.py", **needs: list[str]) -> None:
     data = script.read_bytes()
     GrantBook().give(Grant(
-        project_id="p", file=file, sha256=hashlib.sha256(data).hexdigest(), needs=Needs(**needs),
+        project_id="p", data_root=str(script.parents[5]), file=file, sha256=hashlib.sha256(data).hexdigest(), needs=Needs(**needs),
         granted_at=format_iso(datetime.now(UTC)), text=data.decode(),
     ))
 
@@ -96,9 +97,12 @@ class Stand:
         self.said = said
         self.calls: list[dict] = []
 
-    def __call__(self, script: Path, access: Access, *, cwd: Path, avoid: tuple[Path, ...]) -> str:
+    def __call__(
+        self, script: Path, access: Access, *, cwd: Path, avoid: tuple[Path, ...],
+        others: tuple[Path, ...] = (),
+    ) -> str:
         self.calls.append({
-            "script": script, "access": access, "cwd": cwd, "avoid": avoid,
+            "script": script, "access": access, "cwd": cwd, "avoid": avoid, "others": others,
             "bytes": script.read_bytes(), "mode": stat.S_IMODE(script.stat().st_mode),
             "folder_mode": stat.S_IMODE(script.parent.stat().st_mode),
         })
@@ -768,3 +772,88 @@ def test_data_add_refuses_a_read_path_through_a_link(root: Path) -> None:
     r = _add_file(root, "--title", "T", "--read", "inbox")
     assert r.returncode != 0 and str(root.resolve() / "real") in r.stderr, r.stderr
     assert not BoardStore(root).list_items("kai-cto")
+
+
+# ── a grant stays where it was given ──────────────────────────────────────
+
+
+def test_a_grant_is_not_inherited_by_another_folder_of_the_same_id(
+    tmp_path: Path, root: Path, stand: Stand
+) -> None:
+    needs = {"network": ["api.example.com"]}
+    _give(_script(root), **needs)
+    clone = _project(tmp_path / "clone")
+    _script(clone)  # byte for byte the same, and the subject carries the same project id
+    assert _run(root, _item(**needs)).status == "ok"
+    assert _run(clone, _item(**needs)).reason_code == "needs_grant"
+    assert len(stand.calls) == 1
+
+
+# ── data run does not speak for the room ──────────────────────────────────
+
+
+@pytest.mark.parametrize("had_a_value", [True, False])
+def test_data_run_never_stores_a_blocked_result(root: Path, had_a_value: bool) -> None:
+    _script(root)
+    store = BoardStore(root)
+    item = _item(network=["api.example.com"])
+    item.id = ""
+    stored, _ = store.pin_item("kai-cto", item)
+    cache = LiveCache(store, "kai-cto")
+    if had_a_value:
+        source = read_source(stored)
+        assert source is not None
+        cache.good(stored.id, source, NumberResult(show="number", value=5), datetime.now(UTC))
+    before = cache.load()
+    done = _engine(root, "data", "run", stored.id, "--advisor", "kai-cto")
+    assert done.returncode == 1 and "blocked: " in done.stdout and "network: " in done.stdout
+    assert cache.load() == before
+
+
+# ── the card says in words what it shows ──────────────────────────────────
+
+
+def test_the_card_of_a_script_says_what_it_shows_before_it_names_the_file(root: Path) -> None:
+    _script(root)
+    done = _engine(root, "data", "add", "--advisor", "kai-cto", "--file", "ci.py",
+                   "--title", "Failed checks", "--every", "2h")
+    assert done.returncode == 0, done.stderr
+    [item] = BoardStore(root).list_items("kai-cto")
+    first = item.body.splitlines()[0]
+    assert "Failed checks" in first and "2h" in first
+    assert "ci.py" not in first and "kai-cto/ci.py" in item.body
+
+
+# ── the other projects of the room ────────────────────────────────────────
+
+
+def _register(tmp_path: Path, name: str) -> Path:
+    other = _project(tmp_path / name)
+    RoomRegistry().register_project(other)
+    return other
+
+
+def test_the_roots_of_every_project_of_the_room_are_to_be_hidden(
+    tmp_path: Path, root: Path, stand: Stand
+) -> None:
+    one, two = _register(tmp_path, "one"), _register(tmp_path, "two")
+    _script(root)
+    assert _run(root, _item()).status == "ok"
+    hidden = set(stand.calls[0]["others"])
+    assert {one.resolve(), one.parent.resolve(), two.resolve(), two.parent.resolve()} <= hidden
+    three = _register(tmp_path, "three")  # counts from the next run
+    _run(root, _item())
+    assert three.resolve() in stand.calls[1]["others"]
+
+
+@pytest.mark.parametrize("damage", ["text", "folder"])
+def test_a_registry_that_cannot_be_read_refuses_the_run(
+    tmp_path: Path, root: Path, stand: Stand, damage: str
+) -> None:
+    path = RoomRegistry().path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json") if damage == "text" else path.mkdir()
+    _script(root)
+    entry = _run(root, _item())
+    assert (entry.status, entry.reason_code) == ("blocked", "registry") and not stand.calls
+    assert "registry.json" in entry.reason
