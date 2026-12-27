@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from engine.cmd import room
-from engine.live import sandbox, sandbox_probe
+from engine.live import leftovers, sandbox, sandbox_probe
 from engine.live.builtins import Subject
 from engine.live.runner import RunRefused, run_source
 from engine.live.sandbox import SRT_VERSION, Access, build_settings, run_sandboxed
@@ -1400,6 +1400,8 @@ def test_node_takes_the_certificates_of_the_system_on_linux(
     fake_srt(tmp_path, monkeypatch)
     passed_probe(monkeypatch)
     monkeypatch.setattr(sandbox.sys, "platform", system)
+    # Linux cannot be asked what a Mac is: the sweep after the run has tests of its own.
+    monkeypatch.setattr(leftovers, "end", lambda mark: leftovers.Report())
     script = write(tmp_path / "s.sh", 'echo "${NODE_USE_SYSTEM_CA:-unset}"\n')
     access = Access(read=(), network=network)
     assert run_sandboxed(script, access, cwd=tmp_path, avoid=()).strip() == said
@@ -1422,3 +1424,18 @@ def test_a_child_in_a_session_of_its_own_ends_with_a_run_that_is_too_slow(projec
         run(project, body, timeout_s=2)
     time.sleep(0.5)
     assert not running("own-session-6121")
+
+
+@needs_srt
+def test_a_child_in_a_session_of_its_own_ends_with_a_run_that_ends_by_itself(project: Path) -> None:
+    sandbox.probe()
+    body = (
+        "import subprocess, sys\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', 'own-session-6122'],\n"
+        "                 start_new_session=True, stdin=subprocess.DEVNULL,\n"
+        "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "print('left')\n"
+    )
+    assert run(project, body) == "left\n"
+    time.sleep(0.5)
+    assert not running("own-session-6122")

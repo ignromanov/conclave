@@ -100,6 +100,8 @@ def _sandbox_check(args: Any) -> int:
             print(f"ok      {check.name}")
         else:
             print(f"{'FAILED' if check.checked else 'not checked'}  {check.name}: {check.why}")
+            if check.seen:
+                print(f"        seen: {check.seen}")
     failed = not all(check.ok for check in checks)
     if failed:
         print("Agent scripts will not run until every line says ok.")

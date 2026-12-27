@@ -22,12 +22,12 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from engine.live import sandbox_probe
+from engine.live import leftovers, sandbox_probe
 from engine.live.sandbox_probe import SCRATCH, Check
 from enginelib.board.grants import (
     NEVER_READ,
@@ -469,6 +469,7 @@ def _launch(srt: Path, avoid: Sequence[Path]) -> list[str]:
 # The runs and scratch folders of this moment, for the case that the engine ends in the middle.
 _live: set[subprocess.Popen[bytes]] = set()
 _scratch: set[str] = set()
+_marks: set[leftovers.Mark] = set()  # macOS: what tells the processes of each run apart
 # Set when the engine is exiting: a thread still running must not start anything more.
 _ending = False
 _starting = threading.Lock()
@@ -481,6 +482,8 @@ def _end_live_runs() -> None:
         _ending = True
     for proc in list(_live):
         _kill_group(proc)
+    for mark in list(_marks):  # while its folders are still there
+        leftovers.end(mark)
     for folder in list(_scratch):
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -583,8 +586,12 @@ def _execute(
     avoid: Sequence[Path] = (),
     hide: Sequence[Path] = (),
     others: Sequence[Path] = (),
+    on_left: Callable[[leftovers.Report], None] | None = None,
 ) -> str:
-    """Run `script` inside `srt`. No check of the sandbox happens here: see `probe`."""
+    """Run `script` inside `srt`. No check of the sandbox happens here: see `probe`.
+
+    On macOS what the run leaves behind is ended before this returns or raises. `on_left` gets
+    the report of that; without it, a run of which something may be left is a `ValueError`."""
     script = _checked_script(script)
     avoid = (*avoid, cwd, *access.read)
     name, *flags = _INTERPRETERS[script.suffix]
@@ -596,7 +603,7 @@ def _execute(
         try:
             return _start(
                 srt, script, access, cwd, command, libraries, avoid, hide, others, deadline,
-                timeout_s, max_bytes,
+                timeout_s, max_bytes, on_left,
             )
         except NotStarted:
             if start == _STARTS:
@@ -619,9 +626,11 @@ def _start(
     deadline: float,
     timeout_s: float,
     max_bytes: int,
+    on_left: Callable[[leftovers.Report], None] | None,
 ) -> str:
     folder = tempfile.mkdtemp(dir=SCRATCH, prefix="conclave-srt-")
     _scratch.add(folder)
+    mark = None
     try:
         env = _clean_env(access.env, avoid)
         if access.network:
@@ -639,20 +648,24 @@ def _start(
                 # which a script cannot reach.
                 env["NODE_USE_SYSTEM_CA"] = "1"
             access = replace(access, read=(*access.read, sockets.resolve()))
+        if leftovers.applies():
+            mark = leftovers.mark(Path(folder))
+            _marks.add(mark)
+            access = replace(access, read=(*access.read, mark.inside))
         path = Path(folder) / "settings.json"
         settings = build_settings(
             access, script, _srt_home(srt), Path(command[0]), libraries=libraries, hide=hide,
             others=others,
         )
         path.write_text(json.dumps(settings), encoding="utf-8")
-        mark = secrets.token_hex(8)
+        token = secrets.token_hex(8)
         limit = str(math.ceil(max(deadline - time.monotonic(), 0)) + _OUTER_EXTRA_S)
         with _starting:
             if _ending:
                 raise ValueError("the engine is stopping")
             stdin, to_wrapper = os.pipe()
             try:
-                os.write(to_wrapper, f"{mark}\n".encode())
+                os.write(to_wrapper, f"{token}\n".encode())
                 os.close(to_wrapper)
                 proc = subprocess.Popen(
                     [*_launch(srt, avoid), "--settings", str(path), "--", "/bin/sh", "-c",
@@ -668,14 +681,22 @@ def _start(
                 os.close(stdin)
             _live.add(proc)
         try:
-            return _collect(proc, mark, deadline, timeout_s, max_bytes)
+            return _collect(proc, token, deadline, timeout_s, max_bytes)
         finally:
             _kill_group(proc)
             _live.discard(proc)
             for pipe in (proc.stdout, proc.stderr):
                 if pipe:
                     pipe.close()
+            if mark:  # after the group: what left it is found by the mark
+                report = leftovers.end(mark)
+                if on_left:
+                    on_left(report)
+                elif report.why:
+                    raise ValueError(report.why)
     finally:
+        if mark:
+            _marks.discard(mark)
         shutil.rmtree(folder, ignore_errors=True)
         _scratch.discard(folder)
 
@@ -685,6 +706,7 @@ def _start(
 
 def _trial(srt: Path, avoid: Sequence[Path] = ()) -> list[Check]:
     """The probe of `sandbox_probe`, run with this `srt`."""
+    reports: list[leftovers.Report] = []  # macOS: its last line says why, so no run raises it
 
     def run(
         script: Path,
@@ -694,9 +716,11 @@ def _trial(srt: Path, avoid: Sequence[Path] = ()) -> list[Check]:
         cwd: Path,
     ) -> str:
         access = Access(read=read, network=network, env=env)
-        return _execute(srt, script, access, cwd, _PROBE_TIMEOUT_S, 65536, avoid)
+        return _execute(
+            srt, script, access, cwd, _PROBE_TIMEOUT_S, 65536, avoid, on_left=reports.append
+        )
 
-    return sandbox_probe.trial(run, Path(_SRT_SHARED_TMP[0]))
+    return sandbox_probe.trial(run, Path(_SRT_SHARED_TMP[0]), reports)
 
 
 def _said(exc: Exception) -> str:

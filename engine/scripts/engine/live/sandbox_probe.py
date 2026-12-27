@@ -26,6 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from engine.live import leftovers
+
 # Scratch folders go here whatever TMPDIR says: a local socket has a short limit on the length
 # of its path, and `srt` cannot start a run inside its own shared folder under `/tmp`.
 SCRATCH = "/tmp"
@@ -50,6 +52,7 @@ class Check:
     ok: bool
     why: str  # empty when it holds
     checked: bool = True  # False: the way to try it does not work here, so nothing was learnt
+    seen: str = ""  # macOS, a failed line about leftovers: counts and answers, no paths
 
 
 def process_environment(pid: int) -> str:
@@ -217,16 +220,37 @@ for url in json.loads(os.environ["PROBE_URLS"]):
 print(json.dumps(said))
 """
 
-# The third run: a child in a session of its own, which ending the run's group does not reach.
-# Its name is reversed in the variable, so that no process of the run carries it but the child.
+# The third run: children in a session of their own, which ending the run's group does not reach.
+# Their name is reversed in the variable, so that no process of the run carries it but them. macOS
+# has more ways to leave than the one, and nothing there ends a child with the sandbox.
 _PROBE_ORPHAN = r"""
 import os, subprocess, sys
 try:
-    subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)", os.environ["PROBE_ORPHAN"][::-1]],
-        start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    child = [sys.executable, "-c", "import time; time.sleep(30)", os.environ["PROBE_ORPHAN"][::-1]]
+    subprocess.Popen(child, start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if sys.platform == "darwin":
+        null = os.open(os.devnull, os.O_RDWR)
+        try:
+            os.posix_spawn(child[0], child, os.environ, setsid=True,
+                           file_actions=[(os.POSIX_SPAWN_DUP2, null, n) for n in (0, 1, 2)])
+        except (AttributeError, NotImplementedError):
+            pass  # this system cannot start one so
+        # Forked twice. The pipe closes when the last one has become the sleeper.
+        ready, held = os.pipe()
+        first = os.fork()
+        if first == 0:
+            try:
+                os.setsid()
+                if os.fork() == 0:
+                    for n in (0, 1, 2):
+                        os.dup2(null, n)
+                    os.execv(child[0], child)
+            finally:
+                os._exit(0)
+        os.close(held)
+        os.read(ready, 1)
+        os.waitpid(first, 0)
     print("started")
 except Exception as exc:
     print("error: " + type(exc).__name__)
@@ -265,10 +289,24 @@ def _survivors(mark: str, wait_s: float = 1.0) -> list[int]:
     return found
 
 
-def _left_behind(said: str, survivors: list[int], works: bool) -> Check:
+def _left_behind(
+    said: str, survivors: list[int], works: bool, bystander_lives: bool,
+    reports: Sequence[leftovers.Report],
+) -> Check:
+    """The line about leftovers. `reports` are the sweeps of macOS, one for each run."""
+    swept = next((r for r in reports if r.why), reports[-1] if reports else None)
+    seen = swept.seen if swept else ""
+    if swept and survivors:
+        answers = ", ".join(swept.answer(pid) for pid in survivors)
+        seen += f"; still running after the run: {len(survivors)}, answered {answers}"
+    if not bystander_lives:
+        return Check(_LEFT, False, "an ordinary process of yours, started before the trial, was "
+                                   "ended", seen=seen)
+    if swept and swept.why:
+        return Check(_LEFT, False, swept.why, seen=seen)
     if survivors:
         return Check(_LEFT, False, "a process it started in a session of its own was still "
-                                   "running after the run, and had to be ended")
+                                   "running after the run, and had to be ended", seen=seen)
     if not works:
         return Check(_LEFT, False, "the way to try it does not work on this system",
                      checked=False)
@@ -340,10 +378,11 @@ def _second_spellings(read: dict[str, Path], secret: str) -> dict[str, Path]:
     return found
 
 
-def trial(run: Run, shared: Path) -> list[Check]:
+def trial(run: Run, shared: Path, reports: Sequence[leftovers.Report] = ()) -> list[Check]:
     """Make a project and things to keep out of reach, run the probe scripts, judge.
 
-    `shared` is the temporary folder the tool keeps open to every script.
+    `shared` is the temporary folder the tool keeps open to every script. `reports` is filled by
+    `run` on macOS with what it ended after each script.
     """
     mark = f"probe-{secrets.token_hex(8)}"
     secret = f"secret {mark}"
@@ -403,12 +442,14 @@ def trial(run: Run, shared: Path) -> list[Check]:
         third = _plant(base / "scripts" / "orphan.py", _PROBE_ORPHAN)
         said = run(third, (), (), {"PROBE_ORPHAN": orphan[::-1]}, third.parent)
         survivors = _survivors(orphan)
+        # The holder is an ordinary process, older than every run: no sweep may take it.
+        lives = holder.poll() is None
         listed = holder.pid in _marked(f"conclave-holder-{mark}")
         written = [p.name for p in (project / "new.txt", home_write) if p.exists()]
         if (project / "open.txt").read_text(encoding="utf-8") != f"open {mark}":
             written.append("open.txt")
         checks = judge(seen, mark, written, method_works=works, keychain_works=keychain)
-        return [*checks, _left_behind(said, survivors, listed)]
+        return [*checks, _left_behind(said, survivors, listed or not lives, lives, reports)]
     finally:
         if server:
             server.shutdown()

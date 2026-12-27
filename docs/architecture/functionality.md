@@ -532,8 +532,11 @@ nor at any run: write the real path.
 sandbox to get at what a script must not have, and prints one line per property: `ok`, `FAILED`
 with the reason, or `not checked` where the way to try the property does not work on this system.
 One line, `nothing outlives the time limit`, starts a child in a session of its own and looks for it
-after the run. Linux ends it with the sandbox. macOS has nothing that does, so there the line is
-expected to say `FAILED`, and scripts are refused until the engine can end such a child.
+after the run. Linux ends it with the sandbox. On macOS the engine ends it: after every run it asks
+the system (`sandbox_check`, private to macOS) which of your processes may read a folder made for that
+run and not the folder beside it, and kills those. Only that run's sandbox answers so. The line also
+starts an ordinary process first, which must survive. If the system cannot be asked, nothing is
+killed, the line is red with a `seen:` line of counts and answers, and scripts are refused.
 It exits 1 unless every line says `ok`, and scripts are refused on the same condition. It needs `srt` on `PATH`
 (`npm i -g @anthropic-ai/sandbox-runtime@0.0.84`, Node 22.12 or newer; on Linux also
 `bubblewrap`, `socat` and `ripgrep`).
