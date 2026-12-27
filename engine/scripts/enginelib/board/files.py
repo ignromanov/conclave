@@ -6,6 +6,7 @@ exists and does not parse or validate is a `BoardDamagedError`, and its bytes st
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -85,11 +86,13 @@ def atomic_write_text(target: Path, content: str, *, durable: bool = False) -> N
             pass
         raise
     if durable:  # the new name is kept by the folder
-        folder = os.open(target.parent, os.O_RDONLY)
-        try:
-            os.fsync(folder)
-        finally:
-            os.close(folder)
+        # The change is made by now, so a failure here must not report it as not made.
+        with contextlib.suppress(OSError):
+            folder = os.open(target.parent, os.O_RDONLY)
+            try:
+                os.fsync(folder)
+            finally:
+                os.close(folder)
 
 
 def atomic_write_json(target: Path, payload: dict[str, Any], *, durable: bool = False) -> None:

@@ -7,10 +7,20 @@ from typing import Any
 
 from engine.cmd.board import _board_args, _target, _warn
 from engine.live.builtins import BUILTINS, Subject
-from engine.live.runner import run_item
+from engine.live.runner import read_script, run_item
+from engine.live.sandbox import RunRefused
 from engine.live.suggest import ROLE_IDEAS, STARTER
 from enginelib.board import BoardItem, format_iso, utc_now
-from enginelib.board.live import every_seconds, parse_json_result, read_source, result_text
+from enginelib.board.files import validated
+from enginelib.board.grants import check_needs
+from enginelib.board.live import (
+    ScriptSource,
+    every_seconds,
+    parse_json_result,
+    plain_text,
+    read_source,
+    result_text,
+)
 from enginelib.board.registry import (
     RoomRegistry,
     code_root_of,
@@ -60,27 +70,60 @@ def _suggest(args: Any) -> int:
     return 0
 
 
-def _add(args: Any) -> int:
-    t = _target(args, "data-add")
+def _builtin_card(args: Any) -> tuple[str, str, dict[str, Any]]:
+    """Title, body and source of a sticker of a built-in."""
+    if args.network or args.secret or args.read:
+        raise ValueError("--network, --secret and --read go with --file only")
     builtin = BUILTINS.get(args.builtin)
     if builtin is None:
         raise ValueError(f"no built-in {args.builtin!r} (there are: {', '.join(BUILTINS)})")
     if args.every and every_seconds(args.every) < every_seconds(builtin.min_every):
         raise ValueError(f"{builtin.name} runs at most every {builtin.min_every}: {args.every} is too short")
+    source: dict[str, Any] = {
+        "type": "builtin",
+        "name": builtin.name,
+        "args": {},
+        "every": args.every or builtin.every,
+    }
+    return args.title or builtin.title, builtin.about, source
+
+
+def _script_card(args: Any, subject: Subject) -> tuple[str, str, dict[str, Any]]:
+    """Title, body and source of a sticker of a script in the advisor's scripts folder."""
+    if not args.title:
+        raise ValueError("--title is required with --file")
+    source = validated(
+        ScriptSource,
+        {
+            "type": "script",
+            "file": f"{subject.advisor}/{args.file}",
+            "every": args.every or "15m",
+            "needs": {"network": args.network, "secrets": args.secret, "read": args.read},
+        },
+    )
+    check_needs(source.needs)
+    try:
+        read_script(subject, source)
+    except RunRefused as exc:
+        raise ValueError(exc.detail) from None
+    return args.title, f"Script {source.file}", source.model_dump(mode="json")
+
+
+def _add(args: Any) -> int:
+    t = _target(args, "data-add")
+    if args.file is None:
+        title, body, source = _builtin_card(args)
+    else:
+        title, body, source = _script_card(args, subject_for(t.store.data_root, t.key))
     now = format_iso(utc_now())
     item = BoardItem(
         id="",
         scope="permanent",
         kind="card",
         session_id=os.environ.get("CLAUDE_CODE_SESSION_ID") or None,
-        title=args.title or builtin.title,
-        body=builtin.about,
-        source={
-            "type": "builtin",
-            "name": builtin.name,
-            "args": {},
-            "every": args.every or builtin.every,
-        },
+        title=title,
+        body=body,
+        source=source,
         created_at=now,
         updated_at=now,
     )
@@ -90,18 +133,34 @@ def _add(args: Any) -> int:
     return 0
 
 
+def _print_needs(source: ScriptSource) -> None:
+    """What the script asks for. The names come from a file in git, so they are data."""
+    print("It asks for:")
+    for label, names in (
+        ("network", source.needs.network),
+        ("secrets", source.needs.secrets),
+        ("read", source.needs.read),
+    ):
+        if names:
+            print(f"  {label}: {', '.join(map(plain_text, names))}")
+    print("The operator allows it in the room; there is no command for it.")
+
+
 def _run(args: Any) -> int:
     t = _target(args, "data-run")
     item = next((it for it in t.store.list_items(t.key) if it.id == args.item_id), None)
     if item is None:
         raise ValueError(f"item not found: {args.item_id}")
-    if read_source(item) is None:
+    source = read_source(item)
+    if source is None:
         raise ValueError(f"{item.id} is not a data sticker")
     entry = run_item(
         t.store, t.key, item, subject_for(t.store.data_root, t.key), utc_now()
     )
     if entry.status != "ok" or entry.result is None:
         print(f"{entry.status}: {entry.reason}")
+        if isinstance(source, ScriptSource) and entry.reason_code == "needs_grant":
+            _print_needs(source)
         return 1
     print(result_text(parse_json_result(entry.result)))
     return 0
@@ -120,8 +179,16 @@ def register(vsub: Any) -> None:
 
     ad = dsub.add_parser("add", help="Hang a data sticker on your board.")
     _board_args(ad, project=False)
-    ad.add_argument("--builtin", required=True, help="A name from `data list`.")
-    ad.add_argument("--title", default="")
+    what = ad.add_mutually_exclusive_group(required=True)
+    what.add_argument("--builtin", help="A name from `data list`.")
+    what.add_argument("--file", help="A .py, .sh or .js file of your scripts folder.")
+    ad.add_argument("--title", default="", help="Required with --file.")
+    for flag, about in (
+        ("--network", "A host the script needs to reach."),
+        ("--secret", "A variable of the environment the script needs."),
+        ("--read", "A path the script needs, relative ones from the data folder."),
+    ):
+        ad.add_argument(flag, action="append", default=[], metavar="NAME", help=about)
     ad.add_argument("--every", default="", help="1m to 24h, like 15m or 2h.")
     ad.set_defaults(func=_add)
 

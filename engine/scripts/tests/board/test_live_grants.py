@@ -202,6 +202,21 @@ def test_a_change_is_on_the_disk_before_it_is_reported(book, home, monkeypatch):
     assert done == ["replace"]
 
 
+def test_a_folder_that_will_not_sync_does_not_unmake_a_change(book, home, monkeypatch):
+    fsync = os.fsync
+
+    def failing(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError("invented")
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", failing)
+    book.give(_grant())
+    assert book.last("prj_1", "sage-cto/ci.py") is not None
+    assert book.revoke("prj_1", "sage-cto/ci.py")
+    assert book.last("prj_1", "sage-cto/ci.py") is None
+
+
 def _entry(**changed) -> dict:
     return {**_grant().model_dump(mode="json"), **changed}
 

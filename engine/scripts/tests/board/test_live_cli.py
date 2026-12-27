@@ -261,25 +261,6 @@ def test_any_exception_of_a_run_is_a_failed_entry(
     assert entry.reason and "\n" not in entry.reason
 
 
-def test_a_script_source_is_blocked_until_there_is_a_sandbox(tmp_path: Path) -> None:
-    store = BoardStore(_project(tmp_path))
-    now = format_iso(datetime.now(UTC))
-    item = BoardItem(
-        id="itm_s",
-        scope="permanent",
-        kind="card",
-        source={"type": "script", "file": "kai-cto/ci.py", "needs": {}},
-        created_at=now,
-        updated_at=now,
-    )
-    with pytest.raises(runner.RunRefused) as refused:
-        runner.run_source(_subject(store.data_root), read_source(item))
-    assert refused.value.code == "sandbox_missing"
-    entry = runner.run_item(store, "kai-cto", item, _subject(store.data_root), datetime.now(UTC))
-    assert (entry.status, entry.reason_code, entry.failures) == ("blocked", "sandbox_missing", 0)
-    assert "needs the sandbox, which this version does not have yet" in entry.reason
-
-
 @pytest.mark.parametrize("source", [{"type": "builtin", "name": "nope"}, {"type": "?"}])
 def test_an_unknown_or_unreadable_source_is_blocked(tmp_path: Path, source: dict) -> None:
     store = BoardStore(_project(tmp_path))

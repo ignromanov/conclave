@@ -1,4 +1,4 @@
-// Starts a run on macOS in place of the `srt` command, with two rules more in its profile.
+// Starts a run on macOS in place of the `srt` command, with three rules more in its profile.
 //
 // srt 0.0.84 lets a script on macOS read the environment of other processes of the same user
 // (sysctl kern.procargs2) and ask the keychain services, and has no setting against either. It

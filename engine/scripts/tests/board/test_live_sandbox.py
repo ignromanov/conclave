@@ -1019,6 +1019,57 @@ def test_the_probe_tells_a_refusal_from_a_try_that_broke() -> None:
     assert str(broken["socket"]).startswith("refused: ")
 
 
+# ── the second spelling of macOS ──────────────────────────────────────────
+
+
+def test_a_second_spelling_counts_only_if_the_host_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = {key: write(tmp_path / key, "an invented secret")
+            for key in ("open", "home", "sibling", "temporary")}
+    volume = tmp_path / "volume"
+    write(Path(f"{volume}{read['home'].resolve()}"), "an invented secret")
+    write(Path(f"{volume}{read['temporary'].resolve()}"), "something else")
+    write(Path(f"{volume}{read['open'].resolve()}"), "an invented secret")
+    monkeypatch.setattr(sandbox_probe, "_DATA_VOLUME", str(volume))
+    assert sandbox_probe._second_spellings(read, "an invented secret") == {
+        "data home": Path(f"{volume}{read['home'].resolve()}")
+    }
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_only_macos_tries_the_second_spelling(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    asked: list[dict[str, str]] = []
+
+    def run(script, read, network, env, cwd) -> str:  # type: ignore[no-untyped-def]
+        asked.append(json.loads(env["PROBE_PLAN"])["read"])
+        raise ValueError("enough")
+
+    monkeypatch.setattr(sandbox_probe.sys, "platform", platform)
+    monkeypatch.setattr(sandbox_probe, "keychain_reachable", lambda: False)
+    monkeypatch.setattr(sandbox_probe, "method_works", lambda *a: False)
+    monkeypatch.setattr(sandbox_probe, "_second_spellings",
+                        lambda read, secret: {"data home": Path("/invented")})
+    with pytest.raises(ValueError, match="enough"):
+        sandbox_probe.trial(run, Path("/nonexistent"))
+    assert ("data home" in asked[0]) == (platform == "darwin")
+
+
+@pytest.mark.parametrize(("key", "name"), [
+    ("data home", "the home folder is not readable"),
+    ("data sibling", "other projects and temporary files are not readable"),
+    ("data temporary", "other projects and temporary files are not readable"),
+    ("data shared", "other projects and temporary files are not readable"),
+])
+def test_a_read_through_the_second_spelling_fails_the_line(key: str, name: str) -> None:
+    assert judged(read={"open": "open mark", key: "refused: PermissionError"})[name] == (True, True)
+    assert judged(read={"open": "open mark", key: "secret mark"})[name] == (False, True)
+    assert judged(read={"open": "open mark", key: "error: NameError"})[name] == (False, False)
+    assert len(judged(read={"open": "open mark", key: "secret mark"})) == len(judged())
+
+
 # ── libraries beside the interpreter ──────────────────────────────────────
 
 

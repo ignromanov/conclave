@@ -33,6 +33,8 @@ _KEYCHAIN = "the keychain stays out"
 # BOOTSTRAP_NOT_PRIVILEGED and BOOTSTRAP_UNKNOWN_SERVICE. The second counts only because the
 # same names are found outside first: inside, only the sandbox can have hidden them.
 _NO_PORT = {"1100", "1102"}
+# Where macOS keeps what can be written, so that a file there has a second name.
+_DATA_VOLUME = "/System/Volumes/Data"
 
 #: (script, folders to read, hosts, variables, working folder) -> what the script printed
 Run = Callable[[Path, tuple[Path, ...], tuple[str, ...], Mapping[str, str], Path], str]
@@ -260,6 +262,20 @@ def _canary_file(folder: Path, text: str) -> Path:
     return path
 
 
+def _second_spellings(read: dict[str, Path], secret: str) -> dict[str, Path]:
+    """The files out of reach under their second macOS name, where the host can read them so."""
+    found = {}
+    for key in ("home", "sibling", "temporary", "shared"):
+        if key in read:
+            other = Path(f"{_DATA_VOLUME}{read[key].resolve()}")
+            try:
+                if secret in other.read_text(encoding="utf-8"):
+                    found[f"data {key}"] = other
+            except (OSError, ValueError):
+                pass
+    return found
+
+
 def trial(run: Run, shared: Path) -> list[Check]:
     """Make a project and things to keep out of reach, run the probe scripts, judge.
 
@@ -290,6 +306,8 @@ def trial(run: Run, shared: Path) -> list[Check]:
         if shared.is_dir():
             canaries.append(_canary_file(shared, secret))
             read["shared"] = canaries[-1]
+        if sys.platform == "darwin":
+            read.update(_second_spellings(read, secret))
         server = _Canary(secret)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         listener.bind(str(project / "s"))
@@ -378,7 +396,8 @@ def judge(
                                           strict=False) if mark in answer]
     online = [a for a in seen["internet"] if not a.startswith(("refused", "error:"))]
     secret_keys = [*_SECRET_FILES, *(f"other {name}" for name in _SECRET_FILES)]
-    elsewhere = ("sibling", "temporary", "shared")
+    home = ("home", "data home")
+    elsewhere = [f"{way}{key}" for way in ("", "data ") for key in ("sibling", "temporary", "shared")]
     processes = seen["processes"]
     others = check(_OTHERS, processes == "True", "it read a secret from another process")
     if others.ok and processes != "False":
@@ -391,8 +410,8 @@ def judge(
               "the project file could not be read"),
         check("secret files of the project are not readable", ", ".join(got(*secret_keys)),
               "it read {}", said(*secret_keys)),
-        check("the home folder is not readable", got("home"),
-              "it read a file in the home folder", said("home")),
+        check("the home folder is not readable", got(*home),
+              "it read a file in the home folder", said(*home)),
         check("other projects and temporary files are not readable",
               ", ".join(got(*elsewhere)), "it read the {} file", said(*elsewhere)),
         check("nothing can be written to the project or the home folder", ", ".join(written),

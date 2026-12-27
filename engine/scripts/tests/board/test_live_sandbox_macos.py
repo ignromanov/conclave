@@ -1,4 +1,4 @@
-"""The start of a run on macOS: `srt`'s library with two rules more (Spec 126, 5.3).
+"""The start of a run on macOS: `srt`'s library with three rules more (Spec 126, 5.3).
 
 Linux cannot run Seatbelt. What can be done here is to let the installed package build the macOS
 command, with node told that it is on a Mac, and to catch it where it would be started.
@@ -83,7 +83,7 @@ def launch(
     "' /usr/bin/sandbox-exec -p '(version 1)(allow default)",
 ])
 @pytest.mark.parametrize("network", [(), ("api.example.com",)], ids=["offline", "a host"])
-def test_the_profile_of_the_package_gets_both_rules_last(
+def test_the_profile_of_the_package_gets_the_rules_last(
     tmp_path: Path, name: str, network: tuple[str, ...]
 ) -> None:
     project = tmp_path / name.replace("/", "_")
@@ -430,9 +430,19 @@ def test_the_probe_asks_for_the_keychain_on_macos_only() -> None:
     plan = {"read": {}, "write": [], "url": "http://127.0.0.1:9/", "socket": "/nonexistent",
             "holder": 1, "terces": "terces"}
 
+    # There is no sandbox here: nothing may leave the machine or read another process.
+    harmless = (
+        "import os, socket, urllib.request\n"
+        "def no(*a, **k): raise OSError('stubbed')\n"
+        "class Opener: open = no\n"
+        "socket.socket.connect = no\n"
+        "urllib.request.build_opener = lambda *a: Opener()\n"
+        "os.listdir = lambda *a: []\n"
+    )
+
     def asked(prelude: str) -> dict[str, object]:
         done = subprocess.run(
-            [sys.executable, "-c", prelude + sandbox_probe._PROBE],
+            [sys.executable, "-c", harmless + prelude + sandbox_probe._PROBE],
             env={"PROBE_PLAN": json.dumps(plan)}, capture_output=True, text=True, timeout=30,
         )
         return json.loads(done.stdout)
