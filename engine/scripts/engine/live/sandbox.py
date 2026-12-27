@@ -29,7 +29,14 @@ from typing import Any
 
 from engine.live import sandbox_probe
 from engine.live.sandbox_probe import SCRATCH, Check
-from enginelib.board.registry import room_home
+from enginelib.board.grants import (
+    NEVER_READ,
+    STEERING,
+    STEERING_PREFIXES,
+    never_read_name,
+    private_roots,
+    second_spelling,
+)
 
 SRT_VERSION = "0.0.84"
 _PACKAGE = "@anthropic-ai/sandbox-runtime"
@@ -63,14 +70,8 @@ def _any_case(pattern: str) -> str:
     return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in pattern)
 
 
-# Denied inside every folder a script may read. `.git/config` can hold a token in a remote URL.
-_NEVER_READ = tuple(map(_any_case, (
-    "**/.env*", "**/*.pem", "**/*.key", "**/.git/config", "**/.claude/settings*.json"
-)))
-_PRIVATE_IN_HOME = (".ssh", ".claude", ".config", ".aws")
-# Variables that change what `srt`, its shell or the loader do, so no caller may set them.
-_STEERING = ("PATH", "HOME", "LANG", "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "TMPDIR")
-_STEERING_PREFIXES = ("LD_", "DYLD_", "NODE_", "SRT_", "BASH_FUNC_", "CLAUDE_")
+# Denied inside every folder a script may read.
+_NEVER_READ = tuple(map(_any_case, NEVER_READ))
 _STDERR_KEPT = 4096
 _PROBE_TIMEOUT_S = 20
 _KILL_GRACE_S = 1.0
@@ -153,11 +154,8 @@ def _hidden_roots(home: Path) -> list[Path]:
 
 
 def _private_roots(home: Path) -> list[Path]:
-    """Denied by name: the folders that hold keys and settings."""
-    named = [home / name for name in _PRIVATE_IN_HOME] + [room_home()]
-    if claude := os.environ.get("CLAUDE_CONFIG_DIR", "").strip():
-        named.append(Path(claude))
-    return _resolved(named)
+    """Denied by name: the folders and files that hold keys and settings."""
+    return _resolved(private_roots(home))
 
 
 def _around(folder: Path, opened: list[Path]) -> list[Path]:
@@ -178,35 +176,26 @@ def _around(folder: Path, opened: list[Path]) -> list[Path]:
 # ── settings ──────────────────────────────────────────────────────────────
 
 
-def _never_read_name(path: Path) -> bool:
-    parts = [part.casefold() for part in path.parts]
-    name, parent = parts[-1], parts[-2] if len(parts) > 1 else ""
-    return (
-        any(part.startswith(".env") for part in parts)
-        or name.endswith((".pem", ".key"))
-        or (parent == ".git" and name == "config")
-        or (parent == ".claude" and name.startswith("settings") and name.endswith(".json"))
-    )
-
-
 def _readable(asked: tuple[Path, ...], home: Path) -> list[Path]:
     """The folders asked for, resolved; one that would undo a rule of the sandbox is refused."""
     too_wide = [*_hidden_roots(home), home, Path("/")]
     private = _private_roots(home)
-    found = _resolved([Path(p) for p in asked])
+    found = list(dict.fromkeys(Path(p).resolve() for p in asked))
     for path in found:
         why = ""
         if any(root.is_relative_to(path) for root in too_wide):
             why = "it is or holds a home or temporary folder"
         elif any(path.is_relative_to(root) for root in private):
             why = "it is inside a folder of keys or settings"
-        elif _never_read_name(path):
+        elif never_read_name(path):
             why = "files with this name are never readable"
         elif set("*?[]") & set(str(path)):
             why = "its name holds a wildcard character"
+        elif second_spelling(path):
+            why = "it is a second spelling of the disk, or holds one"
         if why:
             raise RunRefused("bad_source", f"cannot give read access to {path}: {why}")
-    return found
+    return _resolved(found)
 
 
 def _too_shared(folder: Path, home: Path) -> bool:
@@ -226,7 +215,7 @@ def build_settings(
 ) -> dict[str, Any]:
     """The settings file of one run. Raises `RunRefused` for an access that cannot be given."""
     for name in access.env:
-        if name in _STEERING or name.startswith(_STEERING_PREFIXES):
+        if name in STEERING or name.startswith(STEERING_PREFIXES):
             raise RunRefused("bad_source", f"the variable {name} cannot be given to a script")
     home = Path.home().resolve()
     if home == Path(home.anchor):
@@ -502,7 +491,7 @@ def _checked_script(script: Path) -> Path:
     why = ""
     if real != path.parent.parent.resolve() / path.parent.name / path.name:
         why = "it or its folder is a link"
-    elif _never_read_name(real):
+    elif never_read_name(real):
         why = "files with this name are never readable"
     elif any(real.is_relative_to(root) for root in _private_roots(Path.home().resolve())):
         why = "it is inside a folder of keys or settings"

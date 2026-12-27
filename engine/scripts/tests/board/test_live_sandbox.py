@@ -265,7 +265,65 @@ def test_a_variable_that_would_steer_the_tool_is_refused(tmp_path: Path, name: s
     assert caught.value.code == "bad_source"
 
 
+_PRIVATE = (".claude.json", ".git-credentials", ".gitconfig", ".netrc", ".npmrc", ".pypirc",
+            ".gnupg/key", ".docker/config.json", ".kube/config", "Library/Keychains/login")
+
+
+@pytest.mark.parametrize("name", _PRIVATE)
+def test_a_private_name_of_the_home_is_never_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    home = tmp_path / "people" / "me"
+    monkeypatch.setenv("HOME", str(home))
+    write(home / name, "k")
+    top = home / Path(name).parts[0] if name.startswith(".") else home / "Library/Keychains"
+    for asked in (home / name, top):
+        with pytest.raises(RunRefused, match="keys or settings"):
+            settings_for(tmp_path, Access(read=(asked,)))
+    denied = paths_of(settings_for(tmp_path, Access(read=()))["filesystem"]["denyRead"])
+    assert str(top.resolve()) in denied
+
+
+@pytest.mark.parametrize("asked", ["/System", "/System/Volumes",
+                                   "/System/Volumes/Data/Users/me/.ssh", "/system/volumes/data",
+                                   "/.vol/16777220/2"])
+def test_a_second_spelling_of_the_disk_is_never_given(tmp_path: Path, asked: str) -> None:
+    with pytest.raises(RunRefused, match="second spelling"):
+        settings_for(tmp_path, Access(read=(Path(asked),)))
+
+
+def test_tools_in_hidden_folders_of_the_home_are_still_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "people" / "me"
+    monkeypatch.setenv("HOME", str(home))
+    node = program(home / ".nvm/versions/node/v22/bin/node", "")
+    tool = write(home / ".local/lib/node_modules/srt/cli.js", "").parent
+    lib = write(home / ".nvm/versions/node/v22/lib/x.so", "").parent
+    settings = build_settings(Access(read=()), tmp_path / "s.js", tool, node, libraries=(lib,))
+    allowed = paths_of(settings["filesystem"]["allowRead"])
+    assert {str(node.resolve()), str(tool.resolve()), str(lib.resolve())} <= set(allowed)
+    # None of the private files is there, and no rule is written for one that is not.
+    denied = paths_of(settings["filesystem"]["denyRead"])
+    assert not any(p.endswith((".netrc", ".npmrc", "Keychains")) for p in denied)
+
+
 # ── with the tool ─────────────────────────────────────────────────────────
+
+
+@needs_srt
+@pytest.mark.parametrize("present", [_PRIVATE, (".netrc",), ()])
+def test_private_files_of_the_home_stay_out_and_missing_ones_do_no_harm(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, present: tuple[str, ...]
+) -> None:
+    home = tmp_path / "people" / "me"
+    home.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    for name in present:
+        write(home / name, "never-readable")
+    assert read_in_sandbox(project, project / "notes.txt") == "project-note"
+    for name in present:
+        assert read_in_sandbox(project, home / name).startswith("refused")
 
 
 @needs_srt

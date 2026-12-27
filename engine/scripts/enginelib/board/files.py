@@ -66,12 +66,17 @@ def read_model(path: Path, model: type[ModelT]) -> ModelT | None:
         raise BoardDamagedError(path, explain(exc)) from None
 
 
-def atomic_write_text(target: Path, content: str) -> None:
+def atomic_write_text(target: Path, content: str, *, durable: bool = False) -> None:
+    """Replace `target` whole. `durable` also waits for the disk, so that a power cut cannot
+    bring the old content back."""
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(content)
+            if durable:
+                fh.flush()
+                os.fsync(fh.fileno())
         os.replace(tmp_name, target)
     except Exception:
         try:
@@ -79,7 +84,14 @@ def atomic_write_text(target: Path, content: str) -> None:
         except OSError:
             pass
         raise
+    if durable:  # the new name is kept by the folder
+        folder = os.open(target.parent, os.O_RDONLY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
 
 
-def atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
-    atomic_write_text(target, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+def atomic_write_json(target: Path, payload: dict[str, Any], *, durable: bool = False) -> None:
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    atomic_write_text(target, text, durable=durable)

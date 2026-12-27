@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -11,8 +12,8 @@ from pathlib import Path
 import pytest
 
 from engine.live import sandbox
-from enginelib.board.files import BoardDamagedError
-from enginelib.board.grants import Grant, GrantBook, check_needs
+from enginelib.board.files import BoardDamagedError, atomic_write_text
+from enginelib.board.grants import STEERING, STEERING_PREFIXES, Grant, GrantBook, check_needs
 from enginelib.board.live import Needs
 
 SHA = "a" * 64
@@ -177,6 +178,30 @@ def test_the_file_is_private_from_the_start(book, home, monkeypatch):
     assert _file(home).stat().st_mode & 0o777 == 0o600
 
 
+def test_a_change_is_on_the_disk_before_it_is_reported(book, home, monkeypatch):
+    done = []
+    fsync, replace = os.fsync, os.replace
+
+    def synced(fd):
+        done.append("folder" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file")
+        fsync(fd)
+
+    def replaced(source, target):
+        done.append("replace")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "fsync", synced)
+    monkeypatch.setattr(os, "replace", replaced)
+    book.give(_grant())
+    assert done == ["file", "replace", "folder"]
+    done.clear()
+    assert book.revoke("prj_1", "sage-cto/ci.py")
+    assert done == ["file", "replace", "folder"]
+    done.clear()
+    atomic_write_text(home / "other.json", "{}")
+    assert done == ["replace"]
+
+
 def _entry(**changed) -> dict:
     return {**_grant().model_dump(mode="json"), **changed}
 
@@ -233,7 +258,9 @@ from enginelib.board.grants import Grant, GrantBook
 from enginelib.board.live import Needs
 
 who = sys.argv[1]
-for n in range(15):
+print("ready", flush=True)
+sys.stdin.readline()
+for n in range(40):
     GrantBook().revoke("prj_1", f"{who}/old{n}.py")
     GrantBook().give(Grant(project_id="prj_1", file=f"{who}/new{n}.py", sha256="a" * 64,
                            needs=Needs(), granted_at="2026-12-27T10:00:00Z", text=""))
@@ -242,16 +269,28 @@ for n in range(15):
 
 def test_two_processes_lose_nothing(book):
     for who in ("one", "two"):
-        for n in range(15):
+        for n in range(40):
             book.give(_grant(file=f"{who}/old{n}.py", needs=_needs()))
     scripts = str(Path(__file__).resolve().parents[2])
     env = {**os.environ, "PYTHONPATH": scripts}
     running = [
-        subprocess.Popen([sys.executable, "-c", _WRITER, who], env=env) for who in ("one", "two")
+        subprocess.Popen([sys.executable, "-c", _WRITER, who], env=env, text=True,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        for who in ("one", "two")
     ]
-    assert [proc.wait(timeout=60) for proc in running] == [0, 0]
+    try:
+        assert [proc.stdout.readline() for proc in running] == ["ready\n", "ready\n"]
+        for proc in running:  # both are loaded: let them go together
+            proc.stdin.write("go\n")
+            proc.stdin.flush()
+        for proc in running:
+            proc.communicate(timeout=60)
+    finally:
+        for proc in running:
+            proc.kill()
+    assert [proc.returncode for proc in running] == [0, 0]
     for who in ("one", "two"):
-        for n in range(15):
+        for n in range(40):
             assert book.last("prj_1", f"{who}/old{n}.py") is None
             assert book.last("prj_1", f"{who}/new{n}.py") is not None
 
@@ -291,11 +330,14 @@ def test_a_secret_name_that_is_not_one_is_refused(name):
         check_needs(_needs(secrets=[name]))
 
 
-def test_every_variable_the_sandbox_refuses_is_refused_here():
-    names = [*sandbox._STEERING, *(f"{p}X" for p in sandbox._STEERING_PREFIXES)]
-    for name in names:
+def test_every_variable_the_sandbox_refuses_is_refused_here(tmp_path):
+    for name in [*STEERING, *(f"{p}X" for p in STEERING_PREFIXES)]:
         with pytest.raises(ValueError):
             check_needs(_needs(secrets=[name]))
+        with pytest.raises(sandbox.RunRefused, match="cannot be given"):
+            sandbox.build_settings(
+                sandbox.Access(read=(), env={name: "x"}), tmp_path, tmp_path, tmp_path
+            )
 
 
 def test_a_refused_value_is_not_repeated():
@@ -325,8 +367,55 @@ def test_home_and_what_holds_it_are_refused_in_any_case(home):
             check_needs(_needs(read=[str(path)]))
 
 
-def test_a_folder_beside_a_private_one_passes(home):
-    check_needs(_needs(read=["~/.sshx", "~/.configured", str(home) + "x"]))
+def test_a_normal_folder_of_the_home_passes(home):
+    check_needs(_needs(read=["~/Librarian", "~/notes/.github", "~/a.b", str(home) + "x"]))
+
+
+@pytest.mark.parametrize("path", [
+    "~/.claude.json", "~/.git-credentials", "~/.gitconfig", "~/.netrc", "~/.npmrc", "~/.pypirc",
+    "~/.gnupg", "~/.docker/config.json", "~/.kube", "~/.sshx", "~/.anything/below/it",
+    "~/Library", "~/Library/Keychains", "~/library/Cookies", "~/notes/../.netrc",
+])
+def test_hidden_names_of_the_home_and_library_are_refused(path):
+    with pytest.raises(ValueError, match="read"):
+        check_needs(_needs(read=[path]))
+
+
+def test_a_hidden_name_that_is_a_link_is_refused_both_ways(home, tmp_path):
+    dotfiles = home / "dotfiles"
+    dotfiles.mkdir()
+    (dotfiles / "netrc").write_text("invented")
+    (home / ".netrc").symlink_to(dotfiles / "netrc")
+    (home / ".elsewhere").symlink_to(tmp_path)
+    for path in ("~/.netrc", dotfiles, dotfiles / "netrc", "~/.elsewhere/below"):
+        with pytest.raises(ValueError):
+            check_needs(_needs(read=[str(path)]))
+
+
+@pytest.mark.parametrize("path", [
+    "/System", "/System/Volumes", "/System/Volumes/Data", "/System/Volumes/Data/Users/me/.ssh",
+    "/system/volumes/data", "/.vol", "/.vol/16777220/2", "/.VOL/1",
+])
+def test_a_second_spelling_of_the_disk_is_refused(path):
+    with pytest.raises(ValueError, match="read"):
+        check_needs(_needs(read=[path]))
+
+
+def test_a_folder_beside_the_second_spellings_passes():
+    check_needs(_needs(read=["/System/Library/Fonts", "/.volumes"]))
+
+
+@pytest.mark.parametrize("path", [
+    ".env", "web/.env.production", ".envs/x", "a.pem", "certs/B.KEY", "x/.git/config",
+    ".claude/settings.local.json", "~/p/a.pem", "/opt/data/.ENV",
+])
+def test_a_name_that_is_never_readable_is_refused(path):
+    with pytest.raises(ValueError, match="never readable"):
+        check_needs(_needs(read=[path]))
+
+
+def test_the_whole_project_passes():
+    check_needs(_needs(read=[".", "./"]))
 
 
 def test_a_link_to_keys_or_home_is_refused(home, tmp_path):

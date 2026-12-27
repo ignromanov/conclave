@@ -4,12 +4,16 @@ A grant covers one project, one script file, the hash of its bytes and the exact
 needs (Spec 126, 5.4). The book lives in the room's home, outside every repository, so nothing
 that comes through git can grant itself access. It allows nothing on doubt: a book that cannot
 be read, is damaged or has another version is empty to a reader, and no writer replaces it.
+
+The names no script may ever read or set are listed here too, for `engine.live.sandbox`, which
+holds a run to them.
 """
 from __future__ import annotations
 
 import os
 import re
 import unicodedata
+from itertools import product
 from pathlib import Path
 from typing import Literal
 
@@ -26,12 +30,56 @@ _HOST = re.compile(rf"(?:{_LABEL}\.)+(?=[A-Za-z]){_LABEL}")
 # Names of this machine and its neighbours: a script there could reach the room itself.
 _LOCAL_ENDINGS = (".localhost", ".local", ".localdomain")
 _SECRET = re.compile(r"[A-Z][A-Z0-9_]*")
-# What `engine.live.sandbox` will not pass to a script, and `PYTHONPATH`. A test keeps up.
-_STEERING = (
+# Variables that change what `srt`, its shell, the loader or an interpreter do.
+STEERING = (
     "PATH", "HOME", "LANG", "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "TMPDIR", "PYTHONPATH"
 )
-_STEERING_PREFIXES = ("LD_", "DYLD_", "NODE_", "SRT_", "BASH_FUNC_", "CLAUDE_")
-_PRIVATE_IN_HOME = (".ssh", ".claude", ".config", ".aws")
+STEERING_PREFIXES = ("LD_", "DYLD_", "NODE_", "SRT_", "BASH_FUNC_", "CLAUDE_")
+# Keys and settings in the home folder, by exact name: the sandbox cannot hide every hidden
+# name there, since interpreters and `srt` live in some of them. A grant is held to more.
+_PRIVATE_IN_HOME = (
+    ".ssh", ".claude", ".config", ".aws", ".claude.json", ".git-credentials", ".gitconfig",
+    ".netrc", ".npmrc", ".pypirc", ".gnupg", ".docker", ".kube", "Library/Keychains",
+)
+# Never readable inside any folder, grant or not; `never_read_name` says the same of one path.
+# `.git/config` can hold a token in a remote URL.
+NEVER_READ = ("**/.env*", "**/*.pem", "**/*.key", "**/.git/config", "**/.claude/settings*.json")
+
+
+def never_read_name(path: Path) -> bool:
+    parts = [part.casefold() for part in path.parts]
+    name, parent = (["", "", *parts])[-1], (["", "", *parts])[-2]
+    return (
+        any(part.startswith(".env") for part in parts)
+        or name.endswith((".pem", ".key"))
+        or (parent == ".git" and name == "config")
+        or (parent == ".claude" and name.startswith("settings") and name.endswith(".json"))
+    )
+
+
+def private_roots(home: Path) -> list[Path]:
+    """The folders and files of keys and settings, whether or not they exist."""
+    named = [home / name for name in _PRIVATE_IN_HOME] + [room_home()]
+    if claude := os.environ.get("CLAUDE_CONFIG_DIR", "").strip():
+        named.append(Path(claude))
+    return named
+
+
+def _any_case(path: Path) -> Path:
+    """The path as a disk that ignores letter case and accent spelling would compare it."""
+    return Path(unicodedata.normalize("NFC", str(path)).casefold())
+
+
+def second_spelling(path: Path) -> bool:
+    """Whether a resolved path holds or is inside what names macOS files a second time: under
+    `/System/Volumes` or by number under `/.vol`. Resolving does not fold these, so no rule
+    written against the usual path would cover them."""
+    asked, volumes = _any_case(path), Path("/system/volumes")
+    return (
+        asked.is_relative_to(volumes)
+        or volumes.is_relative_to(asked)
+        or asked.is_relative_to("/.vol")
+    )
 
 
 class Grant(BaseModel):
@@ -68,7 +116,7 @@ def check_needs(needs: Needs) -> None:
     for number, name in enumerate(needs.secrets, 1):
         if not _SECRET.fullmatch(name):
             raise ValueError(f"secret {number} is not a variable name like API_TOKEN")
-        if name in _STEERING or name.startswith(_STEERING_PREFIXES):
+        if name in STEERING or name.startswith(STEERING_PREFIXES):
             raise ValueError(f"secret {name} would change how a program runs")
     for path in needs.read:
         if why := _refused_read(path):
@@ -83,30 +131,42 @@ def _is_host(host: str) -> bool:
     )
 
 
-def _any_case(path: Path) -> Path:
-    """The path as a disk that ignores letter case and accent spelling would compare it."""
-    return Path(unicodedata.normalize("NFC", str(path)).casefold())
-
-
 def _refused_read(path: str) -> str:
     """Why this read path may not be granted, or an empty string."""
     if not path or not path.isprintable() or set("*?[]") & set(path):
         return "is empty or holds a wildcard or a control character"
+    never = "names a file that is never readable"
+    if never_read_name(Path(path)):
+        return never
     if not path.startswith(("/", "~")):
         return "climbs out of the project" if ".." in path.split("/") else ""
     if path.startswith("~") and path != "~" and not path.startswith("~/"):
         return "names another user's home"
     try:
-        asked = _any_case(Path(path).expanduser().resolve())
+        spelled = Path(path).expanduser()
+        resolved = spelled.resolve()
         home = Path.home().resolve()
-        private = [home / name for name in _PRIVATE_IN_HOME] + [room_home()]
-        if claude := os.environ.get("CLAUDE_CONFIG_DIR", "").strip():
-            private.append(Path(claude))
-        private = [_any_case(folder.resolve()) for folder in private]
+        hidden = [entry for entry in home.iterdir() if entry.name.startswith(".")]
+        private = [
+            _any_case(Path(os.path.realpath(p))) for p in [*private_roots(home), *hidden]
+        ]
     except (OSError, RuntimeError):
         return "cannot be resolved"
-    if any(wide.is_relative_to(asked) for wide in (Path("/"), _any_case(home))):
+    if never_read_name(resolved):
+        return never
+    asked, folded_home = _any_case(resolved), _any_case(home)
+    if any(wide.is_relative_to(asked) for wide in (Path("/"), folded_home)):
         return "is or holds the home folder"
+    if second_spelling(resolved):
+        return "is a second spelling of the disk, or holds one"
+    # As written and as resolved: a hidden name may be a link, or be reached through one.
+    written = _any_case(Path(os.path.normpath(spelled)))
+    roots = (_any_case(Path.home()), folded_home)
+    for form, root in product((written, asked), roots):
+        if form != root and form.is_relative_to(root):
+            first = form.relative_to(root).parts[0]
+            if first.startswith(".") or first == "library":
+                return "is a hidden name of the home folder, or in its Library"
     if any(asked.is_relative_to(p) or p.is_relative_to(asked) for p in private):
         return "is, holds or is inside a folder of keys or settings"
     return ""
@@ -172,4 +232,5 @@ class GrantBook:
         return book.grants if book else []
 
     def _write(self, grants: list[Grant]) -> None:
-        atomic_write_json(self.path, _Book(version=1, grants=grants).model_dump(mode="json"))
+        book = _Book(version=1, grants=grants).model_dump(mode="json")
+        atomic_write_json(self.path, book, durable=True)  # a revoke has to stay
