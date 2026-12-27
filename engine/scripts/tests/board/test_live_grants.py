@@ -459,3 +459,32 @@ def test_the_moved_settings_of_claude_and_the_room_are_refused(tmp_path, monkeyp
     for name in ("claude", "claude/projects", "room", "room/grants.json"):
         with pytest.raises(ValueError):
             check_needs(_needs(read=[str(tmp_path / name)]))
+
+
+@pytest.mark.parametrize("path", [
+    ".git", "web/.GIT", ".git/modules", "vendor/.git/refs", ".claude", "web/.Claude", ".claude/",
+    "/opt/data/.git", "/opt/data/.git/info", "/opt/data/.claude",
+])
+def test_the_folder_of_a_never_readable_file_is_not_given(path):
+    with pytest.raises(ValueError, match="read path"):
+        check_needs(_needs(read=[path]))
+
+
+@pytest.mark.parametrize("name", [".git", ".git/info", ".claude"])
+def test_a_link_to_such_a_folder_is_refused_where_it_leads(tmp_path, name):
+    (tmp_path / "p" / name).mkdir(parents=True)
+    (tmp_path / "p" / "innocent").symlink_to(tmp_path / "p" / name)
+    with pytest.raises(ValueError, match="read path"):
+        check_needs(_needs(read=[str(tmp_path / "p" / "innocent")]))
+
+
+def test_a_folder_inside_a_worktree_of_claude_is_still_given(tmp_path):
+    check_needs(_needs(read=[
+        str(tmp_path / ".claude" / "worktrees" / "w" / "src"), ".claude/worktrees/w",
+    ]))
+
+
+@pytest.mark.parametrize("path", [".git/modules/sub/config", "p/.git/modules/a/b/CONFIG"])
+def test_the_config_of_a_submodule_is_never_readable(path):
+    with pytest.raises(ValueError, match="never readable"):
+        check_needs(_needs(read=[path]))

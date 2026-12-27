@@ -177,11 +177,14 @@ def _around(folder: Path, opened: list[Path]) -> list[Path]:
 
 
 def _readable(asked: tuple[Path, ...], home: Path) -> list[Path]:
-    """The folders asked for, resolved; one that would undo a rule of the sandbox is refused."""
+    """The folders asked for that exist. One that would undo a rule of the sandbox is refused,
+    and so is one that is not the resolved path: the caller checked what it named, and a link
+    put there since would lead past that check."""
     too_wide = [*_hidden_roots(home), home, Path("/")]
     private = _private_roots(home)
-    found = list(dict.fromkeys(Path(p).resolve() for p in asked))
-    for path in found:
+    found = []
+    for named in map(Path, asked):
+        path = named.resolve()
         why = ""
         if any(root.is_relative_to(path) for root in too_wide):
             why = "it is or holds a home or temporary folder"
@@ -193,9 +196,25 @@ def _readable(asked: tuple[Path, ...], home: Path) -> list[Path]:
             why = "its name holds a wildcard character"
         elif second_spelling(path):
             why = "it is a second spelling of the disk, or holds one"
+        elif path != named:
+            why = f"{named} is a link to it, or became one"
         if why:
             raise RunRefused("bad_source", f"cannot give read access to {path}: {why}")
-    return _resolved(found)
+        found.append(path)
+    return [path for path in dict.fromkeys(found) if path.exists()]
+
+
+def _never_read_in(folder: Path) -> list[str]:
+    """The patterns of the never-read files in an opened folder. The ones of `_NEVER_READ` look
+    for `.git` and `.claude` below it, so a folder that is one of them, or lies in `.git`, needs
+    its own."""
+    parts = [part.casefold() for part in folder.parts]
+    names = []
+    if ".git" in parts:
+        names += ["config", "**/config"]
+    if parts[-1] == ".claude":
+        names.append("settings*.json")
+    return [f"{folder}/{name}" for name in (*_NEVER_READ, *map(_any_case, names))]
 
 
 def _too_shared(folder: Path, home: Path) -> bool:
@@ -212,15 +231,22 @@ def build_settings(
     interpreter: Path,
     *,
     libraries: Sequence[Path] = (),
+    hide: Sequence[Path] = (),
 ) -> dict[str, Any]:
-    """The settings file of one run. Raises `RunRefused` for an access that cannot be given."""
+    """The settings file of one run. Raises `RunRefused` for an access that cannot be given.
+
+    `hide` is the project's folders: a script sees of them only what `access.read` names, also
+    where no rule about home or temporary folders covers them."""
     for name in access.env:
         if name in STEERING or name.startswith(STEERING_PREFIXES):
             raise RunRefused("bad_source", f"the variable {name} cannot be given to a script")
     home = Path.home().resolve()
     if home == Path(home.anchor):
         raise RunRefused("sandbox_broken", "the home folder is the root of the disk")
-    hidden = _hidden_roots(home)
+    own = _resolved(list(hide))
+    if any(p == Path(p.anchor) for p in own):
+        raise RunRefused("bad_source", "a folder of the project is the root of the disk")
+    hidden = _hidden_roots(home) + own
     opened = _readable(access.read, home) + _resolved([script, srt_home])
     # The interpreter's file and the libraries it named, where home or /tmp would hide them.
     needed = _resolved([interpreter]) + [
@@ -228,14 +254,16 @@ def build_settings(
     ]
     opened += [p for p in needed if any(p.is_relative_to(root) for root in hidden)]
     shared = _resolved([Path(p) for p in _SRT_SHARED_TMP])
-    denied = hidden + _private_roots(home)
+    # A folder of the project inside an opened one stays open with it: DATA inside CODE.
+    closed = [p for p in own if not any(p.is_relative_to(o) for o in opened)]
+    denied = _hidden_roots(home) + closed + _private_roots(home)
     for folder in shared:
         denied += _around(folder, opened)
 
     def literal(path: Path) -> dict[str, Any]:
         return {"path": str(path), "literal": True}
 
-    patterns = [f"{root}/{name}" for root in opened if root.is_dir() for name in _NEVER_READ]
+    patterns = [name for root in opened if root.is_dir() for name in _never_read_in(root)]
     return {
         "network": {"allowedDomains": list(access.network), "deniedDomains": []},
         "filesystem": {
@@ -510,6 +538,7 @@ def _execute(
     timeout_s: float,
     max_bytes: int,
     avoid: Sequence[Path] = (),
+    hide: Sequence[Path] = (),
 ) -> str:
     """Run `script` inside `srt`. No check of the sandbox happens here: see `probe`."""
     script = _checked_script(script)
@@ -522,8 +551,8 @@ def _execute(
     while True:
         try:
             return _start(
-                srt, script, access, cwd, command, libraries, avoid, deadline, timeout_s,
-                max_bytes,
+                srt, script, access, cwd, command, libraries, avoid, hide, deadline,
+                timeout_s, max_bytes,
             )
         except NotStarted:
             if start == _STARTS:
@@ -541,6 +570,7 @@ def _start(
     command: list[str],
     libraries: Sequence[Path],
     avoid: Sequence[Path],
+    hide: Sequence[Path],
     deadline: float,
     timeout_s: float,
     max_bytes: int,
@@ -555,10 +585,10 @@ def _start(
             sockets = Path(folder) / "sockets"
             sockets.mkdir()
             env["TMPDIR"] = str(sockets)
-            access = replace(access, read=(*access.read, sockets))
+            access = replace(access, read=(*access.read, sockets.resolve()))
         path = Path(folder) / "settings.json"
         settings = build_settings(
-            access, script, _srt_home(srt), Path(command[0]), libraries=libraries
+            access, script, _srt_home(srt), Path(command[0]), libraries=libraries, hide=hide
         )
         path.write_text(json.dumps(settings), encoding="utf-8")
         mark = secrets.token_hex(8)
@@ -694,7 +724,8 @@ def run_sandboxed(
     """What the script printed. `RunRefused` when it may not run, `ValueError` when it fails.
 
     `avoid` is the project's folders: no program that runs outside the sandbox is taken from
-    them, whatever `cwd` and `access.read` are.
+    them, whatever `cwd` and `access.read` are, and the script reads of them only what
+    `access.read` names.
     """
     srt = _proven_srt((*avoid, cwd, *access.read))
-    return _execute(srt, script, access, cwd, timeout_s, max_bytes, avoid)
+    return _execute(srt, script, access, cwd, timeout_s, max_bytes, avoid, hide=avoid)

@@ -1130,3 +1130,115 @@ def test_the_projects_folders_are_never_a_source_of_programs(
     assert not marker.exists()
     parameter = inspect.signature(run_sandboxed).parameters["avoid"]
     assert parameter.default is parameter.empty
+
+
+# ── the folders of the never-read files, opened themselves ────────────────
+
+
+def secrets_of_git(project: Path) -> None:
+    for name in (".git/config", ".git/modules/sub/config", ".claude/settings.json"):
+        write(project / name, "never-readable")
+    write(project / ".git/HEAD", "a-head")
+    write(project / ".git/modules/sub/HEAD", "a-head")
+    write(project / ".claude/notes.md", "a-note")
+
+
+_OPENED = [
+    (".git", "config", "HEAD"),
+    (".git", "modules/sub/config", "HEAD"),
+    (".git/modules", "sub/config", "sub/HEAD"),
+    (".git/modules/sub", "config", "HEAD"),
+    (".claude", "settings.json", "notes.md"),
+]
+
+
+@needs_srt
+@pytest.mark.parametrize("way", ["direct", "through a link"])
+@pytest.mark.parametrize(("folder", "secret", "plain"), _OPENED)
+def test_an_opened_folder_of_git_or_claude_keeps_its_files(
+    project: Path, way: str, folder: str, secret: str, plain: str
+) -> None:
+    secrets_of_git(project)
+    opened = [(project / folder).resolve()]
+    asked = opened[0]
+    if way == "through a link":
+        docs = project / "docs"
+        docs.mkdir()
+        (docs / "link").symlink_to(opened[0])
+        opened.append(docs.resolve())
+        asked = docs / "link"
+    access = Access(read=tuple(opened))
+    assert read_in_sandbox(project, asked / plain, access=access).startswith("a-")
+    assert read_in_sandbox(project, asked / secret, access=access).startswith("refused")
+
+
+# ── a project outside the hidden folders ──────────────────────────────────
+
+
+@pytest.fixture
+def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A project that no rule about home or temporary folders hides, as under `/srv`."""
+    monkeypatch.setattr(sandbox, "_HIDDEN", ())
+    monkeypatch.setattr(sandbox, "_SRT_SHARED_TMP", ())
+    passed_probe(monkeypatch)
+    root = (tmp_path / "srv" / "proj").resolve()
+    for name in ("notes.txt", "ops/specs/a.md", ".conclave/open.txt", ".conclave/ops/specs/a.md"):
+        write(root / name, "project-note")
+    assert not any(root.is_relative_to(p) for p in sandbox._hidden_roots(Path.home().resolve()))
+    return root
+
+
+def test_settings_deny_the_project_folders_that_were_not_opened(outside: Path, tmp_path: Path) -> None:
+    data = outside / ".conclave"
+    script = write(tmp_path / "s.py", "")
+    interpreter = Path(shutil.which("bash") or "/bin/bash").resolve()
+
+    def denied(*read: Path) -> set[str]:
+        settings = build_settings(
+            Access(read=read), script, tmp_path / "srt", interpreter, hide=(outside, data)
+        )
+        return paths_of(settings["filesystem"]["denyRead"]) & {str(outside), str(data)}
+
+    assert denied() == {str(outside), str(data)}
+    assert denied(data / "ops") == {str(outside), str(data)}
+    assert denied(data) == {str(outside)}
+    assert denied(outside, data) == set()
+    assert denied(outside) == set()  # what was named holds the DATA folder as well
+
+
+_TARGETS = ("notes.txt", "ops/specs/a.md", ".conclave/open.txt", ".conclave/ops/specs/a.md")
+
+
+@needs_srt
+@pytest.mark.parametrize(("opened", "readable"), [
+    ((), ()),
+    ((".conclave",), (".conclave/open.txt", ".conclave/ops/specs/a.md")),
+    ((".conclave/ops",), (".conclave/ops/specs/a.md",)),
+    (("ops",), ("ops/specs/a.md",)),
+    (("", ".conclave"), _TARGETS),
+    (("",), _TARGETS),
+])
+def test_a_project_outside_the_hidden_folders_gives_only_what_was_named(
+    outside: Path, tmp_path: Path, opened: tuple[str, ...], readable: tuple[str, ...]
+) -> None:
+    link = tmp_path / "linked-data"
+    link.symlink_to(outside / ".conclave")  # a root may be a link
+    body = "import json\nfound = []\n"
+    body += f"for name in {_TARGETS!r}:\n"
+    body += f"    try:\n        open({str(outside)!r} + '/' + name).read(); found.append(name)\n"
+    body += "    except OSError:\n        pass\nprint(json.dumps(found))\n"
+    script = write(tmp_path / "private" / "s.py", body)
+    access = Access(read=tuple(outside / name if name else outside for name in opened))
+    out = run_sandboxed(script, access, cwd=script.parent, avoid=(outside, link))
+    assert tuple(json.loads(out)) == readable
+
+
+# ── what was checked is what is opened ────────────────────────────────────
+
+
+def test_a_read_path_that_now_leads_elsewhere_is_refused(project: Path, tmp_path: Path) -> None:
+    link = tmp_path / "swapped"
+    link.symlink_to(project)
+    with pytest.raises(RunRefused, match="link") as caught:
+        settings_for(tmp_path, Access(read=(link,)))
+    assert caught.value.code == "bad_source"

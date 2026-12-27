@@ -40,6 +40,7 @@ from enginelib.board.validators import check_no_secrets
 _REASON_MAX = 300
 # A shorter secret cannot be told from ordinary text, so it is not passed to a script at all.
 _SECRET_MIN = 8
+_SCRIPT_MAX = 1024 * 1024
 
 
 class SecretPrinted(ValueError):
@@ -75,7 +76,10 @@ def read_script(subject: Subject, source: ScriptSource) -> bytes:
         if not stat.S_ISREG(os.fstat(opened[-1]).st_mode):
             raise refused("it is not a regular file")
         with open(opened[-1], "rb", closefd=False) as handle:
-            return handle.read()
+            data = handle.read(_SCRIPT_MAX + 1)
+        if len(data) > _SCRIPT_MAX:
+            raise refused("it is larger than 1 MiB")
+        return data
     except FileNotFoundError:
         raise refused("there is no such file") from None
     except OSError:
@@ -176,7 +180,10 @@ def _run_copy(source: ScriptSource, data: bytes, access: Access, avoid: tuple[Pa
 def _run_script(subject: Subject, source: ScriptSource) -> Result:
     data = read_script(subject, source)
     needs = source.needs
-    project = tuple(Path(r) for r in (subject.data_root, subject.code_root) if r)
+    # Resolved: the sandbox refuses a path to open that is not, and a root may be a link.
+    data_root = Path(subject.data_root).resolve()
+    code_root = Path(subject.code_root).resolve() if subject.code_root else None
+    project = tuple(r for r in (data_root, code_root) if r)
     read = project
     network: tuple[str, ...] = ()
     given: dict[str, str] = {}
@@ -190,9 +197,9 @@ def _run_script(subject: Subject, source: ScriptSource) -> Result:
             raise RunRefused("needs_grant", "the operator has not allowed what this script asks for")
         read, network = _read_paths(subject, needs), tuple(needs.network)
         given = _secrets(needs.secrets)
-    env = {**given, "CONCLAVE_DATA": str(subject.data_root)}
-    if subject.code_root:
-        env["CONCLAVE_CODE"] = str(subject.code_root)
+    env = {**given, "CONCLAVE_DATA": str(data_root)}
+    if code_root:
+        env["CONCLAVE_CODE"] = str(code_root)
     forms = _forms(given.values())
     try:
         output = _run_copy(source, data, Access(read=read, network=network, env=env), project)

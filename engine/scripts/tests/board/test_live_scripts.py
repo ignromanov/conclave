@@ -249,6 +249,40 @@ def test_a_link_to_keys_inside_the_project_is_still_refused(
     assert (entry.status, entry.reason_code) == ("blocked", "bad_source") and not stand.calls
 
 
+@pytest.mark.parametrize("folder", [".git", ".claude"])
+def test_a_granted_link_to_a_folder_of_never_read_files_is_refused(
+    root: Path, stand: Stand, folder: str
+) -> None:
+    script = _script(root)
+    (root / folder).mkdir(exist_ok=True)
+    (root / "data").symlink_to(root / folder)
+    _give(script, read=["data"])
+    entry = _run(root, _item(read=["data"]))
+    assert (entry.status, entry.reason_code) == ("blocked", "bad_source") and not stand.calls
+
+
+def test_the_roots_of_a_script_without_needs_are_given_resolved(root: Path, stand: Stand) -> None:
+    _script(root)
+    linked = root.parents[1] / "linked-code"
+    linked.symlink_to(root.parent)
+    subject = Subject(project_id="p", data_root=root.resolve(), code_root=linked, advisor="kai-cto")
+    assert run_item(BoardStore(root), "kai-cto", _item(), subject, datetime.now(UTC)).status == "ok"
+    [call] = stand.calls
+    assert call["access"].read == (root.resolve(), root.parent.resolve())
+    assert call["access"].env["CONCLAVE_CODE"] == str(root.parent.resolve())
+
+
+@pytest.mark.parametrize("over", [0, 1])
+def test_a_script_of_more_than_a_mebibyte_is_not_read(root: Path, stand: Stand, over: int) -> None:
+    _script(root, "#" * (1024 * 1024 + over))
+    entry = _run(root, _item())
+    if over:
+        assert (entry.status, entry.reason_code) == ("blocked", "bad_source")
+        assert "larger than 1 MiB" in entry.reason and not stand.calls
+    else:
+        assert entry.status == "ok" and len(stand.calls[0]["bytes"]) == 1024 * 1024
+
+
 # ── the scripts folder ────────────────────────────────────────────────────
 
 

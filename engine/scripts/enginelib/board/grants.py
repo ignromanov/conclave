@@ -42,8 +42,11 @@ _PRIVATE_IN_HOME = (
     ".netrc", ".npmrc", ".pypirc", ".gnupg", ".docker", ".kube", "Library/Keychains",
 )
 # Never readable inside any folder, grant or not; `never_read_name` says the same of one path.
-# `.git/config` can hold a token in a remote URL.
-NEVER_READ = ("**/.env*", "**/*.pem", "**/*.key", "**/.git/config", "**/.claude/settings*.json")
+# `.git/config`, and that of a submodule, can hold a token in a remote URL.
+NEVER_READ = (
+    "**/.env*", "**/*.pem", "**/*.key", "**/.git/config", "**/.git/modules/**/config",
+    "**/.claude/settings*.json",
+)
 
 
 def never_read_name(path: Path) -> bool:
@@ -53,8 +56,17 @@ def never_read_name(path: Path) -> bool:
         any(part.startswith(".env") for part in parts)
         or name.endswith((".pem", ".key"))
         or (parent == ".git" and name == "config")
+        or (name == "config" and (".git", "modules") in zip(parts, parts[1:], strict=False))
         or (parent == ".claude" and name.startswith("settings") and name.endswith(".json"))
     )
+
+
+def _leads_to_never_read(path: Path) -> bool:
+    """Whether the path is, or is inside, `.git`, or is a `.claude` folder itself: opened as it
+    stands, it would hold never-read files where `NEVER_READ` does not look. Other paths inside
+    `.claude` are fine: a worktree can live there."""
+    parts = [part.casefold() for part in path.parts]
+    return ".git" in parts or parts[-1:] == [".claude"]
 
 
 def private_roots(home: Path) -> list[Path]:
@@ -136,8 +148,11 @@ def _refused_read(path: str) -> str:
     if not path or not path.isprintable() or set("*?[]") & set(path):
         return "is empty or holds a wildcard or a control character"
     never = "names a file that is never readable"
+    holds = "is a folder of files that are never readable, or is inside one"
     if never_read_name(Path(path)):
         return never
+    if _leads_to_never_read(Path(path)):
+        return holds
     if not path.startswith(("/", "~")):
         return "climbs out of the project" if ".." in path.split("/") else ""
     if path.startswith("~") and path != "~" and not path.startswith("~/"):
@@ -154,6 +169,8 @@ def _refused_read(path: str) -> str:
         return "cannot be resolved"
     if never_read_name(resolved):
         return never
+    if _leads_to_never_read(resolved):
+        return holds
     asked, folded_home = _any_case(resolved), _any_case(home)
     if any(wide.is_relative_to(asked) for wide in (Path("/"), folded_home)):
         return "is or holds the home folder"
