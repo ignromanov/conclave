@@ -279,7 +279,13 @@ cache call.
 The sandbox is `@anthropic-ai/sandbox-runtime` (`srt`), an optional install pinned to one version.
 `run_sandboxed` refuses unless a probe has shown, once in this process, that a script cannot read,
 write or reach what it must not; a property that could not be tried refuses as one that failed
-does, and there is no unprotected run. A script sees nothing of home and temporary folders except
+does, and there is no unprotected run.
+
+macOS has its own start. There `srt`'s profile lets a script read the environment of other
+processes and has no setting against it, so `engine/live/srt_macos.mjs` does what the `srt`
+command does with the installed package and adds two deny rules to the profile; anything
+unexpected in what `srt` built refuses the run. The rules hold only between process groups, and
+every run has its own. A script sees nothing of home and temporary folders except
 what it is given, and never `.env*`, `*.pem`, `*.key`, `.git/config` or Claude settings inside
 that, in any spelling. What lies outside those folders (`/etc`, `/opt`, `/srv`) stays readable.
 

@@ -1,9 +1,10 @@
 """engine.live.sandbox — the only way an agent's script is run (Spec 126, 5.3).
 
 The script runs inside `srt` (`@anthropic-ai/sandbox-runtime`, one pinned version): `bubblewrap`
-on Linux, `sandbox-exec` on macOS. Nothing runs until `probe` has shown, in this process, that
-the tool keeps a script away from what it must not reach. Every doubt is a `RunRefused`; there
-is no unprotected run and no switch that skips the check.
+on Linux, `sandbox-exec` on macOS, where it is started through `srt_macos.mjs`. Nothing runs
+until `probe` has shown, in this process, that the tool keeps a script away from what it must not
+reach. Every doubt is a `RunRefused`; there is no unprotected run and no switch that skips the
+check.
 """
 from __future__ import annotations
 
@@ -32,6 +33,8 @@ from enginelib.board.registry import room_home
 
 SRT_VERSION = "0.0.84"
 _PACKAGE = "@anthropic-ai/sandbox-runtime"
+_LAUNCHER = Path(__file__).with_name("srt_macos.mjs")
+_REFUSED = "conclave-srt-refused: "  # how that launcher says it started nothing
 _INSTALL = f"npm i -g {_PACKAGE}@{SRT_VERSION}"
 _INTERPRETERS = {".py": ("python3", "-I"), ".sh": ("bash",), ".js": ("node",)}
 # What each interpreter prints about itself: its real file, then the libraries it loads.
@@ -381,6 +384,20 @@ def _stamp(srt: Path) -> tuple[str, int, int]:
     return str(exe), info.st_mtime_ns, info.st_size
 
 
+def _launch(srt: Path, avoid: Sequence[Path]) -> list[str]:
+    """The words that start `srt`, before its arguments: the one place where macOS differs.
+
+    There `srt`'s own profile lets a script read the environment of other processes, so the
+    launcher beside this file makes the same start from `srt`'s library with two rules more.
+    """
+    if sys.platform != "darwin":
+        return [str(srt)]
+    node, home = _program("node", avoid), _srt_home(srt)
+    if node is None or not (home / "dist" / "index.js").is_file():
+        raise RunRefused("sandbox_broken", f"cannot find node and the package of {srt}")
+    return [node, str(_LAUNCHER), str(home)]
+
+
 # ── one run ───────────────────────────────────────────────────────────────
 
 # The runs and scratch folders of this moment, for the case that the engine ends in the middle.
@@ -452,6 +469,9 @@ def _collect(
     ended = [match[1] for match in map(form.fullmatch, lines) if match]
     lines = [line for line in lines if not line.startswith(f"{mark} ")]
     said = lines[-1].strip() if lines else "nothing on stderr"
+    refused = [line for line in lines if line.startswith(_REFUSED)]
+    if refused and not started:  # once the script runs, such a line is only its own text
+        raise RunRefused("sandbox_broken", refused[-1].removeprefix(_REFUSED))
     if code != 0 or ended != ["0"]:
         status = code if code != 0 else (ended[-1] if ended else "unknown")
         kind = ValueError if started else NotStarted
@@ -556,14 +576,14 @@ def _start(
                 os.write(to_wrapper, f"{mark}\n".encode())
                 os.close(to_wrapper)
                 proc = subprocess.Popen(
-                    [str(srt), "--settings", str(path), "--", "/bin/sh", "-c", _WRAPPER, "run",
-                     str(cwd.resolve()), limit, *command],
+                    [*_launch(srt, avoid), "--settings", str(path), "--", "/bin/sh", "-c",
+                     _WRAPPER, "run", str(cwd.resolve()), limit, *command],
                     cwd=folder,  # neutral: a relative name is looked for where nothing is planted
                     env=env,
                     stdin=stdin,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
-                    start_new_session=True,
+                    start_new_session=True,  # the rules of macOS do not hold within a group
                 )
             finally:
                 os.close(stdin)

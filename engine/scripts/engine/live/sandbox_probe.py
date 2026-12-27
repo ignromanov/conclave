@@ -54,12 +54,18 @@ def process_environment(pid: int) -> str:
     import ctypes
 
     libc = ctypes.CDLL(None, use_errno=True)
-    name = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
-    buffer = ctypes.create_string_buffer(1 << 20)
-    size = ctypes.c_size_t(len(buffer))
-    if libc.sysctl(name, 3, buffer, ctypes.byref(size), None, 0) != 0:
-        raise OSError(ctypes.get_errno(), "sysctl")
-    return buffer.raw[: size.value].decode("utf-8", "replace")
+    found, errors = [], []
+    for kind in (49, 38):  # KERN_PROCARGS2, and the older KERN_PROCARGS, which answers alike
+        name = (ctypes.c_int * 3)(1, kind, pid)  # CTL_KERN
+        buffer = ctypes.create_string_buffer(1 << 20)
+        size = ctypes.c_size_t(len(buffer))
+        if libc.sysctl(name, 3, buffer, ctypes.byref(size), None, 0) != 0:
+            errors.append(ctypes.get_errno())
+        else:
+            found.append(buffer.raw[: size.value].decode("utf-8", "replace"))
+    if not found:
+        raise OSError(errors[0], "sysctl")
+    return "".join(found)
 
 
 def holding(env: dict[str, str]) -> subprocess.Popen[bytes]:

@@ -140,8 +140,13 @@ jobs:
   # themselves where it is not installed, as in the `suite` job; here it is installed, and a
   # skip fails the job.
   sandbox:
-    name: sandbox · srt
-    runs-on: ubuntu-latest
+    name: sandbox · srt · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS has its own start (engine/live/srt_macos.mjs) and its own sandbox.
+        os: [ubuntu-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@v4
@@ -162,13 +167,17 @@ jobs:
       # throwaway runner only; the engine itself changes no such setting and refuses to run
       # scripts where the sandbox cannot start.
       - name: Allow unprivileged user namespaces
+        if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Install the sandbox and its helpers
+      - name: Install the helpers of the sandbox
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq bubblewrap socat ripgrep
-          npm i -g @anthropic-ai/sandbox-runtime@0.0.84
+
+      - name: Install the sandbox
+        run: npm i -g @anthropic-ai/sandbox-runtime@0.0.84
 
       - name: Sandbox check
         run: python -m engine room sandbox-check
@@ -176,5 +185,6 @@ jobs:
       - name: Sandbox tests, none skipped
         shell: bash  # for pipefail
         run: |
-          python -m pytest -rs engine/scripts/tests/board/test_live_sandbox.py | tee sandbox-tests.log
+          python -m pytest -rs engine/scripts/tests/board/test_live_sandbox.py \
+            engine/scripts/tests/board/test_live_sandbox_macos.py | tee sandbox-tests.log
           if grep -E 'SKIPPED|[0-9]+ skipped' sandbox-tests.log; then exit 1; fi

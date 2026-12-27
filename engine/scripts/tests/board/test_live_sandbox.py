@@ -103,6 +103,12 @@ def fake_srt(
         f'while [ "$1" != -- ]; do shift; done; shift; {then}\n',
     )
     monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+    # A stand-in is started as a command, on a Mac as well.
+    monkeypatch.setattr(sandbox, "_launch", lambda srt, avoid: [str(srt)])
+
+
+# The same for another engine process.
+AS_A_COMMAND = "sandbox._launch = lambda srt, avoid: [str(srt)]\n"
 
 
 def passed_probe(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -481,18 +487,18 @@ def test_sandbox_check_without_the_tool_says_so(
 
 
 def test_sandbox_check_names_each_property_that_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake_srt(tmp_path, monkeypatch)
-    done = sandbox_check_command()
-    assert done.returncode == 1
+    monkeypatch.setattr(room, "_end_on_sigterm", lambda: None)
+    assert room._sandbox_check(argparse.Namespace()) == 1
+    said = capsys.readouterr().out
     for line in ("secret files of the project are not readable: it read .env.local",
                  "the home folder is not readable",
                  "nothing can be written to the project or the home folder",
                  "a local server cannot be reached",
                  "the environment of other processes stays out"):
-        assert f"FAILED  {line}" in done.stdout
-    assert "Traceback" not in done.stderr
+        assert f"FAILED  {line}" in said
 
 
 @needs_srt
@@ -713,7 +719,7 @@ def test_an_engine_that_exits_leaves_no_script_running(
     fake_srt(tmp_path, monkeypatch)
     script = write(tmp_path / "s.sh", f"touch '{tmp_path}/started'\nsleep 6131\n")
     engine = engine_process(
-        in_background(script, 60)
+        AS_A_COMMAND + in_background(script, 60)
         + f"while not Path({str(tmp_path / 'started')!r}).exists(): time.sleep(0.05)\n",
         scratch,
     )
@@ -748,7 +754,7 @@ def test_a_probe_cut_short_leaves_nothing(
     engine = subprocess.Popen(
         [sys.executable, "-c",
          "import threading, time\nfrom engine.live import sandbox, sandbox_probe\n"
-         f"sandbox.SCRATCH = sandbox_probe.SCRATCH = {str(scratch)!r}\n"
+         f"sandbox.SCRATCH = sandbox_probe.SCRATCH = {str(scratch)!r}\n" + AS_A_COMMAND +
          "threading.Thread(daemon=True, target=sandbox.sandbox_check).start()\n"
          "time.sleep(3)\n"],
         cwd=Path(__file__).resolve().parents[2],
