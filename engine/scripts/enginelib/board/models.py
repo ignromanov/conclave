@@ -261,8 +261,8 @@ class SessionState(BaseModel):
 class SessionBoard(BaseModel):
     """Gitignored volatile runtime board (`.runtime/<advisor>.session.json`).
 
-    `state` is the passing mood; `hold` is a question to the operator (`waiting`, `stuck`,
-    `objecting`, `handoff`). Two slots, because one slot let a joke erase the question.
+    `state` is the passing mood; `hold` is the standing pose (`waiting`, `stuck`, `objecting`,
+    `handoff`). Two slots, because one slot let a joke erase the standing one.
     """
 
     model_config = _KEEP_UNKNOWN

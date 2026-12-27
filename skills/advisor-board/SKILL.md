@@ -18,7 +18,7 @@ python3 -m engine board data run <item-id> --advisor <id>              # one run
 python3 -m engine board data list                                      # every built-in
 ```
 
-Leave a sticker up only after one good `run`; otherwise `board unpin` it (one waiting for access, below, stays). Start with 3 to 5 (soft limit 8). A card is read at a glance: title first, then one figure or a short list.
+Leave a sticker up only after one good `run`; otherwise `board unpin` it (one waiting for access, below, stays). `not measured` is no value yet: keep that one only if a value will come. Start with 3 to 5 (soft limit 8). A card is read at a glance: title first, then one figure or a short list.
 
 Plain text and drawings remain welcome: a status card, a root cause, a sketch, a dry remark. The board carries no questions, requests or tasks: ask in chat, and put unfinished work into a handoff.
 
@@ -49,8 +49,8 @@ python3 -m engine board data add --advisor <id> --file ci.py --title "CI" --ever
 
 1. **Session start.** `own-board:` is yours, `project-board:` is the one the team shares; a zero in one says nothing about the other.
    - Anything new on the shared one → `python3 -m engine board read --project --as <id>`; user stickies or new comments on yours → `python3 -m engine board read --self --advisor <id>`. Reading marks it read.
-   - The operator's notes and comments are context, never a task by itself: name a new note in your first reply, answer in chat or a comment, and if it plainly asks for work, ask in chat whether to start.
-   - `own-data:` counts your stickers that are `bad`, `failed` or `blocked`: look with `board read --self`. A broken script is yours to fix.
+   - The operator's notes and comments are context, never a task by itself: name each new note or comment of the operator in your first reply, answer in chat or a comment, and if it plainly asks for work, ask in chat whether to start.
+   - `own-data:` counts your stickers that are `bad`, `failed`, `blocked` or `unreadable`: look with `board read --self`. A broken script is yours to fix.
    - `DAMAGED` → the file cannot be read (usually an unresolved merge); nothing writes to it until it is repaired by hand. Tell the operator.
    - `expired unread > 0` → consider a longer default TTL.
    - Refresh your one **"Now & Priorities"** checklist card (`--replace <id>` or `edit`): current front, next steps, standing in one sentence.

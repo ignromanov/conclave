@@ -1122,9 +1122,9 @@ class BoardStore:
         active_sessions: Collection[str] = (),
         now: datetime | None = None,
     ) -> SessionState:
-        """Set the mood, or for a hold state the question.
+        """Set the mood, or for a hold state the standing pose.
 
-        `active_sessions` are this advisor's live session ids: a question asked by another one
+        `active_sessions` are this advisor's live session ids: a pose taken by another one
         of them is not this caller's to replace or withdraw.
         """
         refuse_secrets(speech)
@@ -1156,8 +1156,8 @@ class BoardStore:
                     current="working", session_id=session_id, updated_at=format_iso(ts)
                 )
             else:
-                # A burst passes and the question returns. A steady state without an end does
-                # not pass, so from its own session it means the question is settled.
+                # A burst passes and the pose returns. A steady state without an end does
+                # not pass, so from its own session it means the pose is over.
                 if expires_at is None and actor == "agent" and not foreign:
                     session.hold = None
                 session.state = new_state
@@ -1173,7 +1173,7 @@ class BoardStore:
         keep_hold: bool = False,
         now: datetime | None = None,
     ) -> SessionState:
-        """Back to `working`. Drops the question too, unless told to keep it or it is another's."""
+        """Back to `working`. Drops the pose too, unless told to keep it or it is another's."""
         key = self._key(advisor)
         ts = now or utc_now()
         with self._lock(key):

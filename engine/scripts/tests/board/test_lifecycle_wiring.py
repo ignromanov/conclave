@@ -199,3 +199,11 @@ def test_the_skill_leads_with_data_stickers() -> None:
     ]
     at = [first.find(word) for word in order]
     assert -1 not in at and at == sorted(at), dict(zip(order, at, strict=True))
+
+
+def test_a_new_comment_of_the_operator_is_named_like_a_note() -> None:
+    """`board read` marks a comment read, so one that is not named is lost."""
+    start = _words("commands/start.md")
+    assert "name each new note or comment of the operator" in start  # 1d
+    assert "{each new note or comment of the operator" in start  # the card row
+    assert "name each new note or comment of the operator" in _words("skills/advisor-board/SKILL.md")
