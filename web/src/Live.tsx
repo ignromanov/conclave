@@ -12,9 +12,9 @@ import type { T } from './words';
 
 const ROWS = 3;
 const MARKS = { warn: '⚠', bad: '✗' };
-const REASONS = ['sandbox_missing', 'needs_grant', 'bad_source', 'no_advisor', 'secret', 'cache'];
+const REASONS = ['needs_grant', 'sandbox_missing', 'sandbox_version', 'sandbox_broken', 'secret_missing', 'bad_source', 'no_advisor', 'secret', 'cache'];
 /** For these the server's words say what exactly is wrong, which the opened note has room for. */
-const DETAILED = ['bad_source', 'secret', 'cache'];
+const DETAILED = ['sandbox_broken', 'secret_missing', 'bad_source', 'secret', 'cache'];
 /** Longer lists and tables get a filter. */
 const FILTER_OVER = 5;
 const WAIT_MS = 15000;
@@ -173,7 +173,7 @@ export function LiveValue({ result, from, rows = ROWS, full }: { result: LiveRes
 }
 
 /** A data sticker as it hangs: the value, one line of note, what went wrong, the age. */
-export function LiveFace({ view, from }: { view: LiveView; from?: string }) {
+export function LiveFace({ view, from, onAsk }: { view: LiveView; from?: string; onAsk?(): void }) {
   const { t, now } = useWorld(), { status } = view, age = ageWord(t, view, now);
   const result = view.result && inWords(t, from, view.result);
   return <div className="lf">
@@ -183,6 +183,8 @@ export function LiveFace({ view, from }: { view: LiveView; from?: string }) {
     </div>}
     {status === 'pending' && <p className="lf-none">{t('live.pending')}</p>}
     {(status === 'failed' || status === 'blocked') && <p className={'lf-state ' + status}><span aria-hidden="true">{status === 'failed' ? '✗' : '⊘'}</span> {reasonText(t, view)}</p>}
+    {/* The note under it opens on a press and can be dragged; neither is meant here. */}
+    {onAsk && status === 'blocked' && view.reason?.code === 'needs_grant' && <button className="btn lf-ask" type="button" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onAsk(); }}>{t('access.review')}</button>}
     {age.text && <p className={age.stale ? 'lf-age stale' : 'lf-age'}>{age.stale && <span aria-hidden="true">◷ </span>}{age.text}</p>}
   </div>;
 }
@@ -206,7 +208,7 @@ function useRefresh(owner: Owner, id: string, triedAt: string | null) {
 }
 
 /** A data sticker taken off the board: what it measures now, its history, and how it is made. */
-export function LiveOpen({ owner, item, view }: { owner: Owner; item: Item; view: LiveView }) {
+export function LiveOpen({ owner, item, view, onAsk }: { owner: Owner; item: Item; view: LiveView; onAsk?(): void }) {
   const { t, now } = useWorld(), { status } = view, age = ageWord(t, view, now), from = builtinName(item);
   const result = view.result && inWords(t, from, view.result);
   const [query, setQuery] = useState(''), [inHistory, setInHistory] = useState(false), { waiting, problem, refresh } = useRefresh(owner, item.id, view.tried_at);
@@ -223,7 +225,10 @@ export function LiveOpen({ owner, item, view }: { owner: Owner; item: Item; view
   if (!filtered) shown = result;
   const history = view.points.length >= 2 && result !== null && result.show !== 'series';
   const unit = result && 'unit' in result ? result.unit : '';
-  const source = (item.source ?? {}) as { name?: unknown; file?: unknown };
+  const source = (item.source ?? {}) as { type?: unknown; name?: unknown; file?: unknown; needs?: unknown };
+  // A script that asks for something can be given it, or have it taken back.
+  const asks = source.type === 'script' && Object.values(source.needs ?? {}).some((v) => Array.isArray(v) && v.length > 0);
+  const waits = view.reason?.code === 'needs_grant' && status === 'blocked';
   const name = [source.name, source.file].find((v): v is string => typeof v === 'string');
   const every = view.every_s === null ? '' : view.every_s % 3600 ? t('live.every.m', { n: view.every_s / 60 }) : t('live.every.h', { n: view.every_s / 3600 });
   const failed = status === 'failed' || status === 'blocked';
@@ -249,8 +254,11 @@ export function LiveOpen({ owner, item, view }: { owner: Owner; item: Item; view
       {every && <><dt>{t('live.interval')}</dt><dd>{every}</dd></>}
       {view.tried_at && !Number.isNaN(Date.parse(view.tried_at)) && <><dt>{t('live.ran')}</dt><dd title={moment(t, view.tried_at)}>{past(t, view.tried_at, now)}</dd></>}
       {failed && <><dt>{t('live.error')}</dt><dd className={'lf-state ' + status}><span aria-hidden="true">{status === 'failed' ? '✗' : '⊘'}</span> {reasonText(t, view)}
-        {view.reason && DETAILED.includes(view.reason.code) && view.reason.detail && <small>{view.reason.detail}</small>}</dd></>}
+        {view.reason && DETAILED.includes(view.reason.code) && view.reason.detail && <small>{view.reason.detail}</small>}
+        {view.reason?.install && <small>{t('live.install')} <code>{view.reason.install}</code></small>}</dd></>}
     </dl>
+    {/* One button in both looks, so that the focus stays on it when the sticker starts to run. */}
+    {onAsk && asks && view.reason?.code !== 'bad_source' && <button className={waits ? 'btn lf-ask' : 'plain lf-access'} type="button" onClick={onAsk}>{t(waits ? 'access.review' : 'access.its')}</button>}
     <button className="btn ghost lf-refresh" type="button" disabled={waiting} onClick={refresh}>{t(waiting ? 'live.refreshing' : 'live.refresh')}</button>
     {problem && <ProblemText problem={problem} />}
   </div>;

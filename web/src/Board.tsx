@@ -89,9 +89,9 @@ function Rows({ rows }: { rows: { text: string; done: boolean }[] }) {
 }
 /** A note as it hangs: the heading, the start of the text, what is still to do. `natural_size` in layout.py counts on these limits.
     A data sticker shows its value in place of the text. */
-function Folded({ item, live }: { item: Item; live?: LiveView }) {
+function Folded({ item, live, onAsk }: { item: Item; live?: LiveView; onAsk?(): void }) {
   const { title, text } = fold(item), rows = item.checklist ?? [];
-  if (live) return <>{title && <h2>{title}</h2>}<LiveFace view={live} from={builtinName(item)} /></>;
+  if (live) return <>{title && <h2>{title}</h2>}<LiveFace view={live} from={builtinName(item)} onAsk={onAsk} /></>;
   return <>
     {title && <h2>{title}</h2>}
     {item.kind === 'sketch_svg' ? <Drawing svg={item.body} /> : text && <p className={rows.length ? 'words two' : 'words'}>{text}</p>}
@@ -184,7 +184,7 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={lost} onKeyDown={keys} onClick={click}>
     {sticker ? <><Drawing svg={item.body} /><Marks item={item} /></>
       : <div className={'sheet' + (item.kind === 'sticky' ? ' ' + item.color : '')}>
-        <Folded item={item} live={value} />
+        <Folded item={item} live={value} onAsk={live ? () => world.open({ kind: 'access', key: owner.key, id: item.id }) : undefined} />
         {/* A data sticker has its own age; the day the card was written would only be mistaken for it. */}
         <div className="foot"><span>{item.hidden_from_peers && <span role="img" aria-label={t('hidden')}>🔒 </span>}{who && <><b>{who}</b>{!value && ', '}</>}{!value && stamp(t, item, now)}</span><Marks item={item} /></div>
       </div>}

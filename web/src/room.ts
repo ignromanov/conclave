@@ -3,7 +3,7 @@ import { isQuiet } from './words';
 import type { BoardData, BrokenStation, Item, LiveEvent, ProjectBoard, Room, Station, Team } from './types';
 import type { T } from './words';
 
-export type Dialog = { kind: 'item'; key: string; id: string } | { kind: 'archive' | 'summary'; key: string }
+export type Dialog = { kind: 'item' | 'access'; key: string; id: string } | { kind: 'archive' | 'summary'; key: string }
   /** `at` is a place on the 1600 x 900 scene; without it the board finds a free one. */
   | { kind: 'new'; key: string; at?: { x: number; y: number }; from?: { x: number; y: number } };
 

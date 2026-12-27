@@ -89,7 +89,7 @@ def read_script(subject: Subject, source: ScriptSource) -> bytes:
             os.close(descriptor)
 
 
-def _read_paths(subject: Subject, needs: Needs) -> tuple[Path, ...]:
+def read_paths(subject: Subject, needs: Needs) -> tuple[Path, ...]:
     """The granted read paths, resolved now: a link may have been made since the grant."""
     roots = [Path(r).resolve() for r in (subject.data_root, subject.code_root) if r]
     found = []
@@ -195,7 +195,7 @@ def _run_script(subject: Subject, source: ScriptSource) -> Result:
         sha256 = hashlib.sha256(data).hexdigest()
         if not GrantBook().allows(subject.project_id, source.file, sha256, needs):
             raise RunRefused("needs_grant", "the operator has not allowed what this script asks for")
-        read, network = _read_paths(subject, needs), tuple(needs.network)
+        read, network = read_paths(subject, needs), tuple(needs.network)
         given = _secrets(needs.secrets)
     env = {**given, "CONCLAVE_DATA": str(data_root)}
     if code_root:

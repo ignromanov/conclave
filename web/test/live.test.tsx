@@ -5,7 +5,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Note } from '../src/Board';
 import { Dialogs } from '../src/Dialogs';
+import type { ScriptInfo } from '../src/Access';
 import { ageWord, LiveFace, LiveOpen } from '../src/Live';
+import { LOCALES } from '../src/locales.js';
 import { announce, patchLive, sharedOwner, stationOwner, WorldProvider } from '../src/room';
 import type { World } from '../src/room';
 import type { Item, LiveEvent, LiveResult, LiveView, ProjectBoard, Room, Station } from '../src/types';
@@ -69,7 +71,7 @@ describe('the face of a data sticker', () => {
   });
   it('says why it is blocked, with the detail for a code it does not know', () => {
     const blocked = (code: string) => show(view(null, { status: 'blocked', every_s: null, tried_at: null, reason: { code, detail: 'the-detail' } }));
-    expect(blocked('needs_grant')).toContain('waiting for your permission');
+    expect(blocked('needs_grant')).toContain('needs access');
     expect(blocked('needs_grant')).not.toContain('the-detail');
     expect(blocked('something_new')).toContain('the-detail');
   });
@@ -353,5 +355,160 @@ describe('the old value of a run that failed', () => {
   it('is dimmed', () => {
     expect(show(view(number(74), failed))).toContain('lf-old');
     expect(show(view(number(74)))).not.toContain('lf-old');
+  });
+});
+
+describe('the dialog that gives a script its access', () => {
+  let root: Root | null = null, host: HTMLDivElement;
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  afterEach(() => { act(() => root?.unmount()); root = null; host?.remove(); vi.unstubAllGlobals(); });
+
+  const needs = { network: ['api.example.com'], secrets: ['EXAMPLE_TOKEN'], read: ['notes'] };
+  const script: Item = { ...card, source: { type: 'script', file: 'kai-cto/ci.py', needs, every: '15m' } };
+  const info = (part: Partial<ScriptInfo> = {}): ScriptInfo => ({
+    file: 'kai-cto/ci.py', advisor: 'kai-cto', text: 'print(1)\n', sha256: 'a'.repeat(64), needs,
+    reads: [{ said: 'notes', leads: '/home/someone/proj/notes' }], granted: false, had_grant: false, compared: null, changed: null, before: null, ...part,
+  });
+  type Call = { method: string; path: string; body?: unknown };
+  /** A server that answers each request from the queue for its method; the last answer stays. */
+  const server = (answers: Record<string, [number, object][]>) => {
+    const calls: Call[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: { method: string; body?: string }) => {
+      calls.push({ method: init.method, path, body: init.body && JSON.parse(init.body) });
+      const queue = answers[init.method], [status, body] = queue.length > 1 ? queue.shift()! : queue[0];
+      return { ok: status < 400, status, json: async () => body };
+    }));
+    return calls;
+  };
+  const open = async (item: Item = script, part: Partial<World> = {}, onClose = () => {}) => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); };
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const s = { ...station, items: [item] } as Station;
+    root = createRoot(host = document.body.appendChild(document.createElement('div')));
+    await act(async () => root!.render(<WorldProvider value={world({ room: { state_colors: {}, teams: [], stations: [s] }, ...part })}><Dialogs dialog={{ kind: 'access', key: 'p/kai-cto', id: 'a' }} onClose={onClose} /></WorldProvider>));
+    return host;
+  };
+  const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name);
+  const click = (name: string) => act(async () => button(name)!.click());
+  const text = () => host.textContent!;
+
+  it('lists what is asked in words, the source as text, and warns where it can be sent', async () => {
+    server({ GET: [[200, info({ text: '<img src=x onerror=alert(1)>\n' })]] });
+    await open();
+    for (const said of ['Kai', 'kai-cto/ci.py', 'api.example.com', 'EXAMPLE_TOKEN', 'notes', '/home/someone/proj/notes', 'can send what it reads', '<img src=x onerror=alert(1)>']) expect(text()).toContain(said);
+    expect(host.querySelector('img')).toBeNull();
+    expect(host.querySelector('a')).toBeNull();
+  });
+  it('says so when it asks for no network, secrets or files', async () => {
+    server({ GET: [[200, info({ needs: { network: [], secrets: [], read: ['notes'] } })]] });
+    await open();
+    expect(text()).toContain('no network');
+    expect(text()).not.toContain('can send what it reads');
+  });
+  it('shows a path once when it leads where it says', async () => {
+    server({ GET: [[200, info({ needs: { ...needs, read: ['/srv/data'] }, reads: [{ said: '/srv/data', leads: '/srv/data' }] })]] });
+    await open();
+    expect(text().split('/srv/data')).toHaveLength(2);
+  });
+  it('makes hidden characters visible and says there are some', async () => {
+    server({ GET: [[200, info({ text: 'a\u202Eb\u200Bc\u3164d\re\n\tok\n' })]] });
+    await open();
+    expect([...host.querySelectorAll('.code mark')].map((m) => m.textContent)).toEqual(['U+202E', 'U+200B', 'U+3164', 'U+000D']);
+    expect(text()).toContain('hidden characters');
+    expect(host.querySelector('.code')!.textContent).not.toMatch(/[\u202E\u200B\u3164\r]/);
+  });
+  it('says nothing of hidden characters where there are none', async () => {
+    server({ GET: [[200, info()]] });
+    await open();
+    expect(text()).not.toContain('hidden characters');
+  });
+  it('keeps the whole of a long script', async () => {
+    const long = Array.from({ length: 3000 }, (_, i) => 'line ' + i).join('\n');
+    server({ GET: [[200, info({ text: long })]] });
+    await open();
+    expect(host.querySelector('.code')!.textContent).toBe(long);
+  });
+  it('shows what changed since the last grant, and what it newly asks', async () => {
+    server({ GET: [[200, info({ had_grant: true, compared: 'grant', changed: '--- before\n+++ now\n-print(0)\n+print(1)', before: { network: ['old.example.com'], secrets: ['EXAMPLE_TOKEN'], read: ['notes'] } })]] });
+    await open();
+    expect([...host.querySelectorAll('.code .add, .code .del')].map((l) => l.textContent)).toEqual(['-print(0)\n', '+print(1)']);
+    for (const said of ['since you allowed it', 'new', 'No longer asked', 'old.example.com']) expect(text()).toContain(said);
+    expect(button('Withdraw access')).toBeDefined();
+  });
+  it('does not focus the button that allows, and Enter alone does not press it', async () => {
+    const calls = server({ GET: [[200, info()]], POST: [[200, { granted: true }]] });
+    await open();
+    const allow = button('Allow this access')!;
+    expect(document.activeElement).not.toBe(allow);
+    expect(allow.type).toBe('button');
+    expect(allow.closest('form')).toBeNull();
+    expect(allow.autofocus).toBe(false);
+    expect(calls.map((c) => c.method)).toEqual(['GET']);
+  });
+  it('sends what it showed, once for two clicks, and closes', async () => {
+    const closed = vi.fn(), reload = vi.fn(async () => {});
+    const calls = server({ GET: [[200, info()]], POST: [[200, { granted: true }]] });
+    await open(script, { reload }, closed);
+    await act(async () => { const allow = button('Allow this access')!; allow.click(); allow.click(); });
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([{ method: 'POST', path: '/api/projects/p/boards/kai-cto/items/a/grant', body: { sha256: 'a'.repeat(64), needs } }]);
+    expect(reload).toHaveBeenCalled();
+    expect(closed).toHaveBeenCalled();
+  });
+  it('stays open when the script changed, shows the new one and asks again', async () => {
+    const closed = vi.fn();
+    const calls = server({
+      GET: [[200, info()], [200, info({ sha256: 'b'.repeat(64), text: 'print(2)\n', compared: 'shown', changed: '-print(1)\n+print(2)', before: needs })]],
+      POST: [[409, { error: { code: 'source_changed', detail: 'changed' } }], [200, { granted: true }]],
+    });
+    await open(script, {}, closed);
+    await click('Allow this access');
+    expect(closed).not.toHaveBeenCalled();
+    expect(calls.at(-1)!.path).toBe('/api/projects/p/boards/kai-cto/items/a/source?since=' + 'a'.repeat(64));
+    for (const said of ['Nothing was allowed', 'since what you were reading', 'print(2)']) expect(text()).toContain(said);
+    await click('Allow this access');
+    expect((calls.at(-1)!.body as { sha256: string }).sha256).toBe('b'.repeat(64));
+    expect(closed).toHaveBeenCalled();
+  });
+  it('withdraws access that was given', async () => {
+    const calls = server({ GET: [[200, info({ granted: true, had_grant: true, compared: 'grant', before: needs })]], DELETE: [[200, { granted: false }]] });
+    await open();
+    expect(button('Allow this access')).toBeUndefined();
+    await click('Withdraw access');
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/projects/p/boards/kai-cto/items/a/grant' });
+  });
+  it('offers nothing to allow when the server will not show the script', async () => {
+    server({ GET: [[400, { error: { code: 'not_text', detail: 'not UTF-8' } }]] });
+    await open();
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('not UTF-8');
+    expect(button('Allow this access')).toBeUndefined();
+  });
+
+  const blocked = (code: string, install?: string) => view(null, { status: 'blocked', tried_at: null, reason: { code, detail: 'the-detail', install } });
+  const face = (v: LiveView, onAsk = () => {}) => renderToStaticMarkup(<WorldProvider value={world()}><LiveFace view={v} onAsk={onAsk} /></WorldProvider>);
+  it('says on the sticker that it needs access, with a button', () => {
+    expect(face(blocked('needs_grant'))).toContain('needs access');
+    expect(face(blocked('needs_grant'))).toMatch(/<button[^>]*>Review access<\/button>/);
+    for (const code of ['sandbox_missing', 'sandbox_version', 'sandbox_broken', 'secret_missing', 'bad_source', 'secret']) {
+      expect(face(blocked(code))).not.toContain('<button');
+      expect(face(blocked(code))).not.toContain('the-detail');
+    }
+  });
+  it('shows how to install the sandbox, and no button to allow', () => {
+    const install = 'npm i -g example@1';
+    for (const code of ['sandbox_missing', 'sandbox_version']) {
+      const html = renderToStaticMarkup(<WorldProvider value={world()}><LiveOpen owner={stationOwner(station)} item={script} view={blocked(code, install)} onAsk={() => {}} /></WorldProvider>);
+      expect(html).toContain(install);
+      expect(html).not.toContain('Review access');
+    }
+  });
+  it('keeps a quiet way to the same dialog, for a script that asks for something', () => {
+    const opened = (item: Item) => renderToStaticMarkup(<WorldProvider value={world()}><LiveOpen owner={stationOwner(station)} item={item} view={view(number(1))} onAsk={() => {}} /></WorldProvider>);
+    expect(opened(script)).toContain('Its access');
+    expect(opened(card)).not.toContain('Its access');
+    expect(opened({ ...script, source: { type: 'script', file: 'kai-cto/ci.py', needs: {} } })).not.toContain('Its access');
+  });
+  it('has every word in every language', () => {
+    for (const [key] of Object.entries(LOCALES.en)) expect(Object.keys(LOCALES.ru)).toContain(key);
   });
 });

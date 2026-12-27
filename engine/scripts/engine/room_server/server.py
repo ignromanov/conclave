@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import yaml
 
 from engine.avatar_render import SHIPPED_KIT, render_advisor_svg
+from engine.live import access
 from engine.room_server.refresher import LiveRefresher
 from engine.room_server.security import (
     LOOPBACK_HOSTS,
@@ -36,6 +37,8 @@ from enginelib.board import (
 )
 from enginelib.board.avatar import load_manifest, resolve_pose
 from enginelib.board.files import explain, validated
+from enginelib.board.grants import GrantBook
+from enginelib.board.live import Needs, ScriptSource
 from enginelib.board.live_cache import about_value
 from enginelib.board.personality_avatar import (
     find_personality_path,
@@ -120,6 +123,7 @@ class RoomServer(ThreadingHTTPServer):
         self.project_only = project_only
         self.ui_dir = ui_dir
         self.svg1_kit_dir = svg1_kit_dir
+        self.shown = access.Shown()
         # Before the bind: a failed one calls `server_close`.
         self.refresher = LiveRefresher(lambda: _projects_for_server(self), watcher)
         super().__init__(server_address, handler_cls)
@@ -447,6 +451,8 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             handle(unquote(urlparse(self.path).path))
         except _HttpError as exc:
             self._refuse(exc.code, str(exc))
+        except access.AccessRefused as exc:
+            self._refuse(exc.status, str(exc), exc.code)
         except TerritoryError as exc:
             self._refuse(403, str(exc), "territory")
         except BoardDamagedError as exc:
@@ -556,6 +562,11 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
                 grid=(qs.get("grid") or ["0"])[0] in ("1", "true", "yes"),
             )
             self._send_bytes(200, "image/svg+xml; charset=utf-8", svg.encode("utf-8"))
+        elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "source":
+            self._check_same_origin()  # a script is for our own page to read
+            _item, source, subject = self._data_sticker(r)
+            since = parse_qs(urlparse(self.path).query).get("since", [""])[0]
+            self._send_json(200, access.describe(subject, source, self.server.shown, since))
         elif r.rest:
             raise _HttpError(404, "not found")
         else:
@@ -566,6 +577,49 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
                 if r.advisor
                 else _project_board_payload(r.project, self.server.refresher),
             )
+
+    def _data_sticker(self, r: _Route) -> tuple[BoardItem, Any, Any]:
+        """The item of a grant route, and whom it runs for."""
+        found = self.server.refresher.lookup(r.project.project_id, r.key, r.rest[1])
+        if found is None:
+            raise _HttpError(404, "data sticker not found")
+        if isinstance(found, dict):
+            raise access.AccessRefused(400, found["code"], found["detail"])
+        item, source, subject = found
+        # The runner refuses it too: a grant here would allow nothing.
+        if isinstance(source, ScriptSource) and item.by not in ("", subject.advisor):
+            raise access.AccessRefused(
+                400, "bad_source", f"the sticker of {item.by} cannot run this script"
+            )
+        return item, source, subject
+
+    def _allow(self, r: _Route) -> None:
+        body = self._read_json()
+        sha256 = body.get("sha256")
+        if not isinstance(sha256, str):
+            raise _HttpError(400, "sha256 must be a string")
+        asked = body.get("needs")
+        if not isinstance(asked, dict):
+            raise _HttpError(400, "needs must be an object")
+        needs = validated(Needs, asked)
+        _item, source, subject = self._data_sticker(r)
+        try:
+            file = access.allow(subject, source, sha256, needs)
+        except BoardDamagedError as exc:
+            raise access.AccessRefused(500, "grants_damaged", str(exc)) from None
+        self.server.refresher.access_changed(subject.project_id, file, withdrawn=False)
+        self._send_json(200, {"granted": True})
+
+    def _withdraw(self, r: _Route) -> None:
+        _item, source, subject = self._data_sticker(r)
+        if not isinstance(source, ScriptSource):
+            raise access.AccessRefused(400, "builtin", "a built-in needs no grant")
+        try:
+            GrantBook().revoke(subject.project_id, source.file)
+        except BoardDamagedError as exc:
+            raise access.AccessRefused(500, "grants_damaged", str(exc)) from None
+        self.server.refresher.access_changed(subject.project_id, source.file, withdrawn=True)
+        self._send_json(200, {"granted": False})
 
     def _serve_spa(self, route: str) -> None:
         ui_dir = self.server.ui_dir
@@ -667,6 +721,8 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             if not self.server.refresher.request(r.project.project_id, r.key, r.rest[1]):
                 raise _HttpError(404, "data sticker not found")
             self._send_json(202, {"queued": True})
+        elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "grant":
+            self._allow(r)
         else:
             raise _HttpError(404, "not found")
 
@@ -707,6 +763,8 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
         if len(r.rest) == 2 and r.rest[0] == "items":
             removed = r.store.unpin_item(r.key, r.rest[1], actor="user")
             self._send_json(200, {"deleted": removed.id})
+        elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "grant":
+            self._withdraw(r)
         elif len(r.rest) == 4 and (r.rest[0], r.rest[2]) == ("items", "comments"):
             gone = r.store.remove_comment(r.key, r.rest[1], r.rest[3], by="user", actor="user")
             self._send_json(200, {"deleted": gone.id})

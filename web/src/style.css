@@ -145,6 +145,12 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 .lf-old :is(svg,.lf-bar,.lf-dot){opacity:.55}
 .live .lf :is(.lf-why,.lf-more,.lf-note,.lf-age,.lf-state){font-size:max(12px,calc(17*var(--u)))}
 
+/* Above the button that opens the whole note. */
+.sheet .lf-ask{position:relative;z-index:71;margin-top:calc(6*var(--u));padding:calc(4*var(--u)) calc(12*var(--u));font:700 calc(18*var(--u))/1.3 var(--body);border-color:#231c15;background:#231c15;color:#fffdf8}
+.live .sheet .lf-ask{font-size:max(13px,calc(18*var(--u)))}
+/* A lifted paper would take the button under the one that opens the note. */
+.live .item:hover .sheet:has(.lf-ask){transform:none}
+
 /* The opened sticker: the same pieces at reading size, and nothing is cut. */
 .lf.whole{margin-top:14px;font-size:16px;line-height:1.35}
 .lf.whole :is(p,th,td,.lf-text,.lf-side){white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
@@ -187,6 +193,27 @@ dialog .lf-filter input{margin:4px 0 10px;padding:8px 12px;background:#efe8da;fo
 .lf-made dt{color:#54483a}
 .lf-made dd{margin:0}
 dialog .lf-refresh{font-size:15px}
+dialog .lf-ask{display:block;margin-bottom:10px;font-size:15px}
+dialog .lf-access{display:block;margin:0 0 10px -4px}
+.lf-made code{overflow-wrap:anywhere;font:13px/1.4 var(--mono)}
+
+/* reading a script before it is allowed */
+@media (min-width:761px){dialog.access{width:min(720px,calc(100vw - 24px))}}
+.access .paper{display:grid;gap:8px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.access h2{margin-right:34px}
+.access h3{margin:10px 0 0;font:700 20px/1.2 var(--sign)}
+.access ul{list-style:none;display:grid;gap:4px}
+.access :is(code,.code){font:14px/1.5 var(--mono)}
+.access .state{font-weight:700}
+.access .leads{display:block;padding-left:16px;color:#54483a;font-size:15px}
+.access .new{margin-left:6px;padding:0 6px;border:1px solid currentColor;border-radius:2px;font-size:13px}
+.access .warn{border-left:5px solid #a3341f;background:#fbeae6;color:#231c15;padding:8px 12px}
+/* In the order the characters are stored: letters written right to left must not rearrange a line of code. */
+.access .code{margin:0;max-height:42dvh;overflow:auto;padding:10px 12px;border:1px solid var(--rule);background:#f4efe4;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;direction:ltr;unicode-bidi:bidi-override}
+.access .code span{display:block}
+.access .code .add{background:#dcefdc}.access .code .del{background:#f6dcd6}
+.access mark{padding:0 3px;border-radius:2px;background:#7a1f10;color:#fff;font-size:12px}
+.access .row{margin-top:10px}
 .about{color:#54483a;font-size:14px;overflow-wrap:break-word}
 
 /* project board */

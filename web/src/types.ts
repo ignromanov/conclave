@@ -28,7 +28,7 @@ export type LiveResult = { note: string; level: Level; as_of: string | null } & 
 export interface LiveView {
   status: 'ok' | 'failed' | 'blocked' | 'pending';
   /** The last good result, kept through failures. */ result: LiveResult | null;
-  as_of: string | null; tried_at: string | null; every_s: number | null; reason: { code: string; detail: string } | null;
+  as_of: string | null; tried_at: string | null; every_s: number | null; reason: { code: string; detail: string; /** The command that installs the sandbox. */ install?: string } | null;
   /** The history of a number. */ points: { at: string; value: number }[];
 }
 /** The `data_updated` event. `board` is an advisor's id, or the project id for the shared board. */

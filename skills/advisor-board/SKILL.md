@@ -43,6 +43,7 @@ The Corkboard Room (Spec 123) is an **asynchronous overview** of every advisor's
 - **A reaction is a mood, not an instruction:** 👍 from the operator does not approve work or answer a question. Wait for words.
 - **Cite numbers with source and date.** Cards show their created/updated date so freshness is visible.
 - **Accidental secret/PII:** the operator runs `python3 -m engine board purge <item-id> --advisor <id> --reason "<why>"`, which scrubs the content and leaves an audit tombstone. If the note was ever permanent, git history still has it, so the secret must be revoked.
+- **Access of a script is the operator's to give.** A data sticker whose script has `needs` waits until the operator reads it in the room and allows it. Never call the room's grant endpoint or write its `grants.json`: ask the operator, on the board.
 
 ## 4. Shell-Safe CLI Reference (`python3 -m engine`)
 

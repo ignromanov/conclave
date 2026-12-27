@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
+import { AccessSheet } from './Access';
 import { asProblem, call } from './api';
 import { Content } from './Board';
 import { LiveOpen, moment, ProblemText } from './Live';
@@ -17,7 +18,7 @@ export { ProblemText };
 
 /** A sheet lifted off the board: it opens over the place it hangs and closes on Esc or a press beside it.
     `leave` runs first and can keep it open, so what was typed is never lost by closing. */
-function Sheet({ label, tone = '', from, typing, leave, onClose, children }: { label: string; tone?: string; from?: Point | null; typing?: boolean; leave?(): Promise<boolean>; onClose(): void; children(close: () => void): ReactNode }) {
+export function Sheet({ label, tone = '', from, typing, leave, onClose, children }: { label: string; tone?: string; from?: Point | null; typing?: boolean; leave?(): Promise<boolean>; onClose(): void; children(close: () => void): ReactNode }) {
   const { t } = useWorld(), ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const el = ref.current!, put = () => {
@@ -139,16 +140,18 @@ function ItemSheet({ owner, item, from, onClose }: { owner: Owner; item: Item; f
   const [sure, setSure] = useState(false), [problem, setProblem] = useState<Problem | null>(null), draft = useAutosave(item, path, reload);
   const value = owner.data.live?.[item.id];
   const own = item.author === 'user' && item.kind !== 'sketch_svg', last = item.comments.at(-1)?.id;
+  const [asking, setAsking] = useState(false);
   useEffect(() => markRead(item), [last]);
   const attempt = (work: Promise<unknown>) => { setProblem(null); return work.then(reload, (e) => setProblem(asProblem(e))); };
   const react = (emoji: string, on: boolean) => attempt(on ? call('POST', path + '/reactions', { emoji }) : call('DELETE', path + '/reactions/' + encodeURIComponent(emoji)));
   const about = [nameOf(world, owner.pid, item.by), item.hidden_from_peers && t('hidden'), dates(t, item, now)].filter(Boolean).join(', ');
-  return <Sheet label={item.title || t('note')} tone={item.kind === 'sticky' ? item.color : ''} from={from} leave={own && !sure ? draft.leave : undefined} onClose={onClose}>{(close) => <>
+  // The access dialog lies over this one as its sibling: a child would pass its close and cancel on to it.
+  return <><Sheet label={item.title || t('note')} tone={item.kind === 'sticky' ? item.color : ''} from={from} leave={own && !sure ? draft.leave : undefined} onClose={onClose}>{(close) => <>
     <div className="paper">
       <p className="dim" aria-live="polite">{about}{draft.status && ', ' + t('note.' + draft.status)}</p>
       {own ? <><Fields {...draft.text} onTitle={(title) => draft.change({ title })} onBody={(body) => draft.change({ body })} onLeave={draft.save} onDone={close} />
           {item.checklist && <div className="text"><Content item={{ ...item, body: '' }} /></div>}</>
-        : <>{item.title && <h2>{item.title}</h2>}{value ? <LiveOpen owner={owner} item={item} view={value} /> : <div className="text"><Content item={item} /></div>}</>}
+        : <>{item.title && <h2>{item.title}</h2>}{value ? <LiveOpen owner={owner} item={item} view={value} onAsk={() => setAsking(true)} /> : <div className="text"><Content item={item} /></div>}</>}
       {draft.problem && <ProblemText problem={draft.problem} />}
       <Reactions owner={owner} item={item} react={react} />
     </div>
@@ -163,7 +166,9 @@ function ItemSheet({ owner, item, from, onClose }: { owner: Owner; item: Item; f
         <button className="btn ghost" type="button" autoFocus onClick={() => setSure(false)}>{t('note.keep')}</button>
       </div></div>}
     </div>
-  </>}</Sheet>;
+  </>}</Sheet>
+  {asking && <AccessSheet owner={owner} item={item} onClose={() => setAsking(false)} />}
+  </>;
 }
 
 /** What was typed into a new note and not pinned yet, by board: a stray press outside must not cost it. */
@@ -221,12 +226,18 @@ function spotOf(selector: string): Point | null {
 
 export function Dialogs({ dialog, onClose }: { dialog: Dialog | null; onClose(): void }) {
   const { room } = useWorld(), owner = dialog && findOwner(room, dialog.key);
-  const item = dialog?.kind === 'item' ? owner?.data.items.find((it) => it.id === dialog.id) : undefined;
-  const vanished = !!dialog && (!owner || (dialog.kind === 'item' && !item));
+  const item = dialog?.kind === 'item' || dialog?.kind === 'access' ? owner?.data.items.find((it) => it.id === dialog.id) : undefined;
+  const vanished = !!dialog && (!owner || ((dialog.kind === 'item' || dialog.kind === 'access') && !item));
   useEffect(() => { if (vanished) onClose(); }, [vanished]);
   if (!dialog || !owner) return null;
   if (dialog.kind === 'new') return <NewSheet owner={owner} at={dialog.at} from={dialog.from} onClose={onClose} />;
   if (dialog.kind === 'archive') return <ArchiveSheet owner={owner} onClose={onClose} />;
   if (dialog.kind === 'summary') return <SummarySheet owner={owner} from={spotOf('.brief')} onClose={onClose} />;
-  return item ? <ItemSheet key={item.id} owner={owner} item={item} from={spotOf('[data-item="' + CSS.escape(item.id) + '"]')} onClose={onClose} /> : null;
+  if (!item) return null;
+  // After a grant the button that asked is gone, or soon will be: the focus goes back to its note.
+  if (dialog.kind === 'access') return <AccessSheet owner={owner} item={item} onClose={(done) => {
+    onClose();
+    if (done) setTimeout(() => document.querySelector<HTMLElement>('.live [data-item="' + CSS.escape(item.id) + '"] .open')?.focus());
+  }} />;
+  return <ItemSheet key={item.id} owner={owner} item={item} from={spotOf('[data-item="' + CSS.escape(item.id) + '"]')} onClose={onClose} />;
 }

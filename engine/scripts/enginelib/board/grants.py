@@ -189,8 +189,12 @@ def _refused_read(path: str) -> str:
     return ""
 
 
-def _as_sets(needs: Needs) -> tuple[frozenset[str], ...]:
-    return frozenset(needs.network), frozenset(needs.secrets), frozenset(needs.read)
+def same_needs(one: Needs, other: Needs) -> bool:
+    """Whether two ask for the same, in whatever order it is written."""
+    return all(
+        set(getattr(one, field)) == set(getattr(other, field))
+        for field in ("network", "secrets", "read")
+    )
 
 
 class GrantBook:
@@ -207,7 +211,7 @@ class GrantBook:
     def allows(self, project_id: str, file: str, sha256: str, needs: Needs) -> bool:
         """Whether exactly these bytes with exactly these needs were granted, and still may be."""
         grant = self.last(project_id, file)
-        if grant is None or grant.sha256 != sha256 or _as_sets(grant.needs) != _as_sets(needs):
+        if grant is None or grant.sha256 != sha256 or not same_needs(grant.needs, needs):
             return False
         try:
             check_needs(needs)  # a link on a read path may have moved since the grant

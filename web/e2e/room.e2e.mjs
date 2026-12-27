@@ -1,9 +1,9 @@
 // A real "engine room serve", two throwaway projects, the installed Chrome.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
@@ -13,6 +13,9 @@ const home = mkdtempSync(join(tmpdir(), 'room-e2e-'));
 const env = { ...process.env, PYTHONPATH: scripts, CONCLAVE_ROOM_HOME: join(home, 'room'), CONCLAVE_AI_ROOT: join(home, 'alpha', '.conclave'), CLAUDE_PROJECT_DIR: join(home, 'alpha') };
 delete env.ADVISOR_NAME;
 env.CLAUDE_CODE_SESSION_ID = 'e2e';
+// Invented: the script sticker is given it once allowed, and never prints it.
+env.EXAMPLE_TOKEN = 'invented-value-for-e2e';
+const sandbox = (env.PATH ?? '').split(delimiter).some((folder) => existsSync(join(folder, 'srt')));
 const python = (...args) => execFileSync('python3', args, { env, cwd: home, encoding: 'utf8' });
 const step = (name) => console.log('ok  ' + name);
 
@@ -270,6 +273,62 @@ try {
   assert.equal(await page.evaluate(() => window.notReloaded), true);
   assert.equal(dirty(beta), '');
   step('Refresh brings the new value without a reload, and the boards stay clean in git');
+
+  const drafts = sticker('Drafts'), access = page.locator('dialog.access'), book = join(home, 'room', 'grants.json');
+  const review = drafts.getByRole('button', { name: 'Review access' });
+  await drafts.locator('.lf-state', { hasText: 'needs access' }).waitFor({ timeout: 10000 });
+  await review.click();
+  await access.locator('.code', { hasText: 'CONCLAVE_DATA' }).waitFor();
+  for (const said of ['api.example.com', 'EXAMPLE_TOKEN', 'ops/specs', 'can send what it reads']) assert.match(await access.textContent(), new RegExp(said));
+  assert.equal(await page.evaluate(() => document.activeElement.matches('dialog.access')), true);
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => !!document.activeElement.closest('dialog.access') || document.activeElement === document.body), true, 'the focus left the dialog');
+  }
+  await page.keyboard.press('Escape');
+  await access.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Review access');
+  assert.equal(existsSync(book), false);
+  step('a script asks on its sticker; reading it gives nothing, and the focus comes back');
+
+  // Without the sandbox tool the grant is kept and the sticker says why it still does not run.
+  const ran = sandbox ? drafts.locator('.lf-hero b', { hasText: /^2$/ }) : drafts.locator('.lf-state', { hasText: 'no sandbox here' });
+  await review.click();
+  await access.getByRole('button', { name: 'Allow this access' }).click();
+  await access.waitFor({ state: 'detached' });
+  await ran.waitFor({ timeout: 30000 });
+  assert.equal(await page.locator('dialog').count(), 0);
+  step(sandbox ? 'allowed, the script runs in the sandbox' : 'allowed, but there is no sandbox tool on PATH');
+
+  await drafts.getByRole('button', { name: /^Open/ }).click();
+  await page.locator('dialog .lf-access').click();
+  await access.getByRole('button', { name: 'Withdraw access' }).click();
+  await access.waitFor({ state: 'detached' });
+  await drafts.locator('.lf-state', { hasText: 'needs access' }).waitFor({ timeout: 2000 });
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  step('withdrawn from the opened sticker, it is blocked at once');
+
+  await review.click();
+  await access.getByRole('button', { name: 'Allow this access' }).click();
+  await ran.waitFor({ timeout: 30000 });
+  appendFileSync(join(beta.root, 'agent-memory', 'advisors', 'boards', 'scripts', 'sage-cto', 'drafts.py'), '# one more line \u200b\n');
+  await drafts.getByRole('button', { name: /^Open/ }).click();
+  await page.locator('dialog .lf-refresh').click();
+  await page.locator('dialog .lf-ask').click();
+  await access.locator('.code .add', { hasText: 'one more line' }).waitFor();
+  assert.match(await access.textContent(), /hidden characters/);
+  assert.equal(await access.locator('.code mark').first().textContent(), 'U+200B');
+  await page.setViewportSize({ width: 390, height: 800 });
+  assert.ok(await access.evaluate((el) => el.scrollWidth <= el.clientWidth), 'the dialog scrolls sideways on a phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.keyboard.press('Escape');
+  await access.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('dialog').count(), 1);
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  step('one changed line takes the access back, and the dialog shows the line');
   await page.keyboard.press('Escape');
   await kai(alpha).waitFor();
 

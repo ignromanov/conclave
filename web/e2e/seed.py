@@ -93,6 +93,32 @@ def data_stickers(root: Path, store: BoardStore, slug: str) -> None:
         )
 
 
+#: A script that asks for more than the default: the room runs it only once the operator allows it.
+DRAFTS = """import json, os
+from pathlib import Path
+
+specs = Path(os.environ["CONCLAVE_DATA"], "ops", "specs")
+drafts = [p for p in specs.glob("*/spec.md") if "status: proposed" not in p.read_text()]
+print(json.dumps({"show": "number", "value": len(drafts), "unit": "approved"}))
+"""
+
+
+def script_sticker(store: BoardStore, slug: str) -> None:
+    script = store.boards_dir / "scripts" / slug / "drafts.py"
+    script.parent.mkdir(parents=True)
+    script.write_text(DRAFTS, encoding="utf-8")
+    needs = {"network": ["api.example.com"], "secrets": ["EXAMPLE_TOKEN"], "read": ["ops/specs"]}
+    at = format_iso(utc_now())
+    store.pin_item(
+        slug,
+        BoardItem(
+            id="", scope="permanent", kind="card", title="Drafts",
+            source={"type": "script", "file": f"{slug}/drafts.py", "needs": needs},
+            created_at=at, updated_at=at,
+        ),
+    )
+
+
 def main(home: Path) -> None:
     registry = RoomRegistry(home=home / "room")
     out = []
@@ -127,6 +153,7 @@ def main(home: Path) -> None:
             )
         if name == "Beta":
             data_stickers(root, store, "sage-cto")
+            script_sticker(store, "sage-cto")
         for cmd in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "seed"]):
             subprocess.run(["git", *cmd], cwd=root, check=True)
         out.append({"root": str(root), "pid": entry.project_id})

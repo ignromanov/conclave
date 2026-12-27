@@ -1,6 +1,7 @@
 """Tests for Task 6: loopback HTTP server, CSRF guard, layout isolation, jailed static & SSE."""
 from __future__ import annotations
 
+import hashlib
 import json
 import socket
 import struct
@@ -14,6 +15,7 @@ from urllib.parse import quote
 
 import pytest
 
+from engine.live import runner, sandbox
 from engine.live.builtins import BUILTINS, Builtin
 from engine.room_server import create_server
 from engine.room_server.security import resolve_jailed_asset
@@ -621,3 +623,214 @@ def test_a_foreign_page_cannot_open_the_event_stream(tmp_path: Path, headers, st
         srv.shutdown()
         srv.server_close()
         t.join(timeout=2)
+
+
+# ── Spec 126, 5.4: the operator reads a script and gives or withdraws its access ──────────
+
+_NEEDS = {"network": ["api.example.com"], "secrets": [], "read": ["notes"]}
+_BODY = "print('{\"show\": \"number\", \"value\": 1}')\n"
+
+
+@pytest.fixture
+def asking(room, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A room with one script sticker. The sandbox is a stand-in: these tests are about the grant."""
+    monkeypatch.setenv("CONCLAVE_ROOM_HOME", str(tmp_path / "room"))
+    monkeypatch.setattr(runner, "run_sandboxed", lambda *a, **k: '{"show": "number", "value": 1}')
+    (room.root / "notes").mkdir()
+    script = room.store.boards_dir / "scripts" / "kai-cto" / "ci.py"
+    script.parent.mkdir(parents=True)
+    script.write_text(_BODY, encoding="utf-8")
+    book = tmp_path / "room" / "grants.json"
+
+    def hang(needs=None, *, store=room.store, key="kai-cto", **fields) -> str:
+        ts = format_iso(utc_now())
+        source = {"type": "script", "file": "kai-cto/ci.py", "needs": _NEEDS if needs is None else needs}
+        item = BoardItem(id="", scope="permanent", kind="card", title="CI", source=source,
+                         created_at=ts, updated_at=ts, **fields)
+        return store.pin_item(key, item, by=fields.get("by"), max_permanent=99)[0].id
+
+    item = hang()
+    url = f"{room.board}/items/{item}"
+
+    def sha() -> str:
+        return hashlib.sha256(script.read_bytes()).hexdigest()
+
+    def allow(needs=_NEEDS, digest: str | None = None, path: str = url):
+        return room.call("POST", f"{path}/grant", {"sha256": digest or sha(), "needs": needs})
+
+    def view(board: str = room.board, item_id: str = item) -> dict:
+        assert room.srv.refresher.wait_idle(5)
+        return room.call("GET", board)[1]["live"][item_id]
+
+    return SimpleNamespace(**vars(room), script=script, book=book, item=item, url=url, hang=hang,
+                           sha=sha, allow=allow, view=view)
+
+
+def test_source_shows_what_the_script_asks_and_where_its_paths_lead(asking) -> None:
+    (asking.root / "seen").symlink_to(asking.root / "notes")
+    other = asking.hang({"read": ["seen"]})
+    code, got = asking.call("GET", f"{asking.url}/source")
+    assert code == 200
+    assert (got["text"], got["sha256"], got["needs"]) == (_BODY, asking.sha(), _NEEDS)
+    assert (got["granted"], got["had_grant"], got["changed"], got["before"]) == (False, False, None, None)
+    assert (got["file"], got["advisor"]) == ("kai-cto/ci.py", "kai-cto")
+    assert got["reads"] == [{"said": "notes", "leads": str((asking.root / "notes").resolve())}]
+    linked = asking.call("GET", f"{asking.board}/items/{other}/source")[1]
+    assert linked["reads"][0]["leads"] == str((asking.root / "notes").resolve())
+    assert not asking.book.exists()
+
+
+def test_a_grant_needs_the_token_the_origin_and_our_own_page(asking) -> None:
+    body = {"sha256": asking.sha(), "needs": _NEEDS}
+    grant = f"{asking.base}{asking.url}/grant"
+    assert _req(grant, method="POST", headers={"Origin": asking.base}, data=body)[0] == 403
+    assert _req(grant, method="POST", headers={"X-Conclave-CSRF": asking.srv.csrf_token}, data=body)[0] == 403
+    foreign = {**asking.auth, "Origin": "http://evil.example.com"}
+    assert _req(grant, method="POST", headers=foreign, data=body)[0] == 403
+    assert _req(grant, method="DELETE", headers={"Origin": asking.base})[0] == 403
+    source = f"{asking.base}{asking.url}/source"
+    assert _req(source, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
+    assert _req(source, headers={"Origin": "http://evil.example.com"})[0] == 403
+    assert not asking.book.exists()
+
+
+def test_a_stale_hash_or_other_needs_are_refused_and_nothing_is_stored(asking) -> None:
+    for needs, digest in (
+        (_NEEDS, "0" * 64),
+        ({**_NEEDS, "network": []}, None),
+        ({**_NEEDS, "secrets": ["API_TOKEN"]}, None),
+    ):
+        code, got = asking.allow(needs, digest)
+        assert (code, got["error"]["code"]) == (409, "source_changed")
+    seen = asking.sha()
+    asking.script.write_text(_BODY + "# more\n", encoding="utf-8")
+    assert asking.allow(digest=seen)[0] == 409
+    assert not asking.book.exists()
+
+
+def test_a_grant_keeps_the_bytes_just_read_and_runs_the_sticker(asking) -> None:
+    code, got = asking.allow()
+    assert (code, got) == (200, {"granted": True})
+    [kept] = json.loads(asking.book.read_text(encoding="utf-8"))["grants"]
+    assert (kept["text"], kept["sha256"], kept["needs"], kept["file"], kept["project_id"]) == (
+        _BODY, asking.sha(), _NEEDS, "kai-cto/ci.py", asking.pid)
+    assert asking.view()["status"] == "ok"
+    assert asking.call("GET", f"{asking.url}/source")[1]["granted"] is True
+
+
+def test_withdrawal_blocks_every_sticker_of_the_script_at_once(asking) -> None:
+    shared = ProjectBoardStore(asking.root, asking.pid)
+    twin = asking.hang(store=shared, key=asking.pid, by="kai-cto")
+    assert asking.allow()[0] == 200
+    assert asking.view()["status"] == "ok"
+    assert asking.view(asking.shared, twin)["status"] == "ok"
+    asking.srv.refresher.stop()  # no worker: what follows is what the request itself did
+    assert asking.call("DELETE", f"{asking.url}/grant") == (200, {"granted": False})
+    for board, item in ((asking.board, asking.item), (asking.shared, twin)):
+        live = asking.call("GET", board)[1]["live"][item]
+        assert (live["status"], live["reason"]["code"]) == ("blocked", "needs_grant")
+    assert json.loads(asking.book.read_text(encoding="utf-8"))["grants"] == []
+
+
+def test_a_sticker_of_the_shared_board_can_be_granted(asking) -> None:
+    shared = ProjectBoardStore(asking.root, asking.pid)
+    twin = asking.hang(store=shared, key=asking.pid, by="kai-cto")
+    assert asking.allow(path=f"{asking.shared}/items/{twin}")[0] == 200
+    assert asking.view(asking.shared, twin)["status"] == "ok"
+
+
+def test_changes_are_told_against_the_last_grant_and_against_what_was_shown(asking) -> None:
+    asking.allow()
+    asking.script.write_text(_BODY + "# added\n", encoding="utf-8")
+    got = asking.call("GET", f"{asking.url}/source")[1]
+    assert (got["granted"], got["had_grant"], got["compared"]) == (False, True, "grant")
+    assert "+# added" in got["changed"] and got["before"] == _NEEDS
+    seen = got["sha256"]
+    asking.script.write_text(_BODY + "# other\n", encoding="utf-8")
+    got = asking.call("GET", f"{asking.url}/source?since={seen}")[1]
+    assert got["compared"] == "shown"
+    assert "-# added" in got["changed"] and "+# other" in got["changed"]
+    # A change of line ends alone is a change too.
+    asking.script.write_bytes(_BODY.replace("\n", "\r\n").encode())
+    assert "\r" in asking.call("GET", f"{asking.url}/source")[1]["changed"]
+
+
+@pytest.mark.parametrize("linked", ["file", "folder"])
+def test_a_linked_script_is_not_found(asking, tmp_path: Path, linked: str) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "ci.py").write_text(_BODY, encoding="utf-8")
+    asking.script.unlink()
+    if linked == "file":
+        asking.script.symlink_to(elsewhere / "ci.py")
+    else:
+        asking.script.parent.rmdir()
+        asking.script.parent.symlink_to(elsewhere)
+    assert asking.call("GET", f"{asking.url}/source")[0] == 404
+    assert asking.call("POST", f"{asking.url}/grant", {"sha256": "0" * 64, "needs": _NEEDS})[0] == 404
+    assert not asking.book.exists()
+
+
+def test_what_may_not_be_granted_is_refused_with_its_own_code(asking, monkeypatch) -> None:
+    def refused(item_id: str, needs=_NEEDS) -> str:
+        code, got = asking.allow(needs, path=f"{asking.board}/items/{item_id}")
+        assert code == 400, got
+        return got["error"]["code"]
+
+    assert refused(asking.hang({}), {}) == "no_needs"
+    assert refused(asking.hang({"network": ["localhost"]}), {"network": ["localhost"]}) == "bad_needs"
+    assert refused(asking.hang({"read": ["../out"]}), {"read": ["../out"]}) == "bad_needs"
+    builtin = _data_sticker(asking.root, monkeypatch)
+    assert refused(builtin) == "builtin"
+    assert asking.call("GET", f"{asking.board}/items/{builtin}/source") == (
+        200, {"builtin": "fake", "about": "fake"})
+    theirs = asking.hang()
+    board = asking.store.durable_path("kai-cto")
+    saved = json.loads(board.read_text(encoding="utf-8"))
+    next(it for it in saved["items"] if it["id"] == theirs)["by"] = "sage-cto"
+    board.write_text(json.dumps(saved), encoding="utf-8")
+    assert refused(theirs) == "bad_source"
+    asking.script.write_bytes(b"print(1) # \xff\n")
+    assert refused(asking.item) == "not_text"
+    assert asking.call("GET", f"{asking.url}/source")[1]["error"]["code"] == "not_text"
+    assert asking.call("GET", f"{asking.board}/items/itm_none/source")[0] == 404
+    assert asking.call("GET", f"/api/projects/nope/boards/kai-cto/items/{asking.item}/source")[0] == 404
+    code, got = asking.call("POST", f"{asking.url}/grant", {"sha256": 1, "needs": _NEEDS})
+    assert (code, got["error"]["code"]) == (400, "invalid")
+    assert not asking.book.exists()
+
+
+def test_a_damaged_book_is_said_and_left_alone(asking) -> None:
+    asking.book.parent.mkdir(parents=True, exist_ok=True)
+    asking.book.write_text("{broken", encoding="utf-8")
+    for code, got in (asking.allow(), asking.call("DELETE", f"{asking.url}/grant")):
+        assert (code, got["error"]["code"]) == (500, "grants_damaged")
+    assert asking.book.read_text(encoding="utf-8") == "{broken"
+
+
+def test_a_missing_sandbox_comes_with_the_command_that_installs_it(asking, monkeypatch) -> None:
+    def missing(*a, **k):
+        raise sandbox.RunRefused("sandbox_missing", "srt is not on PATH")
+
+    monkeypatch.setattr(runner, "run_sandboxed", missing)
+    asking.allow()
+    reason = asking.view()["reason"]
+    assert reason["code"] == "sandbox_missing"
+    assert reason["install"] == f"npm i -g @anthropic-ai/sandbox-runtime@{sandbox.SRT_VERSION}"
+
+
+def test_the_result_of_a_run_that_outlives_its_grant_is_dropped(asking, monkeypatch) -> None:
+    started, release = threading.Event(), threading.Event()
+
+    def slow(*a, **k):
+        started.set()
+        assert release.wait(5)
+        return '{"show": "number", "value": 1}'
+
+    monkeypatch.setattr(runner, "run_sandboxed", slow)
+    asking.allow()
+    assert started.wait(5)
+    assert asking.call("DELETE", f"{asking.url}/grant")[0] == 200
+    release.set()
+    live = asking.view()
+    assert (live["status"], live["result"], live["reason"]["code"]) == ("blocked", None, "needs_grant")

@@ -483,8 +483,18 @@ file in git holds only the sticker and its source.
 - `engine board pin` suggests a data sticker when a note carries two or more typed numbers
   (dates and times of day do not count); never on `pin --project`.
 
-**Scripts of an agent's own cannot be run yet.** A `script` source is read and shown as blocked.
-The sandbox it will run in is built and can be checked, but nothing runs a script through it.
+**Scripts of an agent's own** (`source.type: script`) run in a sandbox. One that asks for nothing
+beyond the default runs at once. One with `needs` (hosts, secret names, files to read) shows
+**needs access** with the button **Review access**. The dialog names who hung the sticker, lists
+the hosts it may reach, the secrets it is given and the files of yours it may read (as written and
+where each leads), warns that the script can send what it reads to those hosts, and shows the whole
+script, with hidden characters (control, zero-width and direction marks) written out as their codes,
+and what changed since you allowed it. **Allow this access** holds for that project, that file, its
+exact contents and that set of needs: change any of them and the sticker asks again. **Withdraw
+access**, also reached from the opened sticker by **Its access**, blocks it at once. Access is given
+only in the room, on the operator's press; there is no command for it, and an agent must not call
+the room to give it. Permissions are kept in `grants.json` in the room's folder of your home; secret
+values are never stored.
 
 **The sandbox check:** `engine room sandbox-check` makes a throwaway project, tries from inside the
 sandbox to get at what a script must not have, and prints one line per property: `ok`, `FAILED`

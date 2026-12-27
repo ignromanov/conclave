@@ -21,9 +21,11 @@ from typing import Any
 
 from engine.live.builtins import Subject, interval_s
 from engine.live.runner import run_item
+from engine.live.sandbox import INSTALL
 from engine.room_server.watcher import FileChangeWatcher
 from enginelib.board import BoardItem, BoardStore, utc_now
-from enginelib.board.live import Source, read_source
+from enginelib.board.grants import GrantBook
+from enginelib.board.live import ScriptSource, Source, read_source
 from enginelib.board.live_cache import LiveCache, LiveEntry, current_entry, next_due, source_key
 from enginelib.board.project_store import ProjectBoardStore
 from enginelib.board.registry import ProjectEntry, code_root_of
@@ -42,6 +44,10 @@ _Job = tuple[str, str, str]
 
 #: Runs whose outcome did not reach the cache, so only this process can tell the page.
 _UNSTORED = frozenset({"cache", "check"})
+
+#: Reasons the page answers with the command that installs the sandbox.
+_NEEDS_SRT = frozenset({"sandbox_missing", "sandbox_version"})
+_WITHDRAWN = "the operator has not allowed what this script asks for"
 
 
 @dataclass
@@ -71,6 +77,20 @@ class _Board:
 
     def item(self, item_id: str) -> BoardItem | None:
         return next((it for it in self.items() if it.id == item_id), None)
+
+
+def _asks(source: Source) -> bool:
+    return isinstance(source, ScriptSource) and not source.needs.is_empty()
+
+
+def _subject(board: _Board, advisor: str) -> Subject:
+    root = Path(board.project.data_root).resolve()
+    return Subject(
+        project_id=board.project.project_id,
+        data_root=root,
+        code_root=code_root_of(root, board.project.code_root),
+        advisor=advisor,
+    )
 
 
 def _advisor(store: BoardStore, key: str, item: BoardItem) -> str | None:
@@ -269,6 +289,51 @@ class LiveRefresher:
             self._changed.notify_all()
         return True
 
+    # ── access ────────────────────────────────────────────────────────────
+
+    def lookup(
+        self, project_id: str, key: str, item_id: str
+    ) -> tuple[BoardItem, Source, Subject] | dict[str, str] | None:
+        """A data sticker with whom it runs for, why it cannot run, or `None` for no such one."""
+        board = self._board(project_id, key)
+        item = board.item(item_id) if board else None
+        if board is None or item is None:
+            return None
+        found = _runnable(board.store, key, item)
+        if not isinstance(found, tuple):
+            return found
+        return item, found[0], _subject(board, found[1])
+
+    def access_changed(self, project_id: str, file: str, *, withdrawn: bool) -> None:
+        """Run every sticker of this script again. After a withdrawal each says at once that it
+        is blocked, before a worker is free to find that out."""
+        project = next((p for p in self.projects() if p.project_id == project_id), None)
+        for board in self._boards(project) if project else []:
+            try:
+                items = board.items()
+            except (OSError, ValueError):
+                continue  # a damaged board: the page says so itself
+            for item in items:
+                found = _runnable(board.store, board.key, item)
+                if not isinstance(found, tuple):
+                    continue
+                source, advisor = found
+                if not (isinstance(source, ScriptSource) and _asks(source)) or source.file != file:
+                    continue
+                if withdrawn:
+                    self._block(board, item, source, advisor)
+                self.request(project_id, board.key, item.id)
+
+    def _block(self, board: _Board, item: BoardItem, source: Source, advisor: str) -> None:
+        cache = LiveCache(board.store, board.key)
+        # A cache that cannot be written now: the run that follows says so.
+        with contextlib.suppress(OSError, ValueError):
+            cache.bad(item.id, source, "blocked", "needs_grant", _WITHDRAWN, self.clock())
+        job = (board.project.project_id, board.key, item.id)
+        with self._changed:
+            self._attempts.pop(job, None)
+        self._send(board, item.id, self._view_of(job, source, advisor, cache.load()))
+
     def _board(self, project_id: str, key: str) -> _Board | None:
         project = next((p for p in self.projects() if p.project_id == project_id), None)
         if project is None:
@@ -330,8 +395,12 @@ class LiveRefresher:
                 attempt.unstored = last.unstored  # shown until this run says otherwise
             self._attempts[job] = attempt
 
+        # A grant given or taken back during the run makes its result nobody's.
+        book, file = GrantBook(), source.file if isinstance(source, ScriptSource) and _asks(source) else ""
+        had = book.last(project_id, file) if file else None
+
         def still_there() -> bool:
-            if self._stopped.is_set():
+            if self._stopped.is_set() or (had and book.last(project_id, file) != had):
                 return False
             try:
                 current = board.item(item_id)
@@ -339,13 +408,7 @@ class LiveRefresher:
                 return False
             return current is not None and (current.source, current.by) == (item.source, item.by)
 
-        root = Path(board.project.data_root).resolve()
-        subject = Subject(
-            project_id=project_id,
-            data_root=root,
-            code_root=code_root_of(root, board.project.code_root),
-            advisor=advisor,
-        )
+        subject = _subject(board, advisor)
         entry = self.run(board.store, key, item, subject, now, still_there=still_there)
         if self._stopped.is_set() or entry.reason_code == "discarded":
             return
@@ -400,4 +463,7 @@ class LiveRefresher:
 def _reason(entry: LiveEntry) -> dict[str, str] | None:
     if entry.status == "ok":
         return None
-    return {"code": entry.reason_code, "detail": entry.reason}
+    reason = {"code": entry.reason_code, "detail": entry.reason}
+    if entry.reason_code in _NEEDS_SRT:
+        reason["install"] = INSTALL
+    return reason

@@ -42,7 +42,7 @@ SRT_VERSION = "0.0.84"
 _PACKAGE = "@anthropic-ai/sandbox-runtime"
 _LAUNCHER = Path(__file__).with_name("srt_macos.mjs")
 _REFUSED = "conclave-srt-refused: "  # how that launcher says it started nothing
-_INSTALL = f"npm i -g {_PACKAGE}@{SRT_VERSION}"
+INSTALL = f"npm i -g {_PACKAGE}@{SRT_VERSION}"
 _INTERPRETERS = {".py": ("python3", "-I"), ".sh": ("bash",), ".js": ("node",)}
 # What each interpreter prints about itself: its real file, then the libraries it loads.
 _ASK = {
@@ -323,7 +323,7 @@ def find_srt(avoid: Sequence[Path] = ()) -> Path:
         raise RunRefused("sandbox_missing", f"there is no sandbox for {sys.platform}")
     found = _program("srt", avoid)
     if found is None:
-        raise RunRefused("sandbox_missing", f"srt is not on PATH; install it with: {_INSTALL}")
+        raise RunRefused("sandbox_missing", f"srt is not on PATH; install it with: {INSTALL}")
     for name in _SRT_STARTS:
         _program(name, avoid)
     try:
@@ -337,7 +337,7 @@ def find_srt(avoid: Sequence[Path] = ()) -> Path:
     if said.returncode != 0 or version != SRT_VERSION:
         raise RunRefused(
             "sandbox_version",
-            f"srt {SRT_VERSION} is needed, {found} says {version[:40] or 'nothing'}; {_INSTALL}",
+            f"srt {SRT_VERSION} is needed, {found} says {version[:40] or 'nothing'}; {INSTALL}",
         )
     return Path(found)
 
@@ -416,7 +416,7 @@ def _launch(srt: Path, avoid: Sequence[Path]) -> list[str]:
     if not (home / "dist" / "index.js").is_file():
         raise RunRefused(
             "sandbox_broken",
-            f"{srt} is not a link into the npm package; on macOS install it globally: {_INSTALL}",
+            f"{srt} is not a link into the npm package; on macOS install it globally: {INSTALL}",
         )
     return [node, str(_LAUNCHER), str(home)]
 
