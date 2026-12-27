@@ -387,14 +387,20 @@ def _stamp(srt: Path) -> tuple[str, int, int]:
 def _launch(srt: Path, avoid: Sequence[Path]) -> list[str]:
     """The words that start `srt`, before its arguments: the one place where macOS differs.
 
-    There `srt`'s own profile lets a script read the environment of other processes, so the
-    launcher beside this file makes the same start from `srt`'s library with two rules more.
+    There `srt`'s own profile lets a script read the environment of other processes and ask the
+    keychain services, so the launcher beside this file makes the same start from `srt`'s
+    library with rules against both.
     """
     if sys.platform != "darwin":
         return [str(srt)]
     node, home = _program("node", avoid), _srt_home(srt)
-    if node is None or not (home / "dist" / "index.js").is_file():
-        raise RunRefused("sandbox_broken", f"cannot find node and the package of {srt}")
+    if node is None:
+        raise RunRefused("sandbox_broken", "cannot find node on PATH")
+    if not (home / "dist" / "index.js").is_file():
+        raise RunRefused(
+            "sandbox_broken",
+            f"{srt} is not a link into the npm package; on macOS install it globally: {_INSTALL}",
+        )
     return [node, str(_LAUNCHER), str(home)]
 
 

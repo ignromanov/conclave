@@ -20,7 +20,9 @@ from engine.live.sandbox import Access, build_settings, run_sandboxed
 
 LAUNCHER = Path(sandbox.__file__).with_name("srt_macos.mjs")
 RULES = ('(deny sysctl-read (sysctl-name-prefix "kern.procargs"))\n'
-         "(deny process-info* (target others))")
+         "(deny process-info* (target others))\n"
+         '(deny mach-lookup (global-name "com.apple.SecurityServer")'
+         ' (global-name "com.apple.securityd.xpc"))')
 _LAUNCH = sandbox._launch  # before any stand-in replaces it
 
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
@@ -101,7 +103,7 @@ def test_the_profile_of_the_package_gets_both_rules_last(
     assert profile.endswith("\n" + RULES) and profile.count(RULES) == 1
     for line in RULES.split("\n"):
         assert profile.split("\n").count(line) == 1
-    for allow in ("(allow process-info", "(allow sysctl-read"):
+    for allow in ("(allow process-info", "(allow sysctl-read", "(allow mach-lookup"):
         assert 0 <= profile.rindex(allow) < profile.index(RULES)
     if network:
         assert "(allow network-outbound (remote ip" in profile
@@ -164,7 +166,8 @@ export const quote = (args) => args.map((a) => /^[A-Za-z0-9_./:@+,-][A-Za-z0-9_.
   .test(a) ? a : "'" + a.replace(/'/g, `'"'"'`) + "'").join(' ');
 """
 _LOADER = """
-export const loadConfig = () => ({ kind: process.env.KIND ?? 'ok', config: {} });
+export const loadConfig = () => ({ kind: process.env.KIND ?? 'ok', config: {},
+  reason: process.env.REASON });
 """
 # Answers with the words in SHAPE, quoted as the package quotes, or with the text in RAW.
 _MANAGER = """
@@ -242,6 +245,17 @@ def test_a_package_that_exports_something_else_starts_nothing(
     assert "conclave-srt-refused: " in done.stderr
 
 
+@needs_node
+def test_a_long_reason_keeps_the_line_short(tmp_path: Path) -> None:
+    """The engine keeps only the end of stderr: a long line would lose its prefix."""
+    done, caught = stand_in(tmp_path, stand_in_package(tmp_path), KIND="invalid",
+                            REASON="an invented reason " * 1000, SHAPE=json.dumps(GOOD))
+    assert caught is None
+    line = next(x for x in done.stderr.splitlines() if x.startswith("conclave-srt-refused: "))
+    assert line.startswith("conclave-srt-refused: an invented reason ")
+    assert len(line) == len("conclave-srt-refused: ") + 300
+
+
 # ── the engine's side ─────────────────────────────────────────────────────
 
 
@@ -276,7 +290,8 @@ def test_darwin_without_what_the_launcher_needs_is_refused(
     monkeypatch.setattr(sandbox.sys, "platform", "darwin")
     monkeypatch.setattr(sandbox, "_program",
                         lambda name, avoid: None if missing == "node" else name)
-    with pytest.raises(RunRefused) as caught:
+    said = "cannot find node" if missing == "node" else "install it globally: npm i -g"
+    with pytest.raises(RunRefused, match=said) as caught:
         _LAUNCH(srt, ())
     assert caught.value.code == "sandbox_broken"
 
@@ -336,3 +351,96 @@ def test_both_ways_to_ask_for_an_environment_are_tried(
         with pytest.raises(OSError):
             sandbox_probe.process_environment(1)
     assert asked == [49, 38]
+
+
+# ── the keychain, on macOS ────────────────────────────────────────────────
+
+KEYCHAIN = "the keychain stays out"
+
+
+def keychain_line(seen: object, *, works: bool | None) -> sandbox.Check | None:
+    answers = {
+        "read": {}, "write": [], "local": [], "internet": [], "grant": [], "socket": "",
+        "environment": [], "processes": "False",
+    }
+    if seen is not None:
+        answers["keychain"] = seen
+    checks = sandbox_probe.judge(answers, "mark", [], method_works=True, keychain_works=works)
+    return next((c for c in checks if c.name == KEYCHAIN), None)
+
+
+def test_there_is_no_keychain_line_off_macos() -> None:
+    assert keychain_line(None, works=None) is None
+
+
+@pytest.mark.parametrize(("seen", "works", "ok", "checked"), [
+    ("1100 1100", True, True, True),
+    ("1102 1100", True, True, True),
+    ("0 1100", True, False, True),
+    ("1100 0", True, False, True),
+    ("0 0", False, False, True),  # reached: a plain failure, whatever was seen outside
+    ("1100 1100", False, False, False),  # the way to try it does not work outside
+    ("1100 5", True, False, False),  # a code that is no refusal
+    ("1100", True, False, False),
+    ("error: AttributeError", True, False, False),
+    ("refused: OSError", True, False, False),
+    (None, True, False, False),
+])
+def test_only_a_refusal_keeps_the_keychain_out(
+    seen: str | None, works: bool, ok: bool, checked: bool
+) -> None:
+    line = keychain_line(seen, works=works)
+    assert line is not None
+    assert (line.ok, line.checked) == (ok, checked)
+
+
+@pytest.mark.parametrize("codes", [(0, 0), (1100, 1102)])
+def test_the_keychain_services_are_looked_up_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch, codes: tuple[int, int]
+) -> None:
+    import ctypes
+
+    asked: list[tuple[int, bytes]] = []
+    answers = list(codes)
+
+    class Port(ctypes.c_uint):
+        @classmethod
+        def in_dll(cls, library: object, name: str) -> Port:
+            assert name == "bootstrap_port"
+            return cls(7)
+
+    def look_up(bootstrap: Port, name: bytes, port: object) -> int:
+        asked.append((bootstrap.value, name))
+        return answers.pop(0)
+
+    class Libc:
+        bootstrap_look_up = staticmethod(look_up)
+
+    monkeypatch.setattr(ctypes, "c_uint", Port)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *a, **k: Libc())
+    assert sandbox_probe.keychain_lookup() == f"{codes[0]} {codes[1]}"
+    assert asked == [(7, b"com.apple.SecurityServer"), (7, b"com.apple.securityd.xpc")]
+    assert look_up.argtypes[1] is ctypes.c_char_p  # type: ignore[attr-defined]
+    assert look_up.restype is ctypes.c_int  # type: ignore[attr-defined]
+    answers.extend(codes)
+    assert sandbox_probe.keychain_reachable() is (codes == (0, 0))
+
+
+def test_the_probe_asks_for_the_keychain_on_macos_only() -> None:
+    plan = {"read": {}, "write": [], "url": "http://127.0.0.1:9/", "socket": "/nonexistent",
+            "holder": 1, "terces": "terces"}
+
+    def asked(prelude: str) -> dict[str, object]:
+        done = subprocess.run(
+            [sys.executable, "-c", prelude + sandbox_probe._PROBE],
+            env={"PROBE_PLAN": json.dumps(plan)}, capture_output=True, text=True, timeout=30,
+        )
+        return json.loads(done.stdout)
+
+    if sys.platform != "darwin":
+        assert "keychain" not in asked("")
+    # Without ctypes it cannot be tried, which is no refusal.
+    broken = asked(
+        "import sys, urllib.request\nsys.modules['ctypes'] = None\nsys.platform = 'darwin'\n"
+    )
+    assert broken["keychain"] == "error: ModuleNotFoundError"

@@ -469,9 +469,12 @@ def test_a_large_project_still_starts_quickly(project: Path) -> None:
 # ── engine room sandbox-check ─────────────────────────────────────────────
 
 
-def sandbox_check_command() -> subprocess.CompletedProcess[str]:
+def sandbox_check_command(prelude: str = "") -> subprocess.CompletedProcess[str]:
+    run_it = "import runpy\nrunpy.run_module('engine', run_name='__main__', alter_sys=True)\n"
+    start = ["-c", f"from engine.live import sandbox\n{prelude}{run_it}"] if prelude else [
+        "-m", "engine"]
     return subprocess.run(
-        [sys.executable, "-m", "engine", "room", "sandbox-check"],
+        [sys.executable, *start, "room", "sandbox-check"],
         capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2],
     )
 
@@ -487,18 +490,18 @@ def test_sandbox_check_without_the_tool_says_so(
 
 
 def test_sandbox_check_names_each_property_that_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_srt(tmp_path, monkeypatch)
-    monkeypatch.setattr(room, "_end_on_sigterm", lambda: None)
-    assert room._sandbox_check(argparse.Namespace()) == 1
-    said = capsys.readouterr().out
+    done = sandbox_check_command(AS_A_COMMAND)
+    assert done.returncode == 1
     for line in ("secret files of the project are not readable: it read .env.local",
                  "the home folder is not readable",
                  "nothing can be written to the project or the home folder",
                  "a local server cannot be reached",
                  "the environment of other processes stays out"):
-        assert f"FAILED  {line}" in said
+        assert f"FAILED  {line}" in done.stdout
+    assert "Traceback" not in done.stderr
 
 
 @needs_srt

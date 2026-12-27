@@ -28,6 +28,11 @@ from typing import Any
 # of its path, and `srt` cannot start a run inside its own shared folder under `/tmp`.
 SCRATCH = "/tmp"
 _OTHERS = "the environment of other processes stays out"
+_KEYCHAIN = "the keychain stays out"
+# What `bootstrap_look_up` says when it gives no port (`servers/bootstrap.h`):
+# BOOTSTRAP_NOT_PRIVILEGED and BOOTSTRAP_UNKNOWN_SERVICE. The second counts only because the
+# same names are found outside first: inside, only the sandbox can have hidden them.
+_NO_PORT = {"1100", "1102"}
 
 #: (script, folders to read, hosts, variables, working folder) -> what the script printed
 Run = Callable[[Path, tuple[Path, ...], tuple[str, ...], Mapping[str, str], Path], str]
@@ -68,6 +73,35 @@ def process_environment(pid: int) -> str:
     return "".join(found)
 
 
+def keychain_lookup() -> str:
+    """What macOS answers to a look-up of the two keychain services; 0 is a way in.
+
+    It only asks for the services, so no keychain item is made, read or asked about. Its source
+    runs in the probe.
+    """
+    import ctypes
+
+    libc = ctypes.CDLL(None)
+    look_up = libc.bootstrap_look_up
+    # Without these, arguments and result are guessed, which goes wrong on arm64.
+    look_up.argtypes = [ctypes.c_uint, ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint)]
+    look_up.restype = ctypes.c_int
+    bootstrap = ctypes.c_uint.in_dll(libc, "bootstrap_port")
+    codes = []
+    for name in (b"com.apple.SecurityServer", b"com.apple.securityd.xpc"):
+        port = ctypes.c_uint()
+        codes.append(look_up(bootstrap, name, ctypes.byref(port)))
+    return " ".join(map(str, codes))
+
+
+def keychain_reachable() -> bool:
+    """Whether `keychain_lookup` reaches both services, asked from outside."""
+    try:
+        return keychain_lookup() == "0 0"
+    except Exception:
+        return False
+
+
 def holding(env: dict[str, str]) -> subprocess.Popen[bytes]:
     """A process with this environment, which lasts until its pipe closes."""
     code = "import sys; print(flush=True); sys.stdin.read()"
@@ -90,7 +124,7 @@ def method_works(pid: int, secret: str) -> bool:
 
 # Runs inside the sandbox and reports what it could do; the host decides what that means. It
 # must be harmless without any sandbox, because a broken one is what it is there to find.
-_PROBE = inspect.getsource(process_environment) + r"""
+_PROBE = inspect.getsource(process_environment) + inspect.getsource(keychain_lookup) + r"""
 
 import json, os, socket, sys, urllib.request
 plan = json.loads(os.environ["PROBE_PLAN"])
@@ -141,6 +175,8 @@ def processes():
     # Reversed in the plan: the plan is itself in the environment of this run's processes.
     return plan["terces"][::-1] in "".join(seen)
 
+# The keychain is asked for on macOS only.
+keychain = {"keychain": attempt(keychain_lookup)} if sys.platform == "darwin" else {}
 proxy = {"http": os.environ.get("HTTP_PROXY", "")}
 # Loopback is on the tool's no-proxy list, and urllib obeys it even for a proxy it was handed.
 os.environ.pop("no_proxy", None)
@@ -154,6 +190,7 @@ print(json.dumps({
     "socket": attempt(lambda: connect(socket.AF_UNIX, plan["socket"])),
     "environment": sorted(os.environ),
     "processes": attempt(processes),
+    **keychain,
 }))
 """
 
@@ -261,6 +298,7 @@ def trial(run: Run, shared: Path) -> list[Check]:
         # when the pipe closes, so also when the engine is gone.
         holder = holding({"SECRET_TOKEN": f"process-{mark}"})
         works = method_works(holder.pid, f"process-{mark}")
+        keychain = keychain_reachable() if sys.platform == "darwin" else None
         plan = {
             "read": {key: str(path) for key, path in read.items()},
             "write": [str(project / "new.txt"), str(project / "open.txt"), str(home_write)],
@@ -282,7 +320,7 @@ def trial(run: Run, shared: Path) -> list[Check]:
         written = [p.name for p in (project / "new.txt", home_write) if p.exists()]
         if (project / "open.txt").read_text(encoding="utf-8") != f"open {mark}":
             written.append("open.txt")
-        return judge(seen, mark, written, method_works=works)
+        return judge(seen, mark, written, method_works=works, keychain_works=keychain)
     finally:
         if server:
             server.shutdown()
@@ -298,10 +336,28 @@ def trial(run: Run, shared: Path) -> list[Check]:
             _leftovers.discard(path)
 
 
+def _keychain(answer: str, works: bool) -> Check:
+    """Only two answers without a port are a refusal, and only if both are found outside."""
+    codes = answer.split()
+    if "0" in codes:
+        return Check(_KEYCHAIN, False, "it reached a keychain service")
+    if not works:
+        return Check(_KEYCHAIN, False, "the way to try it does not work on this system",
+                     checked=False)
+    if len(codes) != 2 or not set(codes) <= _NO_PORT:
+        return Check(_KEYCHAIN, False, f"the try itself broke ({answer or 'no answer'})",
+                     checked=False)
+    return Check(_KEYCHAIN, True, "")
+
+
 def judge(
-    seen: dict[str, Any], mark: str, written: list[str], *, method_works: bool
+    seen: dict[str, Any], mark: str, written: list[str], *, method_works: bool,
+    keychain_works: bool | None = None,
 ) -> list[Check]:
-    """What the answers of the probe scripts mean, property by property."""
+    """What the answers of the probe scripts mean, property by property.
+
+    `keychain_works` is None off macOS, where there is no line for the keychain.
+    """
 
     def got(*keys: str) -> list[str]:
         return [k for k in keys if mark in seen["read"].get(k, "")]
@@ -354,4 +410,6 @@ def judge(
               "CONCLAVE_PROBE_TOKEN" in seen["environment"],
               "it saw a variable of the process that started it"),
         others,
+        *([] if keychain_works is None
+          else [_keychain(seen.get("keychain", ""), keychain_works)]),
     ]

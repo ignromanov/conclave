@@ -1,8 +1,9 @@
 // Starts a run on macOS in place of the `srt` command, with two rules more in its profile.
 //
-// srt 0.0.84 lets a script read the environment of other processes of the same user on macOS
-// (sysctl kern.procargs2) and has no setting against it. It calls sandbox-exec itself, and macOS
-// refuses a sandbox inside a sandbox, so the rules have to be in the profile srt makes. This does
+// srt 0.0.84 lets a script on macOS read the environment of other processes of the same user
+// (sysctl kern.procargs2) and ask the keychain services, and has no setting against either. It
+// calls sandbox-exec itself, and macOS refuses a sandbox inside a sandbox, so the rules have to
+// be in the profile srt makes. This does
 // what srt's cli.js does for `--settings FILE -- COMMAND...`, with the installed package as it
 // is, and changes one thing between wrapping the command and starting it.
 //
@@ -17,16 +18,19 @@ import { writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// The last rule that matches wins, so these go at the end. Each alone does not hold.
+// The last rule that matches wins, so these go at the end. The first two hold only together.
 const RULES = [
   '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
   '(deny process-info* (target others))',
+  '(deny mach-lookup (global-name "com.apple.SecurityServer")'
+    + ' (global-name "com.apple.securityd.xpc"))',
 ];
 // One word as srt's quote() writes it, with the space or the end after it.
 const WORD = /(?:'[^']*'(?:"'"'[^']*')*|[A-Za-z0-9_./:@+,-][A-Za-z0-9_./:=@+,-]*)(?: |$)/y;
 
 function refuse(why) {
-  writeSync(2, `conclave-srt-refused: ${String(why).replace(/\s+/g, ' ')}\n`);
+  // Short: the engine keeps only the end of stderr, and the line must keep its beginning.
+  writeSync(2, `conclave-srt-refused: ${String(why).replace(/\s+/g, ' ').slice(0, 300)}\n`);
   process.exit(1);
 }
 
