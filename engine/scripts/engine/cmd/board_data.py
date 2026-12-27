@@ -23,7 +23,7 @@ from enginelib.board.live import (
 )
 from enginelib.board.registry import (
     RoomRegistry,
-    code_root_of,
+    judge_code_root,
     project_id_for,
     read_project_meta,
 )
@@ -42,11 +42,13 @@ def subject_for(data_root: Path, advisor: str) -> Subject:
         ),
         None,
     )
+    code_root, code_why = judge_code_root(root, code)
     return Subject(
         project_id=project_id,
         data_root=root,
-        code_root=code_root_of(root, code),
+        code_root=code_root,
         advisor=advisor,
+        code_why=code_why,
     )
 
 

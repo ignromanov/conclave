@@ -388,6 +388,7 @@ def test_the_code_root_comes_from_the_registry_else_from_the_data_root(
     assert subject_for(root, "kai-cto").code_root == root.parent.resolve()
     code = tmp_path / "elsewhere"
     code.mkdir()
+    (code / ".conclave").symlink_to(root)
     RoomRegistry().register_project(root, code_root=code)
     assert subject_for(root, "kai-cto").code_root == code.resolve()
 
@@ -404,6 +405,7 @@ def test_a_data_folder_of_another_name_has_no_code_root_until_one_is_recorded(
     assert subject_for(root, "kai-cto").code_root is None
     code = tmp_path / "widgets"
     code.mkdir()
+    (code / ".conclave").symlink_to(root)
     reg = RoomRegistry()
     reg.register_project(root, code_root=code)
     # A later registration that knows no code root keeps the recorded one.
@@ -420,7 +422,7 @@ def test_session_start_records_the_code_root_it_was_given(
     root = tmp_path / "widgets-data"
     root.mkdir()
     (root / "roster.yaml").write_text("project:\n  name: Demo\n", encoding="utf-8")
-    (tmp_path / "code").mkdir()
+    (tmp_path / "code" / ".git").mkdir(parents=True)  # a repository beside the data's
     monkeypatch.setenv("CONCLAVE_ROOM_HOME", str(tmp_path / "room"))
     path = {"code": tmp_path / "code", "data": root, "gone": tmp_path / "gone", "": ""}[named]
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(path))

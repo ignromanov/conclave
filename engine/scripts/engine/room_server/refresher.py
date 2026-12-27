@@ -28,7 +28,7 @@ from enginelib.board.grants import GrantBook
 from enginelib.board.live import ScriptSource, Source, read_source
 from enginelib.board.live_cache import LiveCache, LiveEntry, current_entry, next_due, source_key
 from enginelib.board.project_store import ProjectBoardStore
-from enginelib.board.registry import ProjectEntry, code_root_of
+from enginelib.board.registry import ProjectEntry, judge_code_root
 from enginelib.board.validators import validate_advisor_slug
 
 _log = logging.getLogger(__name__)
@@ -85,11 +85,13 @@ def _asks(source: Source) -> bool:
 
 def _subject(board: _Board, advisor: str) -> Subject:
     root = Path(board.project.data_root).resolve()
+    code_root, code_why = judge_code_root(root, board.project.code_root)
     return Subject(
         project_id=board.project.project_id,
         data_root=root,
-        code_root=code_root_of(root, board.project.code_root),
+        code_root=code_root,
         advisor=advisor,
+        code_why=code_why,
     )
 
 

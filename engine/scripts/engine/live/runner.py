@@ -36,7 +36,7 @@ from enginelib.board.live import (
 )
 from enginelib.board.live_cache import LiveCache, LiveEntry, source_key
 from enginelib.board.models import BoardItem
-from enginelib.board.registry import RoomRegistry, code_root_of
+from enginelib.board.registry import RoomRegistry
 from enginelib.board.store import BoardStore
 from enginelib.board.validators import check_no_secrets
 
@@ -232,9 +232,14 @@ def _room_roots() -> tuple[Path, ...]:
     try:
         roots: list[Path] = []
         for entry in registry.all_projects():
+            # Hidden even where it is not taken as that project's own: hiding more is safe.
             data_root = Path(entry.data_root)
-            code_root = code_root_of(data_root, entry.code_root)
-            roots += [data_root, *([code_root] if code_root else [])]
+            recorded = Path(entry.code_root) if entry.code_root else None
+            roots.append(data_root)
+            if recorded and recorded.is_dir():
+                roots.append(recorded)
+            if data_root.name == ".conclave":
+                roots.append(data_root.parent)
     except (BoardDamagedError, OSError) as exc:
         raise RunRefused(
             "registry",

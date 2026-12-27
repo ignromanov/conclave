@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -11,6 +12,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from enginelib.board.code_root import why_not
 from enginelib.board.duration import format_iso, parse_iso, utc_now
 from enginelib.board.files import BoardDamagedError, atomic_write_json, read_model
 from enginelib.board.state import DEFAULT_OFFLINE_AFTER_SECONDS
@@ -97,13 +99,45 @@ def _read_project_name(data_root: Path) -> str:
     return parent.name if data_root.name == ".conclave" else data_root.resolve().name
 
 
-def code_root_of(data_root: Path, recorded: str | None = None) -> Path | None:
-    """The code folder of a project: the recorded one, else the parent of a DATA folder named
-    `.conclave`, else unknown. The parent of any other folder may hold other projects. A recorded
-    folder that is gone, as a deleted git worktree, counts as not recorded."""
+def judge_code_root(
+    data_root: Path, recorded: str | None = None, projects: Sequence[ProjectEntry] | None = None
+) -> tuple[Path | None, str]:
+    """The code folder of a project and, when the one at hand is not taken, why.
+
+    It is the recorded folder, else the parent of a DATA folder named `.conclave`, else unknown:
+    the parent of any other folder may hold other projects. A recorded folder that is gone, as a
+    deleted git worktree, counts as not recorded. Either is judged at every use
+    (`enginelib.board.code_root`) against `projects`, by default all the room knows."""
     if recorded and Path(recorded).is_dir():
-        return Path(recorded)
-    return data_root.parent if data_root.name == ".conclave" else None
+        code = Path(recorded)
+    elif data_root.name == ".conclave":
+        code = data_root.parent
+    else:
+        return None, ""
+    if projects is None:
+        try:
+            projects = RoomRegistry().all_projects()
+        except (BoardDamagedError, OSError):
+            return None, "the code folder cannot be checked: the room's registry cannot be read"
+    why = why_not(data_root, code, projects)
+    return (None, f"the code folder {code} is not used: {why}") if why else (code, "")
+
+
+def code_root_of(
+    data_root: Path, recorded: str | None = None, projects: Sequence[ProjectEntry] | None = None
+) -> Path | None:
+    return judge_code_root(data_root, recorded, projects)[0]
+
+
+def _code_to_record(
+    data_root: Path, said: Iterable[str | None], projects: Sequence[ProjectEntry]
+) -> str | None:
+    """The first of the named folders that is taken, else what counts with nothing named."""
+    for folder in said:
+        if folder and Path(folder).is_dir() and code_root_of(data_root, folder, projects):
+            return folder
+    found = code_root_of(data_root, None, projects)
+    return str(found) if found else None
 
 
 def ensure_project_meta(data_root: Path) -> ProjectMeta:
@@ -229,8 +263,8 @@ class RoomRegistry:
                 if entry.project_id == meta.project_id or entry.data_root == str(resolved):
                     # A caller that knows no code root keeps the one recorded for this folder.
                     known = entry.code_root if entry.data_root == str(resolved) else None
-                    found = code_root_of(resolved, given or known)
-                    code_str = str(found) if found else None
+                    others = [p for p in data.projects if p is not entry]
+                    code_str = _code_to_record(resolved, (given, known), others)
                     updated = entry.model_copy(
                         update={
                             "project_id": meta.project_id,
@@ -244,8 +278,7 @@ class RoomRegistry:
                     self._save_unlocked(data)
                     return updated
 
-            found = code_root_of(resolved, given)
-            code_str = str(found) if found else None
+            code_str = _code_to_record(resolved, (given,), data.projects)
             new_entry = ProjectEntry(
                 project_id=meta.project_id,
                 name=display_name,
@@ -268,12 +301,11 @@ class RoomRegistry:
     ) -> ProjectEntry:
         resolved = _validate_conclave_data_root(new_data_root)
         ts = format_iso(now or utc_now())
-        found = code_root_of(
-            resolved, str(code_root.resolve()) if code_root is not None else None
-        )
-        code_str = str(found) if found else None
+        given = str(code_root.resolve()) if code_root is not None else None
         with with_lock(lock_path_for(self.path)):
             data = self._load_unlocked()
+            others = [p for p in data.projects if p.project_id != project_id]
+            code_str = _code_to_record(resolved, (given,), others)
             for idx, entry in enumerate(data.projects):
                 if entry.project_id == project_id:
                     updated = entry.model_copy(

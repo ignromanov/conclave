@@ -74,6 +74,7 @@ class Subject:
     data_root: Path
     code_root: Path | None  # `None`: nothing says where this project's code is
     advisor: str
+    code_why: str = ""  # why the folder that was named is not taken
 
 
 @dataclass(frozen=True)
@@ -543,7 +544,7 @@ def _audit_row(name: str, done: subprocess.CompletedProcess[str]) -> ListItem | 
 
 def _audits(subject: Subject, args: Mapping[str, str]) -> Result:
     if subject.code_root is None:
-        return _absent(_NO_CODE_ROOT)
+        return _absent(subject.code_why or _NO_CODE_ROOT)
     if not subject.code_root.is_dir():
         return _absent("no code checkout on this machine")
     env = _audit_env(subject)
