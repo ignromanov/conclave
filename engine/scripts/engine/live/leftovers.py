@@ -59,8 +59,23 @@ def mark(folder: Path) -> Mark:
     return made
 
 
-def _pair(answer: tuple[int, int]) -> str:
-    return f"{answer[0]},{answer[1]}"
+#: what was answered for (the run's folder, the folder beside it); None: not asked
+_Answer = tuple[int | None, int]
+
+
+def _pair(answer: _Answer) -> str:
+    return f"{'not asked' if answer[0] is None else answer[0]},{answer[1]}"
+
+
+def _answers(ask: _Ask, pid: int, own: Mark, *, both: bool = False) -> _Answer:
+    """Ask `beside` first, and `inside` only after a refusal there (or with `both`).
+
+    A process of someone else may enter a sandbox between two questions. Asked the other way
+    round it could answer "allowed" while it had none and "denied" once it had one, and be taken
+    for ours. A sandbox is never removed, so after a refusal the profile is final, and what is
+    answered next comes from it."""
+    beside = ask(pid, own.beside)
+    return (ask(pid, own.inside) if both or beside == 1 else None), beside
 
 
 @dataclass
@@ -70,8 +85,8 @@ class Report:
     why: str = ""
     scans: int = 0
     listed: int = 0
-    own: tuple[int, int] | None = None  # what the engine itself was answered
-    answers: dict[int, tuple[int, int]] = field(default_factory=dict)  # each process, last time
+    own: _Answer | None = None  # what the engine itself was answered
+    answers: dict[int, _Answer] = field(default_factory=dict)  # each process, last time
     ended: set[int] = field(default_factory=set)
 
     def answer(self, pid: int) -> str:
@@ -135,7 +150,7 @@ def _sweep(ask: _Ask, own: Mark, report: Report) -> None:
         for pid, _, uid, state in rows:
             if pid <= 1 or uid != user or pid in spared or state.startswith("Z"):
                 continue
-            answer = report.answers[pid] = (ask(pid, own.inside), ask(pid, own.beside))
+            answer = report.answers[pid] = _answers(ask, pid, own)
             if answer != (0, 1):
                 continue
             found += 1
@@ -157,7 +172,7 @@ def end(own: Mark) -> Report:
     report = Report()
     try:
         ask = _load()
-        report.own = (ask(os.getpid(), own.inside), ask(os.getpid(), own.beside))
+        report.own = _answers(ask, os.getpid(), own, both=True)  # both must say "allowed"
         if report.own != (0, 0):
             report.why = f"{_CANNOT}: for the engine itself it answered {_pair(report.own)}, not 0,0"
         else:

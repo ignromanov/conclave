@@ -108,6 +108,43 @@ def test_only_allowed_inside_and_denied_beside_is_ended(
     assert machine.killed == ([5000] if ended else [])
 
 
+def test_a_process_that_enters_a_sandbox_between_the_questions_stays(
+    machine: Machine, mark: leftovers.Mark, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another room's `sandbox-exec`: no sandbox at its first answer, shut out at the next."""
+    machine.add(5000, (0, 0))
+    machine.add(5001, OURS)
+
+    def ask(pid: int, path: Path) -> int:
+        said = machine.ask(pid, path)
+        if pid == 5000:
+            machine.answers[pid] = (1, 1)
+        return said
+
+    monkeypatch.setattr(leftovers, "_load", lambda: ask)
+    assert leftovers.end(mark).why == ""
+    assert machine.killed == [5001]
+
+
+@pytest.mark.parametrize("beside", [0, -1, 2])
+def test_the_runs_folder_is_asked_about_only_after_a_refusal_beside_it(
+    machine: Machine, mark: leftovers.Mark, monkeypatch: pytest.MonkeyPatch, beside: int
+) -> None:
+    machine.add(5000, (0, beside))
+    asked: list[Path] = []
+
+    def ask(pid: int, path: Path) -> int:
+        if pid == 5000:
+            asked.append(path)
+        return machine.ask(pid, path)
+
+    monkeypatch.setattr(leftovers, "_load", lambda: ask)
+    report = leftovers.end(mark)
+    assert set(asked) == {mark.beside}
+    assert report.answer(5000) == f"not asked,{beside}"
+    assert f"not asked,{beside} x 1" in report.seen
+
+
 def test_ourselves_our_line_others_users_and_low_numbers_are_never_touched(
     machine: Machine, mark: leftovers.Mark
 ) -> None:
