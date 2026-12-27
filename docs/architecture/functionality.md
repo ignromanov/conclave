@@ -512,7 +512,9 @@ counts from the next run. When the registry cannot be read, no script runs.
 themselves; Node's `fetch` and `http`/`https` do only when told, which the engine does
 (`NODE_USE_ENV_PROXY=1`, only for a run with network). Node understands that from 22.21 on the 22
 line and from 24.5 on (`fetch` alone from 24.0). An older Node passes the proxy by, and a `.js` script
-fails there with `getaddrinfo EAI_AGAIN`.
+fails there with `getaddrinfo EAI_AGAIN`. On Linux Node is also given the system's certificates
+(`NODE_USE_SYSTEM_CA=1`), which `curl` and Python use already, so that a proxy which signs with one of
+them does not fail Node alone.
 
 **A blocked sticker** is tried again when the room starts and when its permission changes, and else at
 its interval. `board data run` shows why a run is blocked in the caller's shell and leaves the room's

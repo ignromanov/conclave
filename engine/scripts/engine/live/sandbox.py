@@ -633,6 +633,11 @@ def _start(
             # Node's `fetch` and `http` pass the proxy variables by unless told (22.21, 24).
             # `srt`, itself a Node program, gets none of those variables, so this is inert there.
             env["NODE_USE_ENV_PROXY"] = "1"
+            if sys.platform != "darwin":
+                # `curl` and Python trust the system's certificates, so a proxy that signs with
+                # one of them would fail Node alone. macOS keeps them behind the keychain,
+                # which a script cannot reach.
+                env["NODE_USE_SYSTEM_CA"] = "1"
             access = replace(access, read=(*access.read, sockets.resolve()))
         path = Path(folder) / "settings.json"
         settings = build_settings(

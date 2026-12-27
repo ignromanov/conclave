@@ -1390,6 +1390,21 @@ def test_node_is_told_of_the_proxy_only_with_a_network(
     assert run_sandboxed(script, access, cwd=tmp_path, avoid=()).strip() == said
 
 
+@pytest.mark.parametrize("network,system,said", [
+    ((_HOST,), "linux", "1"), ((), "linux", "unset"), ((_HOST,), "darwin", "unset"),
+])
+def test_node_takes_the_certificates_of_the_system_on_linux(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, network: tuple[str, ...], system: str,
+    said: str,
+) -> None:
+    fake_srt(tmp_path, monkeypatch)
+    passed_probe(monkeypatch)
+    monkeypatch.setattr(sandbox.sys, "platform", system)
+    script = write(tmp_path / "s.sh", 'echo "${NODE_USE_SYSTEM_CA:-unset}"\n')
+    access = Access(read=(), network=network)
+    assert run_sandboxed(script, access, cwd=tmp_path, avoid=()).strip() == said
+
+
 # ── nothing outlives a run ────────────────────────────────────────────────
 
 
