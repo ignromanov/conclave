@@ -17,12 +17,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 
-from briefing.scans import ScanCtx
-from briefing.scans._gh_cache import captured_at
-from briefing.scans._specfm import parse_frontmatter
 from enginelib.advisors import (
     files_for_advisor,
     registry_advisors,
@@ -48,8 +46,13 @@ from enginelib.board.live import (
 from enginelib.board.registry import RoomRegistry, transcripts_home
 from enginelib.checkpoint import record
 from enginelib.checkpoint.store import token_for
-from feedback.census import read_intake
 
+if TYPE_CHECKING:
+    from briefing.scans import ScanCtx
+
+# `briefing` and `feedback` are imported by the sources that need them: an installed engine holds
+# `engine` and `enginelib` alone, and its board and room commands load this module.
+_OPTIONAL = ("briefing", "feedback")
 _TEXT_MAX = 200
 _LIST_MAX = 20
 _TABLE_MAX = 20
@@ -162,6 +165,7 @@ def _queue(subject: Subject, args: Mapping[str, str]) -> Result:
     if not path.is_file():
         return _absent("no GitHub snapshot yet")
     from briefing.scans import queue
+    from briefing.scans._gh_cache import captured_at
 
     # `queue.collect` reads a damaged snapshot as an empty one, which here would print a zero.
     match = _SNAPSHOT_FENCE.search(_read(path))
@@ -191,6 +195,8 @@ def _queue(subject: Subject, args: Mapping[str, str]) -> Result:
 
 def _scan_ctx(subject: Subject) -> ScanCtx:
     """A briefing scan context built from the subject alone."""
+    from briefing.scans import ScanCtx
+
     memory = subject.data_root / "agent-memory"
     return ScanCtx(
         advisor=subject.advisor,
@@ -391,6 +397,8 @@ def _feedback(subject: Subject, args: Mapping[str, str]) -> Result:
     root = subject.data_root / "ops" / "feedback"
     if not (root / "_index" / "index.jsonl").is_file():
         return _absent("no feedback index yet")
+    from feedback.census import read_intake
+
     try:
         intake = read_intake(root)
     except (AttributeError, TypeError, ValueError, OverflowError, RecursionError) as exc:
@@ -402,6 +410,8 @@ def _feedback(subject: Subject, args: Mapping[str, str]) -> Result:
 
 
 def _specs(subject: Subject, args: Mapping[str, str]) -> Result:
+    from briefing.scans._specfm import parse_frontmatter
+
     counts: Counter[str] = Counter()
     for path in (subject.data_root / "ops" / "specs").glob("*/spec.md"):
         words = parse_frontmatter(_read(path)).get("status", "").split()
@@ -648,6 +658,11 @@ def _readable(
     def wrapped(subject: Subject, args: Mapping[str, str]) -> Result:
         try:
             return run(subject, args)
+        except ModuleNotFoundError as exc:
+            folder = (exc.name or "").partition(".")[0]
+            if folder not in _OPTIONAL:
+                raise
+            return _absent(f"the engine's {folder} folder is not installed here")
         except OSError as exc:
             name = Path(exc.filename).name if exc.filename else "a file"
             raise ValueError(f"cannot read {name}: {exc.strerror}") from None
