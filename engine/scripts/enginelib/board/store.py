@@ -563,6 +563,12 @@ class BoardStore:
             for f in ("color", "tags", "kind", "frame", "hidden_from_peers", "source")
             if f in given
         }
+        # A sticker's title and text speak of its source: under other words it is a note.
+        # `edit` changes what it is told to and keeps the source.
+        text = ("title", "body", "checklist")
+        was, is_now = current.model_dump(include=set(text)), new.model_dump(include=set(text))
+        if "source" not in given and was != is_now:
+            kept["source"] = None
         if kept.get("kind", current.kind) != "sketch_svg":
             kept.setdefault("frame", "paper")
         term = new.model_copy(update={"scope": current.scope})

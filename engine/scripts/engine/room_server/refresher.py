@@ -25,7 +25,7 @@ from engine.live.sandbox import INSTALL
 from engine.room_server.watcher import FileChangeWatcher
 from enginelib.board import BoardItem, BoardStore, utc_now
 from enginelib.board.grants import GrantBook
-from enginelib.board.live import ScriptSource, Source, read_source
+from enginelib.board.live import BuiltinSource, ScriptSource, Source, read_source
 from enginelib.board.live_cache import LiveCache, LiveEntry, current_entry, next_due, source_key
 from enginelib.board.project_store import ProjectBoardStore
 from enginelib.board.registry import ProjectEntry, judge_code_root
@@ -35,6 +35,9 @@ _log = logging.getLogger(__name__)
 
 _STOP_WAIT_S = 1.0
 _NO_ADVISOR = "nothing says which advisor hung this sticker, so there is nobody to run it for"
+#: Built-ins that run for minutes: one at a time, so that the other worker stays free.
+_HEAVY = frozenset({"audits"})
+
 #: What the shared board records when it does not know who hung a note.
 _NOBODY = frozenset({"user", "unknown"})
 
@@ -77,6 +80,10 @@ class _Board:
 
     def item(self, item_id: str) -> BoardItem | None:
         return next((it for it in self.items() if it.id == item_id), None)
+
+
+def _is_heavy(source: Source) -> bool:
+    return isinstance(source, BuiltinSource) and source.name in _HEAVY
 
 
 def _asks(source: Source) -> bool:
@@ -155,12 +162,14 @@ class LiveRefresher:
         self.clock = clock
         self.tick_s = tick_s
         self.workers = workers
-        # Guards the five below; notified when a job is queued or done, and on stop.
+        # Guards the seven below; notified when a job is queued or done, and on stop.
         self._changed = threading.Condition()
         self._queue: deque[_Job] = deque()
         self._pending: dict[_Job, bool] = {}  # queued or running; True when asked for by hand
         self._again: set[_Job] = set()  # asked for by hand while running
         self._attempts: dict[_Job, _Attempt] = {}
+        self._heavy: set[_Job] = set()  # queued or running jobs of a heavy built-in
+        self._heavy_running = False
         self._stopped = threading.Event()
         self._threads: list[threading.Thread] = []
 
@@ -270,6 +279,7 @@ class LiveRefresher:
                 if last and last.of(source, advisor) and last.at <= now < last.at + wait:
                     continue
                 self._pending[job] = False
+                self._mark(job, source)
                 self._queue.append(job)
                 self._changed.notify_all()
             queued += 1
@@ -282,11 +292,14 @@ class LiveRefresher:
         if board is None or item is None or item.source is None:
             return False
         found = _runnable(board.store, board.key, item)
+        if found is None:
+            return False
         if isinstance(found, dict):  # nothing to run: answer the page with why
             self._send(board, item_id, _view("blocked", reason=found))
             return True
         job = (project_id, key, item_id)
         with self._changed:
+            self._mark(job, found[0])
             if job not in self._pending:
                 self._queue.appendleft(job)
             elif job in self._queue:
@@ -369,19 +382,32 @@ class LiveRefresher:
             except Exception:
                 _log.exception("data stickers: a tick failed")
 
+    def _mark(self, job: _Job, source: Source) -> None:
+        (self._heavy.add if _is_heavy(source) else self._heavy.discard)(job)
+
+    def _next(self) -> _Job | None:
+        """The first queued job that may start now."""
+        busy = self._heavy if self._heavy_running else set()
+        return next((job for job in self._queue if job not in busy), None)
+
     def _work(self) -> None:
         while True:
             with self._changed:
-                self._changed.wait_for(lambda: bool(self._queue) or self._stopped.is_set())
-                if self._stopped.is_set():
+                self._changed.wait_for(lambda: self._next() is not None or self._stopped.is_set())
+                job = self._next()
+                if self._stopped.is_set() or job is None:
                     return
-                job = self._queue.popleft()
+                self._queue.remove(job)
+                heavy = job in self._heavy
+                self._heavy_running = self._heavy_running or heavy
             try:
                 self._run_job(job)
             except Exception:
                 _log.exception("data stickers: running %s", job)
             finally:
                 with self._changed:
+                    if heavy:
+                        self._heavy_running = False
                     if job in self._again and not self._stopped.is_set():
                         self._queue.appendleft(job)
                     else:

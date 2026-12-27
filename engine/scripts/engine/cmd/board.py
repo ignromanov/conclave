@@ -374,9 +374,16 @@ def _pin(args: Any) -> int:
         expires_at=format_iso(now + parse_duration(args.ttl)) if args.ttl else None,
         **chosen,
     )
+    sticker = bool(args.replace) and any(
+        it.id == args.replace and it.source is not None for it in t.store.list_items(t.key)
+    )
     stored, warnings = t.store.pin_item(
         t.key, item, by=t.caller, replace_id=args.replace or None, now=now
     )
+    if sticker and stored.source is None:
+        warnings.append(
+            "new text: this is no longer a data sticker (`edit` changes the words and keeps it)"
+        )
     if stored.frame == "paper" and not 0 < len(stored.title) <= MAX_HEADING:
         warnings.append(
             f"a card hangs folded: give it a --title of up to {MAX_HEADING} characters "
@@ -682,7 +689,7 @@ def register(sub: Any) -> None:
     pn.add_argument("--color", choices=ITEM_COLORS, default=None)
     pn.add_argument("--tags", default=None)
     pn.add_argument("--hidden-from-peers", action="store_true")
-    pn.add_argument("--replace", default="", help="Give this item new content and a new term.")
+    pn.add_argument("--replace", default="", help="Give this item new content and a new term; a data sticker given new text becomes a note.")
     pn.set_defaults(func=_pin)
 
     ed = vsub.add_parser("edit", help="Edit an existing board item (records before snapshot).")

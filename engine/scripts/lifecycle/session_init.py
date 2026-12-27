@@ -1075,6 +1075,7 @@ def _step_own_data(advisor: str, root: Path) -> str | None:
         from enginelib.board import BoardStore
         from enginelib.board.live import read_source
         from enginelib.board.live_cache import LiveCache, current_entry
+        from enginelib.board.registry import RoomRegistry
 
         store = BoardStore(root)
         view = store.load_merged(advisor)
@@ -1082,6 +1083,11 @@ def _step_own_data(advisor: str, root: Path) -> str | None:
         if view.damaged:
             return None  # a damaged board is reported by `own-board`
         if not stickers:
+            # Silent where the room is not used: not connected to it, and nothing hung.
+            if not view.items and all(
+                p.data_root != str(root.resolve()) for p in RoomRegistry().list_projects()
+            ):
+                return None
             return "  own-data: no data sticker yet — show your work live (skill advisor-board, section 1)"
         live = LiveCache(store, advisor).load()
         bad = failed = blocked = unreadable = 0

@@ -306,6 +306,26 @@ def test_a_link_among_the_boards_is_refused(tmp_path: Path, link: str) -> None:
     assert path.is_symlink()
 
 
+@pytest.mark.parametrize("linked", ["agent-memory", "agent-memory/advisors"])
+def test_a_memory_folder_that_leads_out_of_the_data_is_named(tmp_path: Path, linked: str) -> None:
+    root = _project(tmp_path)
+    _boards(root)
+    path = root / linked
+    outside = tmp_path / "outside" / path.name
+    outside.parent.mkdir()
+    path.rename(outside)
+    path.symlink_to(outside)
+    before = _tree(outside)
+
+    with pytest.raises(ValueError) as said:
+        rename.refuse_links(BoardStore(root).boards_dir, root)
+
+    assert f"{path} is a link that leads out of the data folder" in str(said.value)
+    r = _apply(root)
+    assert r.returncode == 1 and str(path) + " is a link that leads out" in r.stderr, r.stderr
+    assert _tree(outside) == before and path.is_symlink()
+
+
 def test_a_board_that_cannot_be_written_back_stops_the_rename_before_any_write(
     tmp_path: Path,
 ) -> None:

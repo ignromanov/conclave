@@ -225,14 +225,18 @@ def test_demoting_a_data_sticker_is_refused(tmp_path: Path) -> None:
     assert store.load_merged("kai-cto", now=NOW).items[0].scope == "permanent"
 
 
-def test_replace_keeps_the_source_unless_a_new_one_is_given(tmp_path: Path) -> None:
+def test_replace_keeps_the_source_only_under_the_same_words(tmp_path: Path) -> None:
     store = BoardStore(tmp_path)
     item, _ = store.pin_item("kai-cto", _card(source=BUILTIN), now=NOW)
     ts = format_iso(NOW)
 
+    same = _card(color="sky")
+    kept, _ = store.pin_item("kai-cto", same, replace_id=item.id, now=NOW)
+    assert kept.color == "sky" and kept.source == BUILTIN
+
     plain = BoardItem(id="", title="Renamed", created_at=ts, updated_at=ts)
-    kept, _ = store.pin_item("kai-cto", plain, replace_id=item.id, now=NOW)
-    assert kept.title == "Renamed" and kept.source == BUILTIN
+    note, _ = store.pin_item("kai-cto", plain, replace_id=item.id, now=NOW)
+    assert note.title == "Renamed" and note.source is None
 
     newer = BoardItem(id="", title="CI", source=SCRIPT, created_at=ts, updated_at=ts)
     changed, _ = store.pin_item("kai-cto", newer, replace_id=item.id, now=NOW)

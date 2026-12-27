@@ -534,3 +534,30 @@ def test_a_sticker_that_stays_blocked_waits_for_its_interval(room, monkeypatch):
         assert room.live.tick() == 0
     room.now += timedelta(minutes=15)
     assert room.live.tick() == 1
+
+
+# ── a heavy built-in ──────────────────────────────────────────────────────
+
+
+def test_two_slow_audits_leave_a_worker_for_the_rest(room, source, monkeypatch):
+    slow = Source()
+    slow.release.clear()
+    monkeypatch.setitem(BUILTINS, "audits", Builtin("audits", "A", "a", "1h", slow, "1h"))
+    first, second = room.pin(name="audits", every="1h"), room.pin(name="audits", every="1h")
+    others = [room.pin() for _ in range(3)]
+
+    assert room.live.tick() == 5
+    assert slow.started.acquire(timeout=WAIT)
+    for _ in others:
+        assert source.started.acquire(timeout=WAIT), "the slow audits held both workers"
+    assert not slow.started.acquire(timeout=0.2), "a second audits run started beside the first"
+    # A press is no way round it, and the ones behind it still run.
+    assert room.live.request("prj_test", "kai-cto", second)
+    assert room.live.request("prj_test", "kai-cto", others[0])
+    assert source.started.acquire(timeout=WAIT)
+
+    slow.release.set()
+    room.settle()
+
+    assert slow.most_at_once == 1
+    assert sorted(room.runs) == sorted([first, second, *others, others[0]])

@@ -54,6 +54,14 @@ def refuse_links(boards_dir: Path, data_root: Path) -> None:
     def refuse(path: Path) -> None:
         raise ValueError(f"{path} is a link: put the file itself there first, nothing was written")
 
+    above = data_root
+    for part in boards_dir.relative_to(data_root).parts:
+        above = above / part
+        if above.is_symlink() and not above.resolve().is_relative_to(data_root.resolve()):
+            raise ValueError(
+                f"{above} is a link that leads out of the data folder: put the folder itself "
+                "there first, nothing was written"
+            )
     if boards_dir.is_symlink() or not boards_dir.resolve().is_relative_to(data_root.resolve()):
         refuse(boards_dir)
     for folder, dirs, names in os.walk(boards_dir):  # does not follow links

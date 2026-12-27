@@ -501,6 +501,8 @@ def test_session_start_counts_the_data_stickers_and_runs_nothing(
 ) -> None:
     root = _project(tmp_path)
     store = BoardStore(root)
+    monkeypatch.setenv("CONCLAVE_ROOM_HOME", str(tmp_path / "room"))
+    RoomRegistry().register_project(root)
     hint = session_init._step_own_data("kai-cto", root)
     assert hint and hint.startswith("  own-data: no data sticker yet") and "\n" not in hint
 
@@ -521,6 +523,49 @@ def test_session_start_counts_the_data_stickers_and_runs_nothing(
     assert session_init._step_own_data("kai-cto", root) == (
         "  own-data: 5 stickers · 1 bad · 1 failed · 1 blocked"
     )
+
+
+def test_session_start_hints_at_a_data_sticker_only_where_the_room_is_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    monkeypatch.setenv("CONCLAVE_ROOM_HOME", str(tmp_path / "room"))
+    assert session_init._step_own_data("kai-cto", root) is None  # no room, an empty board
+
+    now = format_iso(datetime.now(UTC))
+    note, _ = BoardStore(root).pin_item(
+        "kai-cto", BoardItem(id="", title="Now", created_at=now, updated_at=now)
+    )
+    hint = session_init._step_own_data("kai-cto", root)
+    assert hint and "no data sticker yet" in hint
+
+    BoardStore(root).unpin_item("kai-cto", note.id)
+    assert session_init._step_own_data("kai-cto", root) is None
+    RoomRegistry().register_project(root)
+    hint = session_init._step_own_data("kai-cto", root)
+    assert hint and "no data sticker yet" in hint
+
+
+def test_replacing_a_sticker_with_new_text_makes_it_a_note(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    store = BoardStore(root)
+    sticker = _sticker(store, title="Queue")
+    pin = ("pin", "--advisor", "kai-cto", "--replace", sticker.id)
+
+    # The same words renew it and keep its source, as `edit` does whatever it changes.
+    r = _engine(root, *pin, "--title", "Queue", "--body", "about")
+    assert r.returncode == 0, r.stderr
+    assert _item(store, sticker.id).source == sticker.source
+    r = _engine(root, "edit", sticker.id, "--advisor", "kai-cto", "--title", "The queue")
+    assert r.returncode == 0, r.stderr
+    assert _item(store, sticker.id).source == sticker.source
+
+    r = _engine(root, *pin, "--title", "Ship on Friday", "--body", "a plain note")
+
+    assert r.returncode == 0, r.stderr
+    assert "no longer a data sticker" in r.stderr
+    assert _item(store, sticker.id).source is None
+    assert _item(store, sticker.id).title == "Ship on Friday"
 
 
 def test_session_start_survives_a_damaged_cache_or_board(tmp_path: Path) -> None:
