@@ -22,8 +22,9 @@ interface Unshown { file: string; had_grant: true; unshown: Problem }
 
 // What draws is named, and the rest is marked: unmarked are printable ASCII, tab, line feed, and letters, marks,
 // numbers, punctuation and symbols that are not default-ignorable. So a private-use or unassigned character, a format
-// character and every other space get a mark. U+2800 and U+1D159 are symbols that draw nothing.
-const HIDDEN = /((?![\n\t -~]|(?![\p{Default_Ignorable_Code_Point}\u2800\u{1D159}])[\p{L}\p{M}\p{N}\p{P}\p{S}]).)/su;
+// character and every other space get a mark. Five more are of those kinds and draw nothing: U+2800 and U+1D159
+// (symbols), U+16FE4 (a mark), U+13441 and U+13442 (letters).
+const HIDDEN = /((?![\n\t -~]|(?![\p{Default_Ignorable_Code_Point}\u2800\u{1D159}\u{16FE4}\u{13441}\u{13442}])[\p{L}\p{M}\p{N}\p{P}\p{S}]).)/su;
 
 /** Untrusted text, with every character that would not be seen written out as its code. */
 function Marked({ text }: { text: string }) {

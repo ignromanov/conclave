@@ -431,6 +431,11 @@ describe('the dialog that gives a script its access', () => {
     expect([...host.querySelectorAll('.code mark')].map((m) => m.textContent)).toEqual(['U+E000', 'U+0378', 'U+1D159', 'U+2800', 'U+FE0F', 'U+E0041', 'U+D800', 'U+F0000']);
     expect(text()).toContain('hidden characters');
   });
+  it('marks the three blank signs that are letters or marks', async () => {
+    server({ GET: [[200, info({ text: 'a\u{16FE4}b\u{13441}c\u{13442}d\n' })]] });
+    await open();
+    expect([...host.querySelectorAll('.code mark')].map((m) => m.textContent)).toEqual(['U+16FE4', 'U+13441', 'U+13442']);
+  });
   it('leaves what draws unmarked, in any script', async () => {
     const plain = ' !"#$%&\'()*+,-./09:;<=>?@AZ[\\]^_`az{|}~\n\tЖё é e\u0301 中文 عربى ½ « » — → ∑ € © 🙂\n';
     server({ GET: [[200, info({ text: plain })]] });
@@ -603,10 +608,13 @@ describe('the dialog that gives a script its access', () => {
   it('says on the sticker that it needs access, with a button', () => {
     expect(face(blocked('needs_grant'))).toContain('needs access');
     expect(face(blocked('needs_grant'))).toMatch(/<button[^>]*>Review access<\/button>/);
-    for (const code of ['sandbox_missing', 'sandbox_version', 'sandbox_broken', 'secret_missing', 'bad_source', 'secret']) {
+    for (const code of ['sandbox_missing', 'sandbox_version', 'sandbox_broken', 'secret_missing', 'bad_source', 'secret', 'registry']) {
       expect(face(blocked(code))).not.toContain('<button');
       expect(face(blocked(code))).not.toContain('the-detail');
     }
+  });
+  it('says in words that the registry of the room cannot be read', () => {
+    expect(face(blocked('registry'))).toContain('cannot tell which folders to hide');
   });
   it('shows how to install the sandbox, and no button to allow', () => {
     const install = 'npm i -g example@1';
@@ -679,6 +687,21 @@ describe('a note moved by keys while the board is read again', () => {
     await rest();
     expect(sent).toEqual([490, 480]);
     await act(async () => answer());
+  });
+  it('applies another writer\'s place, seen while a save was unanswered, once it is answered', async () => {
+    const sent = await open();
+    let answer = () => {};
+    vi.mocked(fetch).mockImplementationOnce(async (_, init) => {
+      sent.push(JSON.parse(init!.body as string).patches[0].x);
+      await new Promise<void>((done) => { answer = done; });
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
+    });
+    await left();
+    await rest();      // sent: 490
+    await show(700);   // another writer's place, read after ours was written
+    expect(host.querySelector<HTMLElement>('.at')!.style.getPropertyValue('--x')).toBe('490');
+    await act(async () => answer());
+    expect(host.querySelector<HTMLElement>('.at')!.style.getPropertyValue('--x')).toBe('700');
   });
   it('takes the place the board gives once nothing is under way', async () => {
     const sent = await open();

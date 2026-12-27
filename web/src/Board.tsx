@@ -123,10 +123,11 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
   const [held, setHeld] = useState(false);
   const drag = useRef<{ x: number; y: number; left: number; top: number; unit: number; far: boolean } | null>(null);
   const skipClick = useRef(false), timer = useRef(0), place = { ...saved, ...moved };
-  const pending = useRef<(() => void) | null>(null), sending = useRef(0);
+  const pending = useRef<(() => void) | null>(null), sending = useRef(0), passed = useRef(false);
   // The board's place wins, but not over a step of the keys that is still to be saved or read back: a reload
-  // on its way, for an earlier save or another change, would put the note back under the next step.
-  useEffect(() => { if (!pending.current && !sending.current) setMoved(null); }, [saved.x, saved.y, saved.z]);
+  // on its way, for an earlier save or another change, would put the note back under the next step. A place
+  // passed over while a save is unanswered may be another writer's, newer than ours: it counts once answered.
+  useEffect(() => { if (!pending.current && !sending.current) setMoved(null); else passed.current = true; }, [saved.x, saved.y, saved.z]);
   useEffect(() => () => pending.current?.(), []);
 
   const put = (el: HTMLElement, unit: number, x: number, y: number) => {
@@ -140,9 +141,10 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
   };
   const save = (next: Move) => {
     sending.current++;
+    passed.current = false;   // this save replaces whatever place was there before it
     call('PATCH', owner.path + '/layout', { patches: [{ id: item.id, ...next }] })
       .then(world.reload, (e) => { setMoved(null); world.complain(e); })
-      .finally(() => { sending.current--; });
+      .finally(() => { if (!--sending.current && !pending.current && passed.current) setMoved(null); });
   };
   const unitOf = (el: HTMLElement) => el.closest('.scene')!.getBoundingClientRect().width / SCENE.w;
 

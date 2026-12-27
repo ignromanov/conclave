@@ -12,9 +12,9 @@ import type { T } from './words';
 
 const ROWS = 3;
 const MARKS = { warn: '⚠', bad: '✗' };
-const REASONS = ['needs_grant', 'sandbox_missing', 'sandbox_version', 'sandbox_broken', 'secret_missing', 'bad_source', 'no_advisor', 'secret', 'cache'];
+const REASONS = ['needs_grant', 'sandbox_missing', 'sandbox_version', 'sandbox_broken', 'secret_missing', 'bad_source', 'no_advisor', 'secret', 'cache', 'registry'];
 /** For these the server's words say what exactly is wrong, which the opened note has room for. */
-const DETAILED = ['sandbox_broken', 'secret_missing', 'bad_source', 'secret', 'cache'];
+const DETAILED = ['sandbox_broken', 'secret_missing', 'bad_source', 'secret', 'cache', 'registry'];
 /** Longer lists and tables get a filter. */
 const FILTER_OVER = 5;
 const WAIT_MS = 15000;
