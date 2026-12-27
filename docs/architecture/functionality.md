@@ -494,8 +494,11 @@ reason. What could not be measured is `absent`, never zero.
 is gone counts as not recorded. A script that asks for nothing is given this folder, so it is taken
 only when it is no wider than the project:
 
-- the DATA folder is directly in it, as `.conclave` or through a link; or it is a git repository
-  cloned beside the DATA repository, with no `.conclave` of its own;
+- the DATA folder, or a link to it, is directly in it under the name `.conclave` or `.ai`, or under
+  any name if the folder is a git checkout (`.git` as a folder or a file); or it is a git checkout
+  beside the DATA folder, with no `.conclave` of its own;
+- it is a git checkout itself, or holds fewer than two git checkouts directly, the DATA folder not
+  counted: a workspace of clones is never taken;
 - it is not the home folder or above it, the root of the disk, or a folder of the system or of
   temporary files;
 - it holds neither the DATA nor the code of another project the room knows.

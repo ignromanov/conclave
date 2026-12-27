@@ -21,6 +21,10 @@ _SHARED = (
 )
 
 
+# The names DATA has inside its project's folder.
+_DATA_NAMES = (".conclave", ".ai")
+
+
 class _Entry(Protocol):
     data_root: str
     code_root: str | None
@@ -33,15 +37,40 @@ def _resolved(path: Path) -> Path | None:
         return None
 
 
-def _links_to(code: Path, data: Path) -> bool:
-    """Whether DATA is a direct child of the folder, itself or through a link there."""
-    if data.parent == code:
-        return True
+def _is_checkout(folder: Path) -> bool:
+    return os.path.exists(folder / ".git")  # a folder, or the file of a worktree or submodule
+
+
+def _holds(code: Path, data: Path) -> bool:
+    """Whether DATA is a direct child of the folder, itself or through a link there, and under a
+    name that says the folder is its project: one of `_DATA_NAMES`, or any in a git checkout."""
+    names = [data.name] if data.parent == code else []
     try:
         with os.scandir(code) as entries:
-            return any(e.is_symlink() and _resolved(Path(e.path)) == data for e in entries)
+            names += [e.name for e in entries if e.is_symlink() and _resolved(Path(e.path)) == data]
     except OSError:
+        pass
+    return bool(names) and (_is_checkout(code) or any(n in _DATA_NAMES for n in names))
+
+
+def _is_workspace(code: Path, data: Path) -> bool:
+    """A folder where clones are kept: no checkout itself, two or more directly in it besides
+    DATA. It has no `.git` of its own, so none of them is its submodule."""
+    if _is_checkout(code):
         return False
+    try:
+        with os.scandir(code) as entries:
+            clones = sum(
+                e.is_dir(follow_symlinks=False)
+                and _is_checkout(Path(e.path))
+                and _resolved(Path(e.path)) != data
+                for e in entries
+            )
+    except FileNotFoundError:
+        return False
+    except OSError:  # what cannot be looked into is not taken
+        return True
+    return clones >= 2
 
 
 def _sibling_clone(code: Path, data: Path) -> bool:
@@ -64,9 +93,14 @@ def why_not(data_root: Path, code: Path, projects: Iterable[_Entry]) -> str:
     shared = (_resolved(Path(p)) for p in (*_SHARED, tempfile.gettempdir()))
     if any(folder and folder.is_relative_to(code) for folder in shared):
         return "it is or holds a folder of the system or of temporary files"
-    own = _links_to(code, data)
+    if _is_workspace(code, data):
+        return "it holds several git repositories and is none itself"
+    own = _holds(code, data)
     if not own and not _sibling_clone(code, data):
-        return "the project's data is not in it, and it is not a repository beside the data"
+        return (
+            "it is no git checkout with the project's data in it, holds no .conclave or .ai of "
+            "this project, and is not a repository beside the data"
+        )
     for entry in projects:
         theirs = _resolved(Path(entry.data_root))
         if theirs is None or theirs == data or not theirs.is_dir():
@@ -80,7 +114,9 @@ def why_not(data_root: Path, code: Path, projects: Iterable[_Entry]) -> str:
             # A recorded folder that is not theirs by the same rule takes nothing from others.
             if not folder.is_dir() or not folder.is_relative_to(code):
                 continue
-            if not (_links_to(folder, theirs) or _sibling_clone(folder, theirs)):
+            if _is_workspace(folder, theirs) or not (
+                _holds(folder, theirs) or _sibling_clone(folder, theirs)
+            ):
                 continue
             # The same folder for both: the one whose data is in it has the better claim.
             if folder != code or not own:

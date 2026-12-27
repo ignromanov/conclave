@@ -274,3 +274,111 @@ def test_a_default_script_of_a_session_opened_wide_reads_no_neighbour(
 
     assert said.items[0].text == "refused"
     assert said.items[0].note == str(data.parent)
+
+
+# ── a workspace of clones, and a stray link ───────────────────────────────
+
+
+def _checkout(path: Path) -> Path:
+    (path / ".git").mkdir(parents=True)
+    return path
+
+
+def _workspace(ws: Path) -> tuple[Path, Path, Path]:
+    """Sibling clones: the DATA repository, the project and something else beside them."""
+    data = _data(ws / "widgets-data")
+    (data / ".git").mkdir()
+    code = _checkout(ws / "widgets")
+    (ws / "unrelated").mkdir()
+    (ws / "unrelated" / "notes.txt").write_text("INVENTED-SIBLING-MARKER", encoding="utf-8")
+    return data, code.resolve(), ws.resolve()
+
+
+def test_the_workspace_around_sibling_clones_is_not_a_code_root(tmp_path: Path) -> None:
+    data, code, ws = _workspace(tmp_path / "ws")
+
+    assert code_root_of(data, str(ws)) is None
+    assert RoomRegistry().register_project(data, code_root=ws).code_root is None
+    assert code_root_of(data, str(code)) == code
+
+
+def test_a_session_on_the_workspace_leaves_the_recorded_repository(tmp_path: Path) -> None:
+    data, code, ws = _workspace(tmp_path / "ws")
+    registry = RoomRegistry()
+    registry.register_project(data, code_root=code)
+
+    assert registry.register_project(data, code_root=ws).code_root == str(code)
+    assert subject_for(data, "kai-cto").code_root == code
+
+
+def test_a_stray_link_to_the_data_does_not_make_a_wide_folder_the_code_root(
+    tmp_path: Path,
+) -> None:
+    data = _data(tmp_path / "notes" / "widgets-data")
+    wide = tmp_path / "work"
+    (wide / "unrelated").mkdir(parents=True)
+    (wide / "shortcut").symlink_to(data)
+
+    assert code_root_of(data, str(wide)) is None
+
+
+@pytest.mark.parametrize("held", [".conclave", ".ai", "widgets-data"])
+def test_data_in_a_folder_counts_by_its_name_or_in_a_checkout(tmp_path: Path, held: str) -> None:
+    plain = tmp_path / "plain"
+    data = _data(plain / held)
+    named = held in (".conclave", ".ai")
+    assert code_root_of(data, str(plain)) == (plain if named else None)
+    (plain / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    assert code_root_of(data, str(plain)) == plain
+
+
+@pytest.mark.parametrize("held", [".conclave", ".ai", "link"])
+def test_a_folder_of_several_checkouts_is_never_a_code_root(tmp_path: Path, held: str) -> None:
+    ws = tmp_path / "ws"
+    data = _data((tmp_path / "apart" / "d") if held == "link" else (ws / held))
+    _checkout(ws / "one")
+    if held == "link":
+        (ws / ".conclave").symlink_to(data)
+    else:
+        (data / ".git").mkdir()  # the DATA repository is not counted
+    assert code_root_of(data, str(ws)) == ws
+
+    _checkout(ws / "two")
+
+    assert code_root_of(data, str(ws)) is None
+    # A checkout with repositories of its own inside is still one project.
+    (ws / ".git").mkdir()
+    assert code_root_of(data, str(ws)) == ws
+
+
+@needs_srt
+def test_a_default_script_of_a_session_on_the_workspace_reads_no_neighbour(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    data, code, ws = _workspace(home / "ws")
+    secret = ws / "unrelated" / "notes.txt"
+    script = data / "agent-memory" / "advisors" / "boards" / "scripts" / "kai-cto" / "s.py"
+    script.parent.mkdir(parents=True)
+    script.write_text(
+        "import json, os\n"
+        "try:\n"
+        f"    said = open({str(secret)!r}).read()\n"
+        "except OSError:\n"
+        "    said = 'refused'\n"
+        "print(json.dumps({'show': 'list', 'items': [\n"
+        "    {'text': said, 'note': os.environ.get('CONCLAVE_CODE', 'unset')}]}))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HOME", str(home))
+    for opened in (code, ws):
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(opened))
+        session_init._sync_board_on_start("kai-cto", data, 0)
+
+    said = run_source(
+        subject_for(data, "kai-cto"),
+        ScriptSource(type="script", file="kai-cto/s.py", needs={}),
+    )
+
+    assert said.items[0].text == "refused"
+    assert said.items[0].note == str(code)
