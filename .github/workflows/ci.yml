@@ -136,6 +136,49 @@ jobs:
       - name: Live lane
         run: python -m engine test live
 
+  # The room's page is committed built (engine/assets/room_ui), so people who install Conclave need
+  # no Node. Nothing else checks that it is the page `web/` builds.
+  web:
+    name: web · tests, types, committed page
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The pnpm version is the one `packageManager` of web/package.json names.
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Type check
+        run: pnpm exec tsc --noEmit
+
+      - name: Build the page
+        run: pnpm exec vite build
+
+      # `status`, not `diff`: a new file with a new hash in its name is untracked.
+      - name: The committed page is this build
+        run: |
+          changed=$(git status --porcelain -- ../engine/assets/room_ui)
+          if [ -n "$changed" ]; then
+            echo "engine/assets/room_ui differs from a fresh build; run 'pnpm build' in web/ and commit it:"
+            echo "$changed"
+            exit 1
+          fi
+
   # The sandbox agent scripts run in (Spec 126). Its tests start the real tool and skip
   # themselves where it is not installed, as in the `suite` job; here it is installed, and a
   # skip fails the job.
