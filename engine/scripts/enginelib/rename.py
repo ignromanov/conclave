@@ -9,6 +9,8 @@ different treatment:
   history     the record (sessions, decisions, mentions, feedback, handoffs).
               Path renamed and STRUCTURAL FRONTMATTER FIELDS rewritten, prose left
               alone: an old session that says "I was called X" stays true.
+              The boards are history too; `enginelib.board.rename` says what moves
+              there and which fields are rewritten.
   regen       derived caches (briefings, gh-cache, git-cache). Deleted, never
               carried forward — a renamed stale briefing is a lie with a fresh
               mtime; the next session rebuilds it.
@@ -29,6 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from enginelib import advisors, paths
+from enginelib.board.files import atomic_write_text
+from enginelib.board.rename import plan_boards
 from enginelib.duties.ledger import LEDGER_NAME
 from enginelib.duties.project import PROJECTION_NAME
 
@@ -326,7 +330,7 @@ class Move:
 class Edit:
     path: Path          # the path AFTER its move, i.e. where the edit lands
     cls: str
-    kind: str           # "token" | "field" | "jsonl"
+    kind: str           # "token" | "field" | "jsonl" | "board"
     detail: str
 
 
@@ -358,6 +362,9 @@ class RenamePlan:
     # change — frozen history, protected evidence, prose-only records. Carried on
     # the plan so `apply` exempts exactly what `plan` exempted (#167).
     frozen: frozenset[str] = frozenset()
+    # New content of board files, by where they are BEFORE the move.
+    board_writes: dict[Path, str] = field(default_factory=dict)
+    access: list[str] = field(default_factory=list)   # scripts to be allowed again
 
     def counts(self) -> dict[str, int]:
         return {
@@ -437,6 +444,7 @@ def _classify(path: Path, data_root: Path, claude_dirs: list[Path]) -> str:
         # avatars/<id>/ holds what an advisor drew by hand: not derivable, and
         # memory/avatar.yaml names the folder by id.
         ("agent-memory", "advisors", "avatars"),
+        ("agent-memory", "advisors", "boards"),
     ):
         return HISTORY
     # The per-advisor duty directory (conclave#99). Reached only when the record-class
@@ -677,6 +685,26 @@ def plan(old: str, new: str) -> RenamePlan:
     # else is decided per-file and stays inline.
     config_pending: list[tuple[Path, Path, str, bool]] = []
     frozen: set[str] = set()
+
+    # The boards first: their names and fields follow rules of their own.
+    boards_dir = data_root / "agent-memory" / "advisors" / "boards"
+    board_files = {f: _read(f) for f in _iter_files(boards_dir)}
+    boards = plan_boards(boards_dir, board_files, old, new)
+    p.access = boards.access
+    for change in boards.changes:
+        if change.dst != change.src:
+            p.moves.append(Move(change.src, change.dst, HISTORY))
+        p.edits += [Edit(change.dst, HISTORY, "board", d) for d in change.details]
+        if change.text is not None:
+            p.board_writes[change.src] = change.text
+    changed = {change.src for change in boards.changes}
+    for f, text in board_files.items():
+        seen.add(f)
+        if f not in changed and (rx.search(f.as_posix()) or (text and rx.search(text))):
+            p.inert.append(f)
+        if all(change.src != f or change.dst == f for change in boards.changes):
+            frozen.add(f.as_posix())
+
     for root in roots:
         for f in _iter_files(root, exclude):
             if f in seen:
@@ -871,16 +899,20 @@ def _check_collisions(p: RenamePlan) -> None:
 
 def apply(p: RenamePlan) -> dict[str, int]:
     """Execute *p*. Validation already happened in `plan`; this only writes."""
-    for drop in p.drops:
-        drop.path.unlink(missing_ok=True)
-
+    # The boards first, content before names, each write whole: a run cut off here has moved
+    # nothing else, so running the command again finishes it.
+    for src, content in p.board_writes.items():
+        atomic_write_text(src, content)
     pruned: set[Path] = set()
-    for m in p.moves:
+    for m in p.moves:  # `plan` lists the boards' moves first
         m.dst.parent.mkdir(parents=True, exist_ok=True)
         m.src.rename(m.dst)
         pruned.add(m.src.parent)
 
-    for path in {e.path for e in p.edits}:
+    for drop in p.drops:
+        drop.path.unlink(missing_ok=True)
+
+    for path in {e.path for e in p.edits if e.kind != "board"}:
         text = _read(path)
         if text is None:
             continue
@@ -964,6 +996,14 @@ def render(p: RenamePlan, *, applied: bool) -> list[str]:
             f"these occurrences are not provably this advisor"
         )
         out += [f"  REVIEW {show(n.path)}  {n.detail}" for n in p.reviews]
+        out.append("")
+
+    if p.access:
+        out.append(
+            f"access to allow again ({len(p.access)}) — a permission names the script file; the "
+            "operator has to allow again in the room"
+        )
+        out += [f"  GRANT  {name}" for name in p.access]
         out.append("")
 
     if p.notes:

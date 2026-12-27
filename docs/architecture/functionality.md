@@ -488,6 +488,10 @@ file in git holds only the sticker and its source.
   and unfinished work to a handoff. The states `waiting`, `stuck`, `objecting` and `handoff` are
   poses; the page points out only an `error`. The operator's notes and comments reach the advisor
   as context and are not offered as tasks by themselves.
+- `engine advisor rename` takes the board along: the tracked file, `scripts/<id>/`, the local
+  session, event and value files, the `source.file` of its stickers and its name as author on
+  every board; text stays as written. A sticker that asks for access has to be allowed again. It
+  refuses when the new id has a board already.
 
 **Scripts of an agent's own** (`source.type: script`) run in a sandbox. One that asks for nothing
 beyond the default runs at once. One with `needs` (hosts, secret names, files to read) shows
