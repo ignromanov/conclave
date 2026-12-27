@@ -62,14 +62,14 @@ def _rename(args) -> int:
         return 1
     try:
         plan = rename.plan(args.old or "", args.new or "")
+        if args.apply:
+            rename.apply(plan)
     except FileExistsError as e:
         print(str(e), file=sys.stderr)
         return 2
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 1
-    if args.apply:
-        rename.apply(plan)
     print("\n".join(rename.render(plan, applied=args.apply)))
     return 0
 

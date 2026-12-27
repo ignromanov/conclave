@@ -19,6 +19,7 @@ from enginelib.board import BoardItem, BoardStore, format_iso
 from enginelib.board.live import ListResult, NumberResult, read_source
 from enginelib.board.live_cache import LiveCache, current_entry
 from enginelib.board.project_store import ProjectBoardStore
+from enginelib.lock import LockTimeout, lock_path_for, with_lock
 from tests.cmd.helpers import run_engine
 
 OLD, NEW, PEER = "kai-cto", "vera-cto", "lumen-cro"
@@ -178,6 +179,7 @@ def test_a_script_that_asks_for_access_is_named_and_grants_are_left_alone(tmp_pa
     for r in (_rename(root), _apply(root)):
         assert r.returncode == 0, r.stderr
         assert "allow again" in r.stdout and f"{NEW}/ci.py" in r.stdout
+        assert "unless it was already given to the same text under the new name" in r.stdout
     assert grants.read_text(encoding="utf-8") == '{"grants": []}'
 
 
@@ -249,6 +251,140 @@ def test_an_interrupted_rename_is_finished_by_running_it_again(
         rename.apply(rename.plan(OLD, NEW))
         _assert_carried(root, ids)
     assert cut > 8, "nothing was cut off"
+
+
+def test_the_finishing_run_still_names_the_scripts_to_allow_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cut off before each move in turn: the board is rewritten by then, the access still lost."""
+    real_move, cut = Path.rename, 0
+    while True:
+        cut += 1
+        root = _project(tmp_path / str(cut))
+        for key, value in _env(root).items():
+            monkeypatch.setenv(key, value)
+        _boards(root, needs={"network": ["api.example.com"]})
+        done = [0]
+
+        def move(*args, _done=done, _cut=cut):
+            _done[0] += 1
+            if _done[0] == _cut:
+                raise KeyboardInterrupt
+            return real_move(*args)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "rename", move)
+            try:
+                rename.apply(rename.plan(OLD, NEW))
+            except KeyboardInterrupt:
+                pass
+        if done[0] < cut:
+            break
+        assert rename.plan(OLD, NEW).access == [f"{NEW}/ci.py"], cut
+    assert cut > 4
+
+
+@pytest.mark.parametrize("link", [
+    f"{OLD}.json", f"scripts/{OLD}", f"scripts/{OLD}/ci.py", f"scripts/{NEW}", f"{PEER}.json",
+])
+def test_a_link_among_the_boards_is_refused(tmp_path: Path, link: str) -> None:
+    root = _project(tmp_path)
+    _boards(root)
+    path = BoardStore(root).boards_dir / link
+    outside = tmp_path / "outside" / path.name
+    outside.parent.mkdir()
+    if path.exists():
+        path.rename(outside)
+    else:
+        outside.mkdir()
+    path.symlink_to(outside)
+    before, beyond = _tree(root), _tree(outside.parent)
+    r = _apply(root)
+    assert r.returncode == 1, r.stdout
+    assert str(path) in r.stderr
+    assert _tree(root) == before and _tree(outside.parent) == beyond
+    assert path.is_symlink()
+
+
+def test_a_board_that_cannot_be_written_back_stops_the_rename_before_any_write(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    _boards(root)
+    board = BoardStore(root).durable_path(PEER)
+    board.write_text(
+        board.read_text(encoding="utf-8").replace('"Peer"', r'"\ud800"'), encoding="utf-8"
+    )
+    before = _tree(root)
+    r = _apply(root)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert f"{PEER}.json" in r.stderr and "Traceback" not in r.stderr
+    assert _tree(root) == before
+
+
+def test_a_comment_written_between_the_plan_and_the_writes_is_kept(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    ids = _boards(root)
+    plan = rename.plan(OLD, NEW)
+    BoardStore(root).add_comment(PEER, ids["peer"], by="user", body="and now?", actor="user")
+    rename.apply(plan)
+    peer = BoardStore(root).list_items(PEER)[0]
+    assert [c.body for c in peer.comments] == ["kai-cto agrees", "and now?"]
+
+
+def test_the_boards_are_locked_while_they_are_rewritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    _boards(root)
+    store, shared = BoardStore(root), ProjectBoardStore(root)
+    paths = [store.durable_path(OLD), store.durable_path(NEW), store.durable_path(PEER),
+             shared.durable_path(shared.project_id)]
+    real_write, seen = rename.atomic_write_text, []
+
+    def write(*args):
+        for path in paths:
+            with pytest.raises(LockTimeout), with_lock(lock_path_for(path), timeout=0):
+                pass
+        seen.append(args[0])
+        real_write(*args)
+
+    plan = rename.plan(OLD, NEW)
+    monkeypatch.setattr(rename, "atomic_write_text", write)
+    rename.apply(plan)
+    assert seen
+    for path in paths:
+        with with_lock(lock_path_for(path), timeout=0):
+            pass
+
+
+@pytest.mark.parametrize("has_history", [False, True])
+def test_what_an_open_room_writes_back_is_a_leftover_and_not_a_board(
+    tmp_path: Path, has_history: bool
+) -> None:
+    root = _project(tmp_path)
+    ids = _boards(root)
+    if has_history:
+        session = root / "agent-memory" / "advisors" / "sessions" / f"2026-12-20-{OLD}-cache.md"
+        session.parent.mkdir(parents=True)
+        session.write_text(f"---\nadvisor: {OLD}\n---\n", encoding="utf-8")
+    first = _apply(root)
+    assert first.returncode == 0, first.stderr
+    assert "close the room" in first.stdout
+
+    store = BoardStore(root)
+    source = read_source(store.list_items(NEW)[0])
+    LiveCache(store, OLD).good(ids["script"], source, NumberResult(show="number", value=1),
+                               datetime.now(UTC))
+    store.mark_viewed(OLD)
+    store.mark_viewed(NEW)
+    back = [store.viewer_path(OLD), store.runtime_dir / "live" / f"{OLD}.json"]
+    assert all(path.is_file() for path in back)
+
+    again = _apply(root)
+    assert again.returncode == 0, again.stderr
+    assert not any(path.exists() for path in back)
+    _assert_carried(root, ids)
 
 
 def test_a_board_is_history_to_the_rename(tmp_path: Path) -> None:

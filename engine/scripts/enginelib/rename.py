@@ -32,7 +32,7 @@ from pathlib import Path
 
 from enginelib import advisors, paths
 from enginelib.board.files import atomic_write_text
-from enginelib.board.rename import plan_boards
+from enginelib.board.rename import BoardRename, board_locks, plan_boards, refuse_links
 from enginelib.duties.ledger import LEDGER_NAME
 from enginelib.duties.project import PROJECTION_NAME
 
@@ -650,6 +650,14 @@ def plan(old: str, new: str) -> RenamePlan:
     # two paths rather than the id.
     data_root = paths.repo_root()
     if _owns_memory(new, data_root):
+        # A finished rename leaves the target with memory. What an open room wrote back under
+        # the old id since then can still be cleared.
+        if old not in roster and not _owns_memory(old, data_root):
+            leftover = _plan_board_files(data_root, old, new)
+            if leftover.only_leftovers:
+                p = RenamePlan(old=old, new=new, data_root=data_root)
+                _add_boards(p, leftover)
+                return p
         raise FileExistsError(
             f'--to "{new}" already exists and owns memory of its own — renaming onto it '
             f"would merge two advisors' histories, which cannot be undone."
@@ -687,17 +695,12 @@ def plan(old: str, new: str) -> RenamePlan:
     frozen: set[str] = set()
 
     # The boards first: their names and fields follow rules of their own.
-    boards_dir = data_root / "agent-memory" / "advisors" / "boards"
-    board_files = {f: _read(f) for f in _iter_files(boards_dir)}
+    boards_dir = _boards_dir(data_root)
+    refuse_links(boards_dir, data_root)
+    board_files = _board_files(boards_dir)
     boards = plan_boards(boards_dir, board_files, old, new)
-    p.access = boards.access
-    for change in boards.changes:
-        if change.dst != change.src:
-            p.moves.append(Move(change.src, change.dst, HISTORY))
-        p.edits += [Edit(change.dst, HISTORY, "board", d) for d in change.details]
-        if change.text is not None:
-            p.board_writes[change.src] = change.text
-    changed = {change.src for change in boards.changes}
+    _add_boards(p, boards)
+    changed = {change.src for change in boards.changes} | set(boards.drops)
     for f, text in board_files.items():
         seen.add(f)
         if f not in changed and (rx.search(f.as_posix()) or (text and rx.search(text))):
@@ -789,6 +792,37 @@ def plan(old: str, new: str) -> RenamePlan:
 
     _check_collisions(p)
     return p
+
+
+def _boards_dir(data_root: Path) -> Path:
+    return data_root / "agent-memory" / "advisors" / "boards"
+
+
+def _board_files(boards_dir: Path) -> dict[Path, str | None]:
+    return {f: _read(f) for f in _iter_files(boards_dir)}
+
+
+def _plan_board_files(data_root: Path, old: str, new: str) -> BoardRename:
+    boards_dir = _boards_dir(data_root)
+    refuse_links(boards_dir, data_root)
+    return plan_boards(boards_dir, _board_files(boards_dir), old, new)
+
+
+def _add_boards(p: RenamePlan, boards: BoardRename) -> None:
+    """Put the boards' part into the plan, ahead of the other moves, in place of an earlier one."""
+    boards_dir = _boards_dir(p.data_root)
+    p.moves = [
+        *(Move(c.src, c.dst, HISTORY) for c in boards.changes if c.src != c.dst),
+        *(m for m in p.moves if not m.src.is_relative_to(boards_dir)),
+    ]
+    p.edits = [e for e in p.edits if e.kind != "board"] + [
+        Edit(c.dst, HISTORY, "board", d) for c in boards.changes for d in c.details
+    ]
+    p.drops = [d for d in p.drops if not d.path.is_relative_to(boards_dir)] + [
+        Drop(path, "cache an open room wrote back under the old id") for path in boards.drops
+    ]
+    p.board_writes = {c.src: c.text for c in boards.changes if c.text is not None}
+    p.access = boards.access
 
 
 def _owns_memory(advisor_id: str, data_root: Path) -> bool:
@@ -898,16 +932,30 @@ def _check_collisions(p: RenamePlan) -> None:
 # ---------------------------------------------------------------------------
 
 def apply(p: RenamePlan) -> dict[str, int]:
-    """Execute *p*. Validation already happened in `plan`; this only writes."""
+    """Execute *p*. Validation already happened in `plan`; the boards, which an open room may have
+    written since, are planned again under their locks and can still refuse, before any write."""
     # The boards first, content before names, each write whole: a run cut off here has moved
     # nothing else, so running the command again finishes it.
-    for src, content in p.board_writes.items():
-        atomic_write_text(src, content)
+    boards_dir = _boards_dir(p.data_root)
     pruned: set[Path] = set()
-    for m in p.moves:  # `plan` lists the boards' moves first
+
+    def move(m: Move) -> None:
         m.dst.parent.mkdir(parents=True, exist_ok=True)
         m.src.rename(m.dst)
         pruned.add(m.src.parent)
+
+    with board_locks(boards_dir, _board_files(boards_dir), p.old, p.new):
+        _add_boards(p, _plan_board_files(p.data_root, p.old, p.new))
+        on_boards = [m for m in p.moves if m.src.is_relative_to(boards_dir)]
+        _check_collisions(RenamePlan(p.old, p.new, p.data_root, moves=on_boards))
+        for src, content in p.board_writes.items():
+            atomic_write_text(src, content)
+        for m in on_boards:
+            move(m)
+
+    for m in p.moves:
+        if not m.src.is_relative_to(boards_dir):
+            move(m)
 
     for drop in p.drops:
         drop.path.unlink(missing_ok=True)
@@ -998,10 +1046,19 @@ def render(p: RenamePlan, *, applied: bool) -> list[str]:
         out += [f"  REVIEW {show(n.path)}  {n.detail}" for n in p.reviews]
         out.append("")
 
+    boards_dir = _boards_dir(p.data_root)
+    if any(m.src.is_relative_to(boards_dir) for m in p.moves) or p.board_writes:
+        out.append(
+            "boards — close the room first: an open one writes files back under the old id; "
+            "running this again clears them"
+        )
+        out.append("")
+
     if p.access:
         out.append(
             f"access to allow again ({len(p.access)}) — a permission names the script file; the "
-            "operator has to allow again in the room"
+            "operator has to allow again in the room, unless it was already given to the same "
+            "text under the new name"
         )
         out += [f"  GRANT  {name}" for name in p.access]
         out.append("")

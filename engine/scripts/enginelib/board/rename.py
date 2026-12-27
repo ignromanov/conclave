@@ -6,11 +6,17 @@ reactions hang on other boards too), and what somebody wrote — titles, bodies,
 scripts — stays as written. The CONFIG treatment, every whole token, would rewrite that text.
 
 Nothing here writes. `grants.json` is neither read nor changed: a permission names the script file,
-so a sticker that asks for access asks again under the new name.
+so a sticker that asks for access asks again under the new name, unless the same text already holds
+access there.
+
+An open room writes its cache and what the operator has seen back under the old id. When nothing
+but such files is left of it, they are a leftover to clear, not a board of its own.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +25,7 @@ from typing import Any
 from enginelib.board.files import validated
 from enginelib.board.live import ScriptSource
 from enginelib.board.live_cache import source_key
+from enginelib.lock import lock_path_for, with_lock
 
 _RUNTIME = (".session.json", ".viewer.json", ".events.jsonl")
 
@@ -36,6 +43,57 @@ class BoardRename:
     changes: list[BoardFileChange] = field(default_factory=list)  # in the order to move them
     #: Script files, by their new names, that ask for access and so need it allowed again.
     access: list[str] = field(default_factory=list)
+    #: Cache files written back under the old id, with a newer one under the new id already.
+    drops: list[Path] = field(default_factory=list)
+    #: Nothing of the old id is left but such cache files.
+    only_leftovers: bool = False
+
+
+def refuse_links(boards_dir: Path, data_root: Path) -> None:
+    """A link among the boards would take a write or a move somewhere else, or be left behind."""
+    def refuse(path: Path) -> None:
+        raise ValueError(f"{path} is a link: put the file itself there first, nothing was written")
+
+    if boards_dir.is_symlink() or not boards_dir.resolve().is_relative_to(data_root.resolve()):
+        refuse(boards_dir)
+    for folder, dirs, names in os.walk(boards_dir):  # does not follow links
+        for name in sorted([*dirs, *names]):
+            if os.path.islink(os.path.join(folder, name)):
+                refuse(Path(folder, name))
+
+
+def _locked_board(boards_dir: Path, parts: tuple[str, ...]) -> Path | None:
+    """The tracked board whose lock guards this file, whether or not that board exists."""
+    if parts[0] == "scripts" or parts[-1].startswith("."):
+        return None
+    if parts[0] != ".runtime":
+        return boards_dir.joinpath(*parts) if parts[-1].endswith(".json") else None
+    stem = parts[-1]
+    for end in (*_RUNTIME, ".json"):
+        if stem.endswith(end):
+            stem = stem.removesuffix(end)
+            break
+    if stem.startswith("project."):
+        return boards_dir / "project" / f"{stem.removeprefix('project.')}.json"
+    return boards_dir / f"{stem}.json"
+
+
+@contextlib.contextmanager
+def board_locks(boards_dir: Path, files: Mapping[Path, str | None], old: str, new: str) -> Iterator[None]:
+    """Hold the store's lock of every board, so that no write of an open room is lost.
+
+    A store verb holds one board's lock and never asks for a second, and the order here is fixed,
+    so holding them all at once cannot deadlock.
+    """
+    boards = {boards_dir / f"{old}.json", boards_dir / f"{new}.json"}
+    for path in files:
+        board = _locked_board(boards_dir, path.relative_to(boards_dir).parts)
+        if board is not None:
+            boards.add(board)
+    with contextlib.ExitStack() as held:
+        for board in sorted(boards):
+            held.enter_context(with_lock(lock_path_for(board)))
+        yield
 
 
 def _destination(parts: tuple[str, ...], old: str, new: str) -> tuple[str, ...]:
@@ -50,6 +108,11 @@ def _destination(parts: tuple[str, ...], old: str, new: str) -> tuple[str, ...]:
     if parts == (".runtime", "live", f"{old}.json"):
         return (".runtime", "live", f"{new}.json")
     return parts
+
+
+def _is_cache(parts: tuple[str, ...], old: str) -> bool:
+    """What an open room writes by itself."""
+    return parts in ((".runtime", "live", f"{old}.json"), (".runtime", f"{old}.viewer.json"))
 
 
 def _dicts(value: Any) -> Iterator[dict[str, Any]]:
@@ -100,9 +163,11 @@ class _Rewrite:
         if folder == self.old:
             source["file"] = f"{self.new}/{name}"
             done.append(f"source.file: {self.old}/{name} → {self.new}/{name}")
-            needs = source.get("needs")
-            if isinstance(needs, dict) and any(needs.values()):
-                self.access.add(source["file"])
+        # Also for a source that names the new id already: the run that finishes an interrupted
+        # rename finds the board rewritten and still has to say what to allow.
+        needs = source.get("needs")
+        if isinstance(needs, dict) and any(needs.values()):
+            self.access.add(f"{self.new}/{name}")
 
     def board(self, data: dict[str, Any], own_board: bool, done: list[str]) -> None:
         """A tracked or a session board, personal or shared."""
@@ -146,8 +211,8 @@ def plan_boards(
 ) -> BoardRename:
     """What to move and rewrite among `files`, the content of everything under `boards_dir`.
 
-    `ValueError` for a board that names the advisor and cannot be read, `FileExistsError` when the
-    new id has a board already.
+    `ValueError` for a board that names the advisor and cannot be read or written back,
+    `FileExistsError` when the new id has a board already.
     """
     rewrite = _Rewrite(old, new)
     found: list[BoardFileChange] = []
@@ -190,13 +255,30 @@ def plan_boards(
         if dst != path or done:
             found.append(BoardFileChange(path, dst, after, tuple(done)))
 
+    for change in found:
+        try:
+            (change.text or "").encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(
+                f"cannot write {change.src} back: it holds half of a character pair; "
+                "repair it first, nothing was written"
+            ) from None
+
+    moving = [change.src for change in found if change.src != change.dst]
+    only_cache = all(_is_cache(src.relative_to(boards_dir).parts, old) for src in moving)
+    drops: list[Path] = []
+    if only_cache:
+        drops = [c.src for c in found if c.src != c.dst and c.dst in files]
+        found = [c for c in found if c.src not in drops]
+
     # The tracked board moves last. So while anything of the old id is left to move, a tracked
     # board under the new id is somebody else's and never half of this rename.
     own_board = boards_dir / f"{new}.json"
     found.sort(key=lambda change: change.dst == own_board)
-    if own_board in files and any(change.src != change.dst for change in found):
+    if own_board in files and not only_cache:
         raise FileExistsError(
             f'--to "{new}" already has a board ({own_board}): two boards cannot be merged.\n'
             "Nothing was written."
         )
-    return BoardRename(found, sorted(rewrite.access))
+    leftovers = bool(moving) and only_cache and all(c.src != c.dst for c in found)
+    return BoardRename(found, sorted(rewrite.access), drops, leftovers)
