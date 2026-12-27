@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 import tempfile
 from collections.abc import Callable, Iterable
@@ -41,10 +42,41 @@ _REASON_MAX = 300
 # A shorter secret cannot be told from ordinary text, so it is not passed to a script at all.
 _SECRET_MIN = 8
 _SCRIPT_MAX = 1024 * 1024
+# A coding line as Python knows one, and more: any line that holds these words.
+_CODING = re.compile(r"coding[:=]\s*([-_.\w]+)", re.IGNORECASE)
+_UTF8 = re.compile(r"utf[-_]?8", re.IGNORECASE)
 
 
 class NotText(RunRefused):
     """A script that is not UTF-8 text: what it would run cannot be shown."""
+
+
+class NotAsShown(RunRefused):
+    """A script its interpreter may read otherwise than the text shows it."""
+
+
+def _read_otherwise(name: str, text: str) -> str:
+    """Why the text is not what would run, or nothing. How to put it right is part of it."""
+    suffix = Path(name).suffix.lower()
+    if suffix == ".sh" and "\r" in text:
+        return (
+            "it holds a CR, which bash does not read as the end of a line; "
+            "save it with LF line ends (tr -d '\\r')"
+        )
+    if suffix != ".py":
+        return ""
+    # Python is started on the text, but a child of `multiprocessing` runs the file again and
+    # obeys a coding line, which can turn a comment into code. The first three lines are taken
+    # under every split that Python or `splitlines` knows.
+    splits = (text.split("\n"), re.split(r"\r\n|\r|\n", text), text.splitlines())
+    for line in (line for lines in splits for line in lines[:3]):
+        for declared in _CODING.findall(line):
+            if not _UTF8.fullmatch(declared):
+                return (
+                    f"its first lines declare the coding {declared[:40]!r}, under which Python "
+                    "may run other code than is shown; save it as UTF-8 and remove that line"
+                )
+    return ""
 
 
 class SecretPrinted(ValueError):
@@ -55,7 +87,7 @@ def read_script(subject: Subject, source: ScriptSource) -> bytes:
     """The bytes of the advisor's script, from one open that follows no link.
 
     `RunRefused` for a file of another advisor, a link at any level of the scripts folder or
-    anything that is not a regular file there.
+    anything that is not a regular file there, and for one that would not run as it reads.
     """
     advisor, _, name = source.file.partition("/")
     root = Path(subject.data_root).resolve()
@@ -90,6 +122,8 @@ def read_script(subject: Subject, source: ScriptSource) -> bytes:
             text = "\0"
         if "\0" in text:
             raise NotText("bad_source", f"cannot run the script {source.file}: it is not UTF-8 text")
+        if why := _read_otherwise(name, text):
+            raise NotAsShown("bad_source", f"cannot run the script {source.file}: {why}")
         return data
     except FileNotFoundError:
         raise refused("there is no such file") from None

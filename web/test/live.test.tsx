@@ -424,6 +424,57 @@ describe('the dialog that gives a script its access', () => {
     expect([...host.querySelectorAll('.code mark')].map((m) => m.textContent)).toEqual(['U+00A0', 'U+3000', 'U+2800']);
     expect(text()).toContain('hidden characters');
   });
+  it('marks what is not a letter, mark, number, punctuation or symbol that draws', async () => {
+    // Private use, unassigned, two that are blank by design, a variation selector, a tag character, a lone surrogate.
+    server({ GET: [[200, info({ text: 'a\uE000b\u0378c\u{1D159}d\u2800e\uFE0Ff\u{E0041}g\uD800h\u{F0000}\n' })]] });
+    await open();
+    expect([...host.querySelectorAll('.code mark')].map((m) => m.textContent)).toEqual(['U+E000', 'U+0378', 'U+1D159', 'U+2800', 'U+FE0F', 'U+E0041', 'U+D800', 'U+F0000']);
+    expect(text()).toContain('hidden characters');
+  });
+  it('leaves what draws unmarked, in any script', async () => {
+    const plain = ' !"#$%&\'()*+,-./09:;<=>?@AZ[\\]^_`az{|}~\n\tЖё é e\u0301 中文 عربى ½ « » — → ∑ € © 🙂\n';
+    server({ GET: [[200, info({ text: plain })]] });
+    await open();
+    expect(host.querySelectorAll('.code mark')).toHaveLength(0);
+    expect(text()).not.toContain('hidden characters');
+  });
+  it.each([
+    ['a host', info({ needs: { ...needs, network: ['api\u200b.example.com'] } })],
+    ['a secret name', info({ needs: { ...needs, secrets: ['EXAMPLE\uE000'] } })],
+    ['a path', info({ reads: [{ said: 'notes', leads: '/home/someone/no\u2800tes' }] })],
+    ['a name no longer asked', info({ had_grant: true, compared: 'grant', before: { ...needs, network: ['old\u200b.example.com', ...needs.network] } })],
+  ])('puts the one note above the lists when %s holds a hidden character', async (_, answer) => {
+    server({ GET: [[200, { ...answer, text: 'x\u200b\n' }]] });
+    await open();
+    const note = [...host.querySelectorAll('.warn')].filter((n) => n.textContent!.includes('hidden characters'));
+    expect(note).toHaveLength(1);
+    expect(note[0].compareDocumentPosition(host.querySelector('h3')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+  it('puts the note above the file name when that holds one', async () => {
+    server({ GET: [[200, info({ file: 'kai-cto/c\u200bi.py' })]] });
+    await open();
+    const note = [...host.querySelectorAll('.warn')].find((n) => n.textContent!.includes('hidden characters'))!;
+    expect(note.compareDocumentPosition(host.querySelector('dl')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+  it('names the file it showed when it withdraws', async () => {
+    const calls = server({ GET: [[200, info({ had_grant: true, granted: true })]], DELETE: [[200, { granted: false }]] });
+    await open();
+    await click('Withdraw access');
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', body: { file: 'kai-cto/ci.py' } });
+  });
+  it('reloads and says nothing was withdrawn when the sticker runs another script by now', async () => {
+    const calls = server({
+      GET: [[200, info({ had_grant: true, granted: true })], [200, info({ file: 'kai-cto/other.py', sha256: 'b'.repeat(64) })]],
+      DELETE: [[409, { error: { code: 'source_changed', detail: 'the sticker now runs another script' } }]],
+    });
+    const closed = vi.fn();
+    await open(script, {}, closed);
+    await click('Withdraw access');
+    expect(calls.at(-1)).toMatchObject({ method: 'GET', path: expect.stringContaining('?since=' + 'a'.repeat(64)) });
+    expect(host.querySelector('dd.file')!.textContent).toBe('kai-cto/other.py');
+    expect(text()).toContain('Nothing was withdrawn');
+    expect(closed).not.toHaveBeenCalled();
+  });
   it('says nothing of hidden characters where there are none', async () => {
     server({ GET: [[200, info()]] });
     await open();
@@ -476,7 +527,7 @@ describe('the dialog that gives a script its access', () => {
     expect(host.querySelector('dd.file')!.textContent).toBe('kai-cto/ci.py');
     expect(host.querySelector('dd q')!.textContent).toBe('CI”, which runs the script safe.py');
   });
-  it.each(['not_found', 'not_text', 'no_needs', 'bad_needs', 'bad_source'])('offers only to withdraw when the script cannot be shown: %s', async (code) => {
+  it.each(['not_found', 'not_text', 'not_as_shown', 'no_needs', 'bad_needs', 'bad_source'])('offers only to withdraw when the script cannot be shown: %s', async (code) => {
     const calls = server({ GET: [[200, { file: 'kai-cto/ci.py', had_grant: true, unshown: { code, detail: 'the-detail' } }]], DELETE: [[200, { granted: false }]] });
     await open();
     expect(host.querySelector('dd.file')!.textContent).toBe('kai-cto/ci.py');
@@ -575,5 +626,67 @@ describe('the dialog that gives a script its access', () => {
   });
   it('has every word in every language', () => {
     for (const [key] of Object.entries(LOCALES.en)) expect(Object.keys(LOCALES.ru)).toContain(key);
+  });
+});
+
+// Keys move a note at once and are saved a moment later. The board is read again meanwhile, so that a
+// reload may bring a place older than the one on screen.
+describe('a note moved by keys while the board is read again', () => {
+  let root: Root | null = null, host: HTMLDivElement;
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  afterEach(() => { act(() => root?.unmount()); root = null; host?.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  const item: Item = { ...card, id: 'm', author: 'user', by: 'user' };
+  const owner = (x: number) => stationOwner({ ...station, items: [item], positions: { m: { x, y: 300, w: 290, h: 180, rotation: 0, z: 1 } } } as Station);
+  const show = (x: number) => act(async () => root!.render(<WorldProvider value={world()}><div className="scene"><Note owner={owner(x)} item={item} live /></div></WorldProvider>));
+  const left = () => act(async () => { host.querySelector('.at')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
+  const open = async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    // One scene unit for one pixel.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1600, height: 900, left: 0, top: 0 } as DOMRect);
+    const sent: number[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_: string, init: { body: string }) => {
+      sent.push(JSON.parse(init.body).patches[0].x);
+      return { ok: true, status: 200, json: async () => ({}) };
+    }));
+    root = createRoot(host = document.body.appendChild(document.createElement('div')));
+    await show(500);
+    return sent;
+  };
+  const rest = () => act(async () => { await vi.advanceTimersByTimeAsync(600); });
+
+  it('keeps a step that is not saved yet', async () => {
+    const sent = await open();
+    await left();
+    await show(520);   // the answer to an earlier save arrives
+    await left();
+    await rest();
+    expect(sent).toEqual([480]);
+  });
+  it('keeps a step that is sent and not read back yet', async () => {
+    const sent = await open();
+    let answer = () => {};
+    vi.mocked(fetch).mockImplementationOnce(async (_, init) => {
+      sent.push(JSON.parse(init!.body as string).patches[0].x);
+      await new Promise<void>((done) => { answer = done; });
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
+    });
+    await left();
+    await rest();      // sent: 490
+    await show(520);
+    await left();
+    await rest();
+    expect(sent).toEqual([490, 480]);
+    await act(async () => answer());
+  });
+  it('takes the place the board gives once nothing is under way', async () => {
+    const sent = await open();
+    await left();
+    await rest();
+    await show(700);
+    await left();
+    await rest();
+    expect(sent).toEqual([490, 690]);
   });
 });

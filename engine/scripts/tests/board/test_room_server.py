@@ -662,8 +662,11 @@ def asking(room, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         assert room.srv.refresher.wait_idle(5)
         return room.call("GET", board)[1]["live"][item_id]
 
+    def withdraw(file: str = "kai-cto/ci.py"):
+        return room.call("DELETE", f"{url}/grant", {"file": file})
+
     return SimpleNamespace(**vars(room), script=script, book=book, item=item, url=url, hang=hang,
-                           sha=sha, allow=allow, view=view)
+                           sha=sha, allow=allow, view=view, withdraw=withdraw)
 
 
 def test_source_shows_what_the_script_asks_and_where_its_paths_lead(asking) -> None:
@@ -721,7 +724,7 @@ def test_withdrawal_blocks_every_sticker_of_the_script_at_once(asking) -> None:
     assert asking.view()["status"] == "ok"
     assert asking.view(asking.shared, twin)["status"] == "ok"
     asking.srv.refresher.stop()  # no worker: what follows is what the request itself did
-    assert asking.call("DELETE", f"{asking.url}/grant") == (200, {"granted": False})
+    assert asking.withdraw() == (200, {"granted": False})
     for board, item in ((asking.board, asking.item), (asking.shared, twin)):
         live = asking.call("GET", board)[1]["live"][item]
         assert (live["status"], live["reason"]["code"]) == ("blocked", "needs_grant")
@@ -796,10 +799,56 @@ def test_what_may_not_be_granted_is_refused_with_its_own_code(asking, monkeypatc
     assert not asking.book.exists()
 
 
+@pytest.mark.parametrize(("name", "body", "said"), [
+    ("ci.py", b"# coding: latin-1\nprint(1)\n", "coding"),
+    ("ci.sh", b"echo 1\r\n", "LF line ends"),
+])
+def test_what_would_not_run_as_shown_is_neither_shown_nor_granted(asking, name, body, said) -> None:
+    (asking.script.parent / name).write_bytes(body)
+    board = asking.store.durable_path("kai-cto")
+    saved = json.loads(board.read_text(encoding="utf-8"))
+    next(it for it in saved["items"] if it["id"] == asking.item)["source"]["file"] = f"kai-cto/{name}"
+    board.write_text(json.dumps(saved), encoding="utf-8")
+    digest = hashlib.sha256(body).hexdigest()
+    for code, got in (asking.call("GET", f"{asking.url}/source"), asking.allow(digest=digest)):
+        assert (code, got["error"]["code"]) == (400, "not_as_shown"), got
+        assert said in got["error"]["detail"]
+    assert not asking.book.exists()
+
+
+def _runs_another_file(asking, name: str = "other.py") -> None:
+    (asking.script.parent / name).write_text(_BODY, encoding="utf-8")
+    board = asking.store.durable_path("kai-cto")
+    saved = json.loads(board.read_text(encoding="utf-8"))
+    next(it for it in saved["items"] if it["id"] == asking.item)["source"]["file"] = f"kai-cto/{name}"
+    board.write_text(json.dumps(saved), encoding="utf-8")
+
+
+def test_a_withdrawal_names_the_file_that_was_shown(asking) -> None:
+    assert asking.allow()[0] == 200
+    _runs_another_file(asking)
+    assert asking.allow()[0] == 200  # the other file has a grant too
+    code, got = asking.withdraw("kai-cto/ci.py")
+    assert (code, got["error"]["code"]) == (409, "source_changed")
+    kept = json.loads(asking.book.read_text(encoding="utf-8"))["grants"]
+    assert sorted(g["file"] for g in kept) == ["kai-cto/ci.py", "kai-cto/other.py"]
+    assert asking.withdraw("kai-cto/other.py") == (200, {"granted": False})
+    [left] = json.loads(asking.book.read_text(encoding="utf-8"))["grants"]
+    assert left["file"] == "kai-cto/ci.py"
+
+
+def test_a_withdrawal_that_names_no_file_withdraws_nothing(asking) -> None:
+    assert asking.allow()[0] == 200
+    for body in (None, {}, {"file": 1}):
+        code, got = asking.call("DELETE", f"{asking.url}/grant", body)
+        assert code == 400, got
+    assert len(json.loads(asking.book.read_text(encoding="utf-8"))["grants"]) == 1
+
+
 def test_a_damaged_book_is_said_and_left_alone(asking) -> None:
     asking.book.parent.mkdir(parents=True, exist_ok=True)
     asking.book.write_text("{broken", encoding="utf-8")
-    for code, got in (asking.allow(), asking.call("DELETE", f"{asking.url}/grant")):
+    for code, got in (asking.allow(), asking.withdraw()):
         assert (code, got["error"]["code"]) == (500, "grants_damaged")
     assert asking.book.read_text(encoding="utf-8") == "{broken"
 
@@ -826,7 +875,7 @@ def test_the_result_of_a_run_that_outlives_its_grant_is_dropped(asking, monkeypa
     monkeypatch.setattr(runner, "run_sandboxed", slow)
     asking.allow()
     assert started.wait(5)
-    assert asking.call("DELETE", f"{asking.url}/grant")[0] == 200
+    assert asking.withdraw()[0] == 200
     release.set()
     live = asking.view()
     assert (live["status"], live["result"], live["reason"]["code"]) == ("blocked", None, "needs_grant")
@@ -872,7 +921,7 @@ def test_a_grant_can_be_withdrawn_when_the_script_cannot_be_shown(
     assert status == 200, got
     assert (got["file"], got["had_grant"], got["unshown"]["code"]) == ("kai-cto/ci.py", True, code)
     assert "text" not in got and "sha256" not in got
-    assert asking.call("DELETE", f"{asking.url}/grant") == (200, {"granted": False})
+    assert asking.withdraw() == (200, {"granted": False})
     assert json.loads(asking.book.read_text(encoding="utf-8"))["grants"] == []
     assert asking.call("GET", f"{asking.url}/source")[0] != 200  # and with no grant, as before
 

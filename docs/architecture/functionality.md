@@ -488,18 +488,23 @@ beyond the default runs at once. One with `needs` (hosts, secret names, files to
 **needs access** with the button **Review access**. The dialog names who hung the sticker, lists
 the hosts it may reach, the secrets it is given and the files of yours it may read (as written and
 where each leads), warns that the script can send what it reads to those hosts, and shows the whole
-script with numbered lines, with hidden characters (control, zero-width and direction marks, unusual spaces) written
-out as their codes, and what changed since you allowed it. **Allow this access** holds for that project, that file, its
+script with numbered lines, with every character that would not be seen (control, zero-width and direction marks, private-use
+and unassigned ones, unusual spaces) written out as its code, and what changed since you allowed it. **Allow this access** holds for that project, that file, its
 exact contents and that set of needs: change any of them and the sticker asks again. **Withdraw
 access**, also reached from the opened sticker by **Its access**, blocks it at once; it stays
-possible when the script is gone, is no longer text or asks for nothing. Access is given
+possible when the script is gone, is no longer text or asks for nothing. A withdrawal names the script
+the dialog showed: when the sticker runs another by then, nothing is withdrawn and the dialog shows the
+new one. Access is given
 only in the room, on the operator's press; there is no command for it, and an agent must not call
 the room to give it. Permissions are kept in `grants.json` in the room's folder of your home; secret
 values are never stored.
 
 A script is a UTF-8 text file without NUL bytes, or it is not run. What runs is that text: Python is
 given it by a fixed line rather than the file, so a coding line or an archive in the same file cannot
-make something else run. A `read` path may not pass through a link, neither when the sticker is added
+make something else run. A script may also start Python again on its own file (`multiprocessing`
+does), and that start does obey a coding line: so a `.py` whose first three lines name a coding other
+than UTF-8 is not run, shown or added. A `.sh` with a CR anywhere is refused too, since bash reads
+such a line end otherwise than it looks: save it with LF ends. A `read` path may not pass through a link, neither when the sticker is added
 nor at any run: write the real path.
 
 **The sandbox check:** `engine room sandbox-check` makes a throwaway project, tries from inside the

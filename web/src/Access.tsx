@@ -20,9 +20,10 @@ export interface ScriptInfo {
 // The answer for a script that was allowed and can no longer be shown: only the grant can be dealt with.
 interface Unshown { file: string; had_grant: true; unshown: Problem }
 
-// Controls, format characters (zero-width and direction marks among them), line separators and whatever
-// else draws as nothing; also every space but the plain one, which a shell takes for part of a word.
-const HIDDEN = /((?![\n\t ])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800])/u;
+// What draws is named, and the rest is marked: unmarked are printable ASCII, tab, line feed, and letters, marks,
+// numbers, punctuation and symbols that are not default-ignorable. So a private-use or unassigned character, a format
+// character and every other space get a mark. U+2800 and U+1D159 are symbols that draw nothing.
+const HIDDEN = /((?![\n\t -~]|(?![\p{Default_Ignorable_Code_Point}\u2800\u{1D159}])[\p{L}\p{M}\p{N}\p{P}\p{S}]).)/su;
 
 /** Untrusted text, with every character that would not be seen written out as its code. */
 function Marked({ text }: { text: string }) {
@@ -61,7 +62,7 @@ function Diff({ lines, label }: { lines: string[]; label: string }) {
 export function AccessSheet({ owner, item, onClose }: { owner: Owner; item: Item; onClose(done: boolean): void }) {
   const world = useWorld(), { t, reload } = world, path = owner.path + '/items/' + item.id;
   const [answer, setAnswer] = useState<ScriptInfo | Unshown | null>(null), [problem, setProblem] = useState<Problem | null>(null);
-  const [again, setAgain] = useState(false), [busy, setBusy] = useState(false), working = useRef(false), done = useRef(false);
+  const [again, setAgain] = useState<'POST' | 'DELETE' | null>(null), [busy, setBusy] = useState(false), working = useRef(false), done = useRef(false);
   const info = answer && !('unshown' in answer) ? answer : null, gone = answer && 'unshown' in answer ? answer : null;
   const load = (since?: string) => call<ScriptInfo | Unshown>('GET', path + '/source' + (since ? '?since=' + since : ''))
     .then((found) => { setAnswer(found); }, (error) => { setAnswer(null); setProblem(asProblem(error)); });
@@ -72,13 +73,14 @@ export function AccessSheet({ owner, item, onClose }: { owner: Owner; item: Item
     if (working.current || !answer) return;
     working.current = true; setBusy(true); setProblem(null);
     try {
-      await call(method, path + '/grant', method === 'POST' && info ? { sha256: info.sha256, needs: info.needs } : undefined);
+      // Both name what was on screen: the server refuses either when the sticker is something else by now.
+      await call(method, path + '/grant', method === 'POST' && info ? { sha256: info.sha256, needs: info.needs } : { file: answer.file });
       done.current = true;
       await reload();
       close();
     } catch (error) {
       const refused = asProblem(error);
-      if (refused.code === 'source_changed' && info) { await load(info.sha256); setAgain(true); } else setProblem(refused);
+      if (refused.code === 'source_changed') { await load(info?.sha256); setAgain(method); } else setProblem(refused);
     }
     working.current = false; setBusy(false);
   };
@@ -91,16 +93,20 @@ export function AccessSheet({ owner, item, onClose }: { owner: Owner; item: Item
   const crlf = !!info && crlfText(info.text), text = info ? (crlf ? info.text.replace(/\r\n/g, '\n') : info.text) : '';
   let diff = info?.compared && info.changed ? info.changed.replace(/^--- before\n\+\+\+ now\n/, '').split('\n') : [];
   if (crlfDiff(diff)) diff = diff.map((line) => line.replace(/\r$/, ''));
-  // One note, above the first block that holds any.
-  const hiddenInDiff = diff.some((line) => HIDDEN.test(line));
-  const hidden = hiddenInDiff || (!!info && [text, ...info.needs.read, ...info.reads.map((r) => r.leads)].some((part) => HIDDEN.test(part)));
-  const note = <p className="warn"><span aria-hidden="true">⚠ </span>{t('access.hidden')}</p>;
   const hanger = info?.advisor ?? item.by, file = answer?.file;
-
+  const who = hanger ? t('access.who', { name: nameOf(world, owner.pid, hanger) }) : '';
+  // One note, above the first block that holds any: the head, the lists, the diff or the source.
+  const holds = (parts: string[]) => parts.some((part) => HIDDEN.test(part));
+  const inHead = !!answer && holds([who, item.title ?? '', answer.file]);
+  const inLists = !!info && holds([...info.needs.network, ...info.needs.secrets, ...info.needs.read, ...info.reads.map((r) => r.leads), ...dropped]);
+  const inDiff = holds(diff), inText = holds([text]);
+  const at = inHead ? 'head' : inLists ? 'lists' : inDiff ? 'diff' : inText ? 'source' : null;
+  const note = <p className="warn"><span aria-hidden="true">⚠ </span>{t('access.hidden')}</p>;
   return <Sheet label={t('access.title')} tone="access" onClose={() => onClose(done.current)}>{(close) => <div className="paper">
     <h2>{t('access.title')}</h2>
     {answer && <>
-      {hanger && <p>{t('access.who', { name: nameOf(world, owner.pid, hanger) })}</p>}
+      {at === 'head' && note}
+      {who && <p><Marked text={who} /></p>}
       {/* The title is the agent's to choose: it stands apart, so that it cannot pass for the file. */}
       <dl>
         <dt>{t('access.sticker')}</dt><dd><q><Marked text={item.title || t('note')} /></q></dd>
@@ -112,9 +118,10 @@ export function AccessSheet({ owner, item, onClose }: { owner: Owner; item: Item
       <p className="state">{t('access.kept')}</p>
       <p className="warn" role="alert">{t('access.unshown.' + gone.unshown.code)} <small><Marked text={gone.unshown.detail} /></small></p>
     </>}
-    {again && <p className="warn" role="alert">{t('access.again')}</p>}
+    {again && <p className="warn" role="alert">{t(again === 'POST' ? 'access.again' : 'access.again.withdraw')}</p>}
     {!answer && !problem && <p className="dim">{t('access.loading')}</p>}
     {info && <>
+      {at === 'lists' && note}
       <h3>{t('access.network')}</h3>
       {listed('network')}
       <h3>{t('access.secrets')}</h3>
@@ -126,12 +133,12 @@ export function AccessSheet({ owner, item, onClose }: { owner: Owner; item: Item
         : <p className="dim">{t('access.read.none')}</p>}
       <p className="dim">{t('access.limits')}</p>
       {dropped.length > 0 && <p><Marked text={t('access.dropped', { list: dropped.join(', ') })} /></p>}
-      {info.needs.network.length > 0 && <p className="warn"><span aria-hidden="true">⚠ </span>{t('access.warning', { hosts: info.needs.network.join(', ') })}</p>}
-      {hiddenInDiff && note}
+      {info.needs.network.length > 0 && <p className="warn"><span aria-hidden="true">⚠ </span><Marked text={t('access.warning', { hosts: info.needs.network.join(', ') })} /></p>}
+      {at === 'diff' && note}
       {diff.length > 0 && <><h3>{t('access.changed.' + info.compared)}</h3><Diff lines={diff} label={t('access.changed.' + info.compared)} /></>}
       {!info.granted && info.compared && !info.changed && <p>{t('access.same')}</p>}
       <h3>{t('access.source')}</h3>
-      {hidden && !hiddenInDiff && note}
+      {at === 'source' && note}
       <p className="dim">{t('access.lines', { n: linesOf(text).length })}{crlf && ' · ' + t('access.crlf')}</p>
       <Source text={text} label={t('access.source')} />
     </>}

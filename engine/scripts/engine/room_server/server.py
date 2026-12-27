@@ -622,11 +622,16 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
 
     def _withdraw(self, r: _Route) -> None:
         # Taking back needs no runnable sticker and no readable script: only the file's name.
+        shown = self._read_json().get("file")
+        if not isinstance(shown, str):
+            raise _HttpError(400, "file must be a string")
         project = r.project.project_id
         file = self.server.refresher.script_file(project, r.key, r.rest[1])
         if file is None:
             self._data_sticker(r)  # says what is wrong: no such sticker, or one that cannot run
             raise access.AccessRefused(400, "builtin", "a built-in needs no grant")
+        if file != shown:
+            raise access.AccessRefused(409, "source_changed", "the sticker now runs another script")
         try:
             GrantBook().revoke(project, file)
         except BoardDamagedError as exc:

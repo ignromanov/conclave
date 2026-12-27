@@ -11,7 +11,7 @@ import threading
 from typing import Any
 
 from engine.live.builtins import BUILTINS, Subject
-from engine.live.runner import NotText, read_paths, read_script
+from engine.live.runner import NotAsShown, NotText, read_paths, read_script
 from engine.live.sandbox import RunRefused
 from enginelib.board.duration import format_iso, utc_now
 from enginelib.board.grants import Grant, GrantBook, check_needs, same_needs
@@ -54,6 +54,8 @@ def _script(subject: Subject, source: ScriptSource) -> tuple[bytes, str]:
         data = read_script(subject, source)
     except NotText as exc:
         raise AccessRefused(400, "not_text", exc.detail) from None
+    except NotAsShown as exc:
+        raise AccessRefused(400, "not_as_shown", exc.detail) from None
     except RunRefused as exc:
         raise AccessRefused(404, "not_found", exc.detail) from None
     return data, data.decode("utf-8")

@@ -228,11 +228,14 @@ try {
   await kai(alpha).waitFor();
   step('one bar leads from a board of one project to another; old stand-up links still open');
 
-  // Only somebody with a live session is shown at work.
-  python('-c', 'import sys; from enginelib.board.registry import RoomRegistry; RoomRegistry().record_session(sys.argv[1], "sage-cto", "e2e", auto_state="idle")', alpha.pid);
+  // Only somebody with a live session is shown at work. Its session has begun and does nothing yet: a state the
+  // engine does not know, "idle" among them, counts as working.
+  python('-c', 'import sys; from enginelib.board.registry import RoomRegistry; RoomRegistry().record_session(sys.argv[1], "sage-cto", "e2e", auto_state="starting")', alpha.pid);
   await page.locator('main [data-project="' + alpha.pid + '"]').click();
   const sage = page.locator('.live [data-actor="sage-cto"]'), stage = page.locator('.live.stage');
   await sage.locator('svg [data-do=wave]').waitFor();
+  // The drawing is there before the room has heard of the session.
+  await page.locator('.live .mate:not(.quiet)[data-actor="sage-cto"]').waitFor({ timeout: 5000 });
   const plays = (part) => sage.locator('[data-do=' + part + ']').evaluate((el) => getComputedStyle(el).animationName);
   assert.equal(await plays('blink'), 'none');
   python('-m', 'engine', 'board', 'state', 'working', '--advisor', 'sage-cto');
@@ -361,7 +364,12 @@ try {
   step('a restarted server is explained, and the typed text is kept');
 } finally {
   await browser?.close();
-  server?.removeAllListeners('exit');
-  server?.kill('SIGINT');
+  // A server still running may write into the folder that is being removed.
+  if (server && server.exitCode === null && server.signalCode === null) {
+    server.removeAllListeners('exit');
+    const gone = new Promise((done) => server.on('exit', done));
+    server.kill('SIGINT');
+    await gone;
+  }
   rmSync(home, { recursive: true, force: true });
 }

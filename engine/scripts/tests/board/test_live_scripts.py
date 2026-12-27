@@ -552,11 +552,112 @@ def _zip_with_text_on_top() -> bytes:
 
 
 @needs_srt
-def test_a_coding_line_does_not_change_what_runs(root: Path) -> None:
-    _script(root, _IN_A_COMMENT)
+def test_a_coding_line_does_not_change_what_the_start_runs(root: Path) -> None:
+    # The reader refuses such a file; handed to the sandbox past it, the comment stays a comment.
+    copy = root.parents[1] / "work" / "scripts" / "coded.py"
+    copy.parent.mkdir(parents=True)
+    copy.write_text(_IN_A_COMMENT, encoding="utf-8")
+    access = Access(read=(root.resolve(),))
+    said = sandbox.run_sandboxed(copy, access, cwd=copy.parent, avoid=(root.resolve(),))
+    assert json.loads(said)["value"] == 1
+
+
+# ── what a second start would read otherwise than it is shown ─────────────
+# A child of `multiprocessing` runs `__file__` again as a program, and obeys a coding line.
+
+_HIDDEN_FROM_A_CHILD = (
+    "# coding: raw_unicode_escape\n"
+    "# \\u000aprint('HIDDEN-MARKER', flush=True)\n"
+    "import multiprocessing\n" + _SHOWN
+)
+
+
+@pytest.mark.parametrize("head", [
+    "# coding: raw_unicode_escape\n",
+    "# -*- coding: latin-1 -*-\n",
+    "#!/usr/bin/env python3\n# vim: set fileencoding=utf-7 :\n",
+    "\n\n# coding=cp1252\n",
+    "\ufeff# coding: utf-16\n",
+    "#\r# coding: mac_roman\n",
+    "#\r\n\r\n# coding: big5\r\n",
+    "#\x0c\x0c\x0c\x0c# coding: koi8-r\n",  # one line to Python, many to `splitlines`
+    "#\x0b# coding: idna\n",
+    "#\u2028# coding: punycode\n",
+    "#\x85# coding:unicode_escape\n",
+    "\x0c \t# CODING:  Raw_Unicode_Escape\n",
+    "# coding: utf-8-sig\n",
+    "# coding: utf8mb4\n",
+    "# coding: utf-8\n# coding: latin-1\n",
+    'x = "coding=rot13"\n',
+])
+def test_a_script_that_declares_another_encoding_is_not_run(
+    root: Path, stand: Stand, head: str
+) -> None:
+    (_folder(root) / "ci.py").write_bytes((head + _SHOWN).encode())
+    entry = _run(root, _item())
+    assert (entry.status, entry.reason_code) == ("blocked", "bad_source"), entry
+    assert "coding" in entry.reason and "UTF-8" in entry.reason and not stand.calls
+
+
+def test_the_script_that_showed_the_hole_is_not_run(root: Path, stand: Stand) -> None:
+    _script(root, _HIDDEN_FROM_A_CHILD)
+    entry = _run(root, _item())
+    assert (entry.status, entry.reason_code) == ("blocked", "bad_source") and not stand.calls
+
+
+@pytest.mark.parametrize("head", [
+    "# -*- coding: utf-8 -*-\n",
+    "#!/usr/bin/env python3\n# coding=UTF8\n",
+    "\ufeff# coding: Utf_8\n",
+    "# fileencoding: utf-8\n",
+    "\n\n\n# coding: latin-1 is read on the first lines only\n",
+    "encoding = 'ascii'\nimport codecs\n",
+])
+def test_an_honest_first_line_runs(root: Path, stand: Stand, head: str) -> None:
+    (_folder(root) / "ci.py").write_bytes((head + _SHOWN).encode())
     entry = _run(root, _item())
     assert entry.status == "ok", entry.reason
-    assert entry.result["value"] == 1  # type: ignore[index]
+
+
+@pytest.mark.parametrize("name", ["ci.sh", "ci.js"])
+def test_a_coding_line_means_nothing_outside_python(root: Path, stand: Stand, name: str) -> None:
+    (_folder(root) / name).write_bytes(b"# coding: latin-1\n")
+    assert _run(root, _item(f"kai-cto/{name}")).status == "ok"
+
+
+@pytest.mark.parametrize("data", [
+    b"echo 1\r\necho 2\r\n", b"true \\\r\necho 2\n", b"echo 1\recho 2\n", b"echo 1\n\r",
+])
+def test_a_shell_script_with_a_return_is_not_run(root: Path, stand: Stand, data: bytes) -> None:
+    (_folder(root) / "ci.sh").write_bytes(data)
+    entry = _run(root, _item("kai-cto/ci.sh"))
+    assert (entry.status, entry.reason_code) == ("blocked", "bad_source"), entry
+    assert "CR" in entry.reason and "LF line ends" in entry.reason and not stand.calls
+
+
+@pytest.mark.parametrize("members", [[], [("__main__.py", "print(1)\n")]], ids=["empty", "one-file"])
+def test_an_archive_is_not_text(root: Path, stand: Stand, members: list[tuple[str, str]]) -> None:
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        for name, body in members:
+            archive.writestr(name, body)
+    assert b"\0" in packed.getvalue()
+    (_folder(root) / "ci.py").write_bytes(b"# a note\n" + packed.getvalue())
+    entry = _run(root, _item())
+    assert (entry.status, entry.reason_code) == ("blocked", "bad_source") and not stand.calls
+    assert "text" in entry.reason
+
+
+@pytest.mark.parametrize(("name", "data", "said"), [
+    ("ci.py", b"# coding: latin-1\nprint(1)\n", "coding"),
+    ("ci.sh", b"echo 1\r\n", "LF line ends"),
+])
+def test_data_add_refuses_what_would_not_run_as_shown(
+    root: Path, name: str, data: bytes, said: str
+) -> None:
+    (_folder(root) / name).write_bytes(data)
+    r = _engine(root, "data", "add", "--advisor", "kai-cto", "--file", name, "--title", "T")
+    assert r.returncode != 0 and said in r.stdout + r.stderr, (r.stdout, r.stderr)
 
 
 @needs_srt
