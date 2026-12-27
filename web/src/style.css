@@ -30,7 +30,7 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 /* The open project unfolds into its people. */
 .boards .here{background:var(--wall2);border-radius:2px}
 .boards .here button:not(.lead){font-weight:400}
-.asks{display:inline-block;min-width:20px;margin-left:7px;padding:1px 5px;border-radius:10px;background:#a3341f;color:#fff;font-size:15px;text-align:center}
+.errors{display:inline-block;min-width:20px;margin-left:7px;padding:1px 5px;border-radius:10px;background:#a3341f;color:#fff;font-size:15px;text-align:center}
 .menu{position:fixed;inset:62px clamp(14px,2.2vw,34px) auto auto;margin:0;padding:16px 18px;border:2px solid var(--ink);border-radius:2px;background:var(--wall);color:var(--ink)}
 .menu:popover-open{display:grid;gap:13px}
 .menu .lang{margin-left:auto}
@@ -245,8 +245,8 @@ main{padding:20px 0 48px}
 .project>header{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline;margin-bottom:12px}
 .project>header h2{font:700 31px/1.05 var(--sign)}
 .project>header p{color:var(--soft)}
-.ask{border:0;border-left:6px solid var(--c);background:var(--paper);color:#231c15;padding:4px 12px;text-align:left;max-width:60ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ask:hover{text-decoration:underline;text-underline-offset:3px}
+.error{border:0;border-left:6px solid var(--c);background:var(--paper);color:#231c15;padding:4px 12px;text-align:left;max-width:60ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.error:hover{text-decoration:underline;text-underline-offset:3px}
 .crew{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,9fr);gap:22px 26px}
 .crew.alone{grid-template-columns:minmax(0,1fr)}
 .people{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:22px 18px;align-content:start}

@@ -183,27 +183,9 @@ try {
 
   await page.goBack();
   await kai(alpha).waitFor();
-  const ask = page.locator('.ask', { hasText: 'Ship on Friday?' });
-  assert.equal(await ask.count(), 1);
-  assert.match(await page.title(), /^\(1\) /);
-  await ask.click();
-  await page.locator('.live .say', { hasText: 'Ship on Friday?' }).waitFor();
-  await page.keyboard.press('Escape');
-  await kai(alpha).waitFor();
-  step('whoever waits for the operator is named on the wall, one click away');
-
-  await kai(alpha).click();
-  await plan.getByRole('button').click();
-  await page.locator('dialog .thread textarea, dialog textarea').last().fill('Yes, Friday');
-  await page.keyboard.press('Enter');
-  await page.locator('.live .sign .tag', { hasText: 'ANSWERED' }).waitFor({ timeout: 5000 });
-  await page.keyboard.press('Escape');
-  await page.locator('dialog').waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
-  await kai(alpha).waitFor();
-  assert.equal(await page.locator('.ask').count(), 0);
+  assert.equal(await page.locator('.error').count(), 0);
   assert.doesNotMatch(await page.title(), /^\(/);
-  step('an answer on the board takes the advisor off the waiting list');
+  step('a waiting advisor is a pose: nothing on the wall asks the operator for anything');
   await kai(beta).click();
   await page.locator('.live', { hasText: 'Beta is on schedule' }).waitFor();
   const tab = (name) => page.locator('.boards').getByRole('button', { name, exact: true });
@@ -254,7 +236,7 @@ try {
   python('-m', 'engine', 'board', 'state', 'waiting', '--advisor', 'sage-cto', '--speech', 'Which one?');
   await called;
   await page.waitForFunction(() => !document.querySelector('.calls, .changed'), null, { timeout: 5000 });
-  step('a figure at work moves the parts it names; a question plays once; Motion turns it all off');
+  step('a figure at work moves the parts it names; a new wait plays once; Motion turns it all off');
   await page.keyboard.press('Escape');
   await kai(alpha).waitFor();
   await page.locator('main [data-open="' + beta.pid + '/sage-cto"]').click();

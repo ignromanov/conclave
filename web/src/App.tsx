@@ -8,7 +8,7 @@ import type { Dialog, Owner, World } from './room';
 import { measure, tidy } from './tidy';
 import type { LiveEvent, Problem, Room } from './types';
 import { Troubles, Wall } from './Wall';
-import { knownLang, LANGUAGES, needsYou, stateWord, translator } from './words';
+import { knownLang, LANGUAGES, inError, stateWord, translator } from './words';
 
 /** `focus` is the open board: a project id, or project/advisor. Empty is the wall. */
 interface Place { focus: string; only: boolean; present: boolean }
@@ -150,20 +150,20 @@ export function App() {
   const pickLang = (id: string) => { setLang(id); try { localStorage.setItem('room-lang', id); } catch { /* storage is off: this visit only */ } };
   const pickMotion = (on: boolean) => { setMoves(on); try { localStorage.setItem('room-motion', on ? 'on' : 'off'); } catch { /* storage is off: this visit only */ } };
   const whole = room.stations.filter(isWhole), station = whole.find((s) => stationKey(s) === open), team = owner && room.teams.find((p) => p.project_id === owner.pid);
-  const asking = whole.filter((s) => needsYou(s)).length;
-  document.title = (asking ? '(' + asking + ') ' : '') + (station ? station.name + ', ' + team!.name : team ? team.name : t('title'));
+  const failed = whole.filter(inError).length;
+  document.title = (failed ? '(' + failed + ') ' : '') + (station ? station.name + ', ' + team!.name : team ? team.name : t('title'));
 
   return <WorldProvider value={world}>
     <header className="top"><div className="wrap">
       <nav className="boards" aria-label={t('label.boards')}>
         <button type="button" aria-current={!owner} onClick={() => go('')}>{t('project.all')}</button>
         {room.teams.map((p) => {
-          const mates = stationsOf(room, p.project_id), waiting = mates.filter((s) => needsYou(s)).length;
+          const mates = stationsOf(room, p.project_id), failed = mates.filter(inError).length;
           return <div key={p.project_id} className={p === team ? 'team here' : 'team'}>
             <button type="button" className="lead" aria-current={open === p.project_id} disabled={!wholeBoard(p)} onClick={() => go(p.project_id)}>{p.name}
-              {waiting > 0 && <span className="asks" role="img" aria-label={t('project.needs', { n: waiting })}>{waiting}</span>}</button>
+              {failed > 0 && <span className="errors" role="img" aria-label={t('project.errors', { n: failed })}>{failed}</span>}</button>
             {p === team && mates.map((s) => <button key={s.advisor} type="button" aria-current={s === station} title={stateWord(t, s)} onClick={() => go(stationKey(s))}
-              style={needsYou(s) ? { '--c': room.state_colors[s.state.effective_state] } as CSSProperties : undefined}>{s.name}</button>)}
+              style={inError(s) ? { '--c': room.state_colors[s.state.effective_state] } as CSSProperties : undefined}>{s.name}</button>)}
           </div>;
         })}
       </nav>

@@ -33,7 +33,7 @@ often is decided by the engine, so every figure on a board keeps one rhythm. No 
 | `lean` | neck or body bends forward | work |
 | `strike` | a hand crosses something out | work |
 | `draw` | a line is drawn anew; no origin, `pathLength="1"` on the line itself | work |
-| `tap` | a foot, a sign | once, when you start to wait for the operator |
+| `tap` | a foot, a sign | once, when you start to wait |
 
 Mark `working` and `waiting` first: they are seen most. Give your work one gesture that says who you are, not all of them.
 
@@ -48,7 +48,7 @@ Wrap a thing in `<g id="thing-<name>">` and name its parts the same way. Things 
 | `smoke` | rises and fades; tails `-1`, `-2`, `-3` follow each other; no origin, `opacity="0"` | once, when an advisor is done |
 | `cast` | drops from above; no origin, `opacity="0"` | once, when a note is hung |
 
-A part with the id `alert` (and `opacity="0"`) sweeps across once when somebody starts to wait for the operator.
+A part with the id `alert` (and `opacity="0"`) sweeps across once when somebody starts to wait.
 
 ## Check it
 

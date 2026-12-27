@@ -9,7 +9,7 @@ import { hasNews, inkOf, nameOf, quietClass, sharedOwner, shownItems, stationKey
 import type { Owner } from './room';
 import { safeLayer, safeSvg } from './sanitize';
 import type { Item, LiveView, Station, Team, Theme } from './types';
-import { answered, fold, past, shortRole, since, stamp, stateWord } from './words';
+import { fold, past, shortRole, since, stamp, stateWord } from './words';
 
 const SCENE = { w: 1600, h: 900, floor: 600 };
 const BASE: Record<string, string> = { plain: '#f1eee7', cork: '#cba06b', kraft: '#c9ae88', chalkboard: '#2c3f3a', whiteboard: '#f6f8f7' };
@@ -71,12 +71,12 @@ export function Role({ station: s, as: As = 'div' }: { station: Station; as?: 'd
   return <As className="role" title={s.role}>{shortRole(s.role)}</As>;
 }
 export function Tag({ station }: { station: Station }) {
-  const { t, room } = useWorld(), state = answered(station) ? 'idle' : station.state.effective_state;
+  const { t, room } = useWorld(), state = station.state.effective_state;
   return <span className="tag" style={{ '--c': room.state_colors[state] } as CSSProperties}>{stateWord(t, station)}</span>;
 }
 export function Since({ station }: { station: Station }) {
   const { t, now } = useWorld();
-  return <span className="since">{since(t, station.state, now, answered(station))}</span>;
+  return <span className="since">{since(t, station.state, now)}</span>;
 }
 
 /** All a note says. */

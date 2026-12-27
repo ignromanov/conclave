@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { Item, Station } from './types';
-import { isQuiet, needsYou } from './words';
+import { isQuiet } from './words';
 
 // When a gesture happens. Layer 1 is endless and lives in motion.css; layers 2 and 3 are played one at a time for the whole board.
 const HABITS = ['look', 'nod', 'twitch', 'sway', 'swing'];   // layer 2: one of them, picked at random
@@ -58,13 +58,16 @@ export function gestures(stage: Element, quiet: () => boolean) {
 
 const AT_WORK = ['reading', 'thinking', 'sketching', 'working'];
 export const isBusy = (s: Station) => AT_WORK.includes(s.state.effective_state) && !isQuiet(s.state);
+/** The poses of somebody who has stopped: the figure taps, and the alert sweeps once. */
+const HALTED = ['waiting', 'objecting', 'stuck', 'error'];
+const isHalted = (s: Station) => HALTED.includes(s.state.effective_state);
 /** The classes motion.css knows a figure by. */
-export const actorClass = (s: Station) => ' actor' + (isBusy(s) ? ' busy' : needsYou(s) && !isQuiet(s.state) ? ' waits' : '');
+export const actorClass = (s: Station) => ' actor' + (isBusy(s) ? ' busy' : isHalted(s) && !isQuiet(s.state) ? ' waits' : '');
 
-interface Seen { crew: Map<string, { state: string; busy: boolean; asks: boolean }>; items: Set<string> }
+interface Seen { crew: Map<string, { state: string; busy: boolean; halted: boolean }>; items: Set<string> }
 export interface Change { hop: string[]; begin: string[]; calls: boolean; done: boolean; hung: string[] }
 export const look = (crew: Station[], items: Item[]): Seen => ({
-  crew: new Map(crew.map((s) => [s.advisor, { state: s.state.effective_state, busy: isBusy(s), asks: needsYou(s) }])), items: new Set(items.map((it) => it.id)),
+  crew: new Map(crew.map((s) => [s.advisor, { state: s.state.effective_state, busy: isBusy(s), halted: isHalted(s) }])), items: new Set(items.map((it) => it.id)),
 });
 /** What has happened between two looks at one board. Somebody who was not there before has changed nothing. */
 export function changes(was: Seen, now: Seen): Change {
@@ -72,7 +75,7 @@ export function changes(was: Seen, now: Seen): Change {
   return {
     hop: known.filter(({ s, old }) => s.state !== old.state).map(({ id }) => id),
     begin: known.filter(({ s, old }) => s.busy && !old.busy).map(({ id }) => id),
-    calls: known.some(({ s, old }) => s.asks && !old.asks),
+    calls: known.some(({ s, old }) => s.halted && !old.halted),
     done: known.some(({ s, old }) => s.state === 'done' && old.state !== 'done'),
     hung: [...now.items].filter((id) => !was.items.has(id)),
   };
