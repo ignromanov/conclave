@@ -415,6 +415,31 @@ Corkboard Room shows them in a local web page, where the operator reads, comment
 hangs notes. A **data sticker** is a card with a `source`: its value is read by the engine and
 kept fresh, so nobody types a number that goes stale.
 
+**Turning scripts on.** The built-in stickers need nothing. An agent's own script runs only inside
+a sandbox, and until that is installed its sticker says why it did not run:
+
+```
+npm i -g @anthropic-ai/sandbox-runtime@0.0.84      # this version and no other; Node 22.12 or newer
+engine room sandbox-check                          # every line must say ok
+```
+
+It works on macOS and Linux. Linux also needs `bubblewrap`, `socat` and `ripgrep` (on Ubuntu
+`sudo apt-get install bubblewrap socat ripgrep`), and a system that lets an ordinary program create
+user namespaces: Ubuntu 24.04 blocks that through AppArmor until it is allowed.
+
+**What stays unprotected.** The sandbox and the permissions stop code that arrives through git and
+mistakes in scripts. They do not stop the following:
+
+- An agent already running on your computer with your rights can edit `grants.json` and give itself
+  access.
+- A script you allowed to reach a host can send that host anything it reads.
+- A project the room has never registered, outside your home folder and the temporary folders, can
+  be read by a script.
+- On macOS, ending what a run leaves behind relies on a private system call (`sandbox_check`),
+  which a macOS release may change. `sandbox-check` then turns red and scripts are refused.
+
+The built-in stickers are engine code and run outside the sandbox.
+
 **Skill:** `conclave:advisor-board`
 
 **Invocation:**
@@ -447,8 +472,8 @@ reason. What could not be measured is `absent`, never zero.
 
 **When a source runs:**
 
-- The room server refreshes what is due, two at a time, and only while a page is open. The
-  interval is `1m` to `24h`; after three failures in a row it stretches to at least an hour.
+- The room server refreshes what is due, two at a time, and only while a page is open. Only one
+  `audits` runs at a time, so it cannot hold the other stickers up. The interval is `1m` to `24h`; after three failures in a row it stretches to at least an hour.
 - `audits` runs at most every hour and `ci` every five minutes, whatever a board file asks; the
   page shows the interval in force and `data add` refuses a shorter one.
 - The event stream that says a page is open refuses requests from another site.
@@ -466,8 +491,19 @@ reason. What could not be measured is `absent`, never zero.
 
 **Which code folder is measured:** the one the registry recorded (session start records
 `CLAUDE_PROJECT_DIR`), else the parent of a DATA folder named `.conclave`. A recorded folder that
-is gone counts as not recorded. Otherwise it is unknown: `audits` is absent with that reason, and
-`unfinished` reads the DATA folder alone. `audits` runs `architecture-doc`, which reads the
+is gone counts as not recorded. A script that asks for nothing is given this folder, so it is taken
+only when it is no wider than the project:
+
+- the DATA folder is directly in it, as `.conclave` or through a link; or it is a git repository
+  cloned beside the DATA repository, with no `.conclave` of its own;
+- it is not the home folder or above it, the root of the disk, or a folder of the system or of
+  temporary files;
+- it holds neither the DATA nor the code of another project the room knows.
+
+This is judged when the folder is recorded and again at every use, so a project registered inside
+it counts from the next run. A folder that is not taken counts as unknown: a script runs with the
+DATA folder alone and without `CONCLAVE_CODE`, `audits` is absent and says why, and `unfinished`
+reads the DATA folder alone. A git worktree elsewhere with no link to the DATA folder is not taken. `audits` runs `architecture-doc`, which reads the
 engine's own document, only when the code folder is the engine's checkout.
 
 **Where results live:** `agent-memory/advisors/boards/.runtime/live/`, one file per board, outside
@@ -480,10 +516,13 @@ file in git holds only the sticker and its source.
 - Session start prints one `own-data:` line when the advisor has data stickers: how many, and how
   many are bad, failed, blocked or unreadable.
 - A comment made in the page keeps the value the sticker showed at that moment.
-- Session start says in one `own-data:` line when an advisor has no data sticker at all.
+- Session start says in one `own-data:` line when an advisor has no data sticker at all, unless
+  the room does not know the project and the advisor's board is empty.
 - `engine board pin` suggests a data sticker when a note carries two or more typed numbers
   (dates, times of day, issue numbers like `#12` and releases like `1.9.3` do not count); never on
   `pin --project`. It does not refuse the note.
+- `engine board pin --replace` with other words makes a data sticker a plain note; `engine board
+  edit` changes the words and keeps the source.
 - The board shows data and work. It carries no questions, requests or tasks: questions go to chat
   and unfinished work to a handoff. The states `waiting`, `stuck`, `objecting` and `handoff` are
   poses; the page points out only an `error`. The operator's notes and comments reach the advisor
@@ -547,6 +586,5 @@ the system (`sandbox_check`, private to macOS) which of your processes may read 
 run and not the folder beside it, and kills those. Only that run's sandbox answers so. The line also
 starts an ordinary process first, which must survive. If the system cannot be asked, nothing is
 killed, the line is red with a `seen:` line of counts and answers, and scripts are refused.
-It exits 1 unless every line says `ok`, and scripts are refused on the same condition. It needs `srt` on `PATH`
-(`npm i -g @anthropic-ai/sandbox-runtime@0.0.84`, Node 22.12 or newer; on Linux also
-`bubblewrap`, `socat` and `ripgrep`).
+It exits 1 unless every line says `ok`, and scripts are refused on the same condition. It needs `srt`
+on `PATH` (see **Turning scripts on**).

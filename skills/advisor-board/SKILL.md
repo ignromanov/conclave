@@ -52,6 +52,7 @@ python3 -m engine board data add --advisor <id> --file specs.py --title "Specs" 
   - `progress`: `done`, `total`, `unit`
   - `absent`: `reason`, if unmeasured (never print `0` instead)
 - Any shape may carry `note`, `level` (`ok`, `warn`, `bad`) and `as_of` (the data's ISO time, if older than the run). Texts: 200 characters.
+- **It runs in a sandbox** (`srt`; `engine room sandbox-check`).
 - **It gets** a folder with only its own copy, `CONCLAVE_DATA` and `CONCLAVE_CODE` (both readable), and no network, tokens or other folders.
 - **More takes `needs`:** `--network <host>`, `--secret <VARIABLE>`, `--read <path>` (relative to the data folder). Then it reads only its `--read` paths of the project.
 - **The operator allows access in the room** after reading the script (tell them in chat); until then the sticker waits, and `run` says what it asks for. A change to the file or to `needs` asks again. Never call the room's grant endpoint or write its `grants.json`.
