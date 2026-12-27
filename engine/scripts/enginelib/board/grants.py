@@ -1,0 +1,175 @@
+"""enginelib.board.grants — what the operator allowed a script beyond the default sandbox.
+
+A grant covers one project, one script file, the hash of its bytes and the exact set of its
+needs (Spec 126, 5.4). The book lives in the room's home, outside every repository, so nothing
+that comes through git can grant itself access. It allows nothing on doubt: a book that cannot
+be read, is damaged or has another version is empty to a reader, and no writer replaces it.
+"""
+from __future__ import annotations
+
+import os
+import re
+import unicodedata
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from enginelib.board.files import BoardDamagedError, atomic_write_json, read_model
+from enginelib.board.live import Needs
+from enginelib.board.registry import room_home
+from enginelib.lock import lock_path_for, with_lock
+
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+# At least two labels, the last one not a number: that leaves out `10.1` and `0x7f.0x1`.
+_HOST = re.compile(rf"(?:{_LABEL}\.)+(?=[A-Za-z]){_LABEL}")
+# Names of this machine and its neighbours: a script there could reach the room itself.
+_LOCAL_ENDINGS = (".localhost", ".local", ".localdomain")
+_SECRET = re.compile(r"[A-Z][A-Z0-9_]*")
+# What `engine.live.sandbox` will not pass to a script, and `PYTHONPATH`. A test keeps up.
+_STEERING = (
+    "PATH", "HOME", "LANG", "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "TMPDIR", "PYTHONPATH"
+)
+_STEERING_PREFIXES = ("LD_", "DYLD_", "NODE_", "SRT_", "BASH_FUNC_", "CLAUDE_")
+_PRIVATE_IN_HOME = (".ssh", ".claude", ".config", ".aws")
+
+
+class Grant(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a field this engine does not know may narrow it
+
+    project_id: str
+    file: str
+    sha256: str
+    needs: Needs
+    granted_at: str
+    text: str  # the granted script, to show what changed; it decides nothing
+
+
+class _Book(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1]
+    grants: list[Grant]
+
+
+def check_needs(needs: Needs) -> None:
+    """Raise `ValueError` for needs that no grant may give.
+
+    This judges what was written, without a project root: a relative read path only has to stay
+    inside the project, and is checked again once resolved against it. A refused host or name is
+    not repeated in the message, since it may be a secret put in the wrong place.
+    """
+    for number, host in enumerate(needs.network, 1):
+        if not _is_host(host):
+            raise ValueError(
+                f"network entry {number} is not the name of one outside host, "
+                "like api.example.com"
+            )
+    for number, name in enumerate(needs.secrets, 1):
+        if not _SECRET.fullmatch(name):
+            raise ValueError(f"secret {number} is not a variable name like API_TOKEN")
+        if name in _STEERING or name.startswith(_STEERING_PREFIXES):
+            raise ValueError(f"secret {name} would change how a program runs")
+    for path in needs.read:
+        if why := _refused_read(path):
+            raise ValueError(f"read path {path!r} {why}")
+
+
+def _is_host(host: str) -> bool:
+    return (
+        len(host) <= 253
+        and _HOST.fullmatch(host) is not None
+        and not host.lower().endswith(_LOCAL_ENDINGS)
+    )
+
+
+def _any_case(path: Path) -> Path:
+    """The path as a disk that ignores letter case and accent spelling would compare it."""
+    return Path(unicodedata.normalize("NFC", str(path)).casefold())
+
+
+def _refused_read(path: str) -> str:
+    """Why this read path may not be granted, or an empty string."""
+    if not path or not path.isprintable() or set("*?[]") & set(path):
+        return "is empty or holds a wildcard or a control character"
+    if not path.startswith(("/", "~")):
+        return "climbs out of the project" if ".." in path.split("/") else ""
+    if path.startswith("~") and path != "~" and not path.startswith("~/"):
+        return "names another user's home"
+    try:
+        asked = _any_case(Path(path).expanduser().resolve())
+        home = Path.home().resolve()
+        private = [home / name for name in _PRIVATE_IN_HOME] + [room_home()]
+        if claude := os.environ.get("CLAUDE_CONFIG_DIR", "").strip():
+            private.append(Path(claude))
+        private = [_any_case(folder.resolve()) for folder in private]
+    except (OSError, RuntimeError):
+        return "cannot be resolved"
+    if any(wide.is_relative_to(asked) for wide in (Path("/"), _any_case(home))):
+        return "is or holds the home folder"
+    if any(asked.is_relative_to(p) or p.is_relative_to(asked) for p in private):
+        return "is, holds or is inside a folder of keys or settings"
+    return ""
+
+
+def _as_sets(needs: Needs) -> tuple[frozenset[str], ...]:
+    return frozenset(needs.network), frozenset(needs.secrets), frozenset(needs.read)
+
+
+class GrantBook:
+    """`grants.json` in the room's home, at most one grant for each script of each project.
+
+    `give` and `revoke` read and write under one lock, so engines working at once lose neither.
+    Both raise `BoardDamagedError` over a book they cannot read. The file is private from its
+    first byte: the writer makes its temporary file that way.
+    """
+
+    def __init__(self, home: Path | None = None) -> None:
+        self.path = (Path(home) if home is not None else room_home()) / "grants.json"
+
+    def allows(self, project_id: str, file: str, sha256: str, needs: Needs) -> bool:
+        """Whether exactly these bytes with exactly these needs were granted, and still may be."""
+        grant = self.last(project_id, file)
+        if grant is None or grant.sha256 != sha256 or _as_sets(grant.needs) != _as_sets(needs):
+            return False
+        try:
+            check_needs(needs)  # a link on a read path may have moved since the grant
+        except ValueError:
+            return False
+        return True
+
+    def last(self, project_id: str, file: str) -> Grant | None:
+        """The grant of this script as it was given, whether or not the script still matches."""
+        try:
+            grants = self._read()
+        except BoardDamagedError:
+            return None
+        found = [g for g in grants if (g.project_id, g.file) == (project_id, file)]
+        return found[-1] if found else None
+
+    def give(self, grant: Grant) -> None:
+        """Keep this grant in place of any earlier one of the same script."""
+        check_needs(grant.needs)
+        with with_lock(lock_path_for(self.path)):
+            self._write([*self._without(self._read(), grant.project_id, grant.file), grant])
+
+    def revoke(self, project_id: str, file: str) -> bool:
+        """Take the grant back; `False` when there was none."""
+        with with_lock(lock_path_for(self.path)):
+            grants = self._read()
+            kept = self._without(grants, project_id, file)
+            if len(kept) == len(grants):
+                return False
+            self._write(kept)
+        return True
+
+    @staticmethod
+    def _without(grants: list[Grant], project_id: str, file: str) -> list[Grant]:
+        return [g for g in grants if (g.project_id, g.file) != (project_id, file)]
+
+    def _read(self) -> list[Grant]:
+        book = read_model(self.path, _Book)
+        return book.grants if book else []
+
+    def _write(self, grants: list[Grant]) -> None:
+        atomic_write_json(self.path, _Book(version=1, grants=grants).model_dump(mode="json"))
