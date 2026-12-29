@@ -425,7 +425,10 @@ engine room sandbox-check                          # every line must say ok
 
 It works on macOS and Linux. Linux also needs `bubblewrap`, `socat` and `ripgrep` (on Ubuntu
 `sudo apt-get install bubblewrap socat ripgrep`), and a system that lets an ordinary program create
-user namespaces: Ubuntu 24.04 blocks that through AppArmor until it is allowed.
+user namespaces: Ubuntu 24.04 and later block that through AppArmor until it is allowed. Ubuntu
+26.04 also loads a profile for bubblewrap, `bwrap-userns-restrict`, that stops the sandbox tool even
+then; `sandbox-check` shows it as `nested userns is capability-restricted`. Lifting either one
+applies to the whole computer, so the engine never does it for you.
 
 **What stays unprotected.** The sandbox and the permissions stop code that arrives through git and
 mistakes in scripts. They do not stop the following:

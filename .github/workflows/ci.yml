@@ -219,6 +219,17 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq bubblewrap socat ripgrep
 
+      # Ubuntu 26.04 also ships an AppArmor profile for bubblewrap itself: it may make a
+      # namespace, but what it starts gets no capabilities in one, and srt makes a second one
+      # inside the first. The sysctl above does not lift a profile. Runner only, as above.
+      - name: Unload the AppArmor profile of bubblewrap
+        if: runner.os == 'Linux'
+        run: |
+          sudo grep -E 'bwrap' /sys/kernel/security/apparmor/profiles || echo "no profile loaded"
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          fi
+
       - name: Install the sandbox
         run: npm i -g @anthropic-ai/sandbox-runtime@0.0.84
 
