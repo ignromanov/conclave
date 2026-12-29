@@ -291,7 +291,8 @@ def test_a_private_name_of_the_home_is_never_given(
                                    "/System/Volumes/Data/Users/me/.ssh", "/system/volumes/data",
                                    "/.vol/16777220/2"])
 def test_a_second_spelling_of_the_disk_is_never_given(tmp_path: Path, asked: str) -> None:
-    with pytest.raises(RunRefused, match="second spelling"):
+    # On macOS /home leads into /System/Volumes, so its parents are refused as holding a home.
+    with pytest.raises(RunRefused, match="second spelling|holds a home"):
         settings_for(tmp_path, Access(read=(Path(asked),)))
 
 
