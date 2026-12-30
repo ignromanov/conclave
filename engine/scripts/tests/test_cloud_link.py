@@ -83,23 +83,23 @@ def test_the_env_file_makes_the_engine_importable_from_anywhere(tmp_path):
 
 
 def test_the_advisor_picks_the_instance(tmp_path):
-    _instance(tmp_path, "a-ai", "a", "sage-cto")
-    b = _instance(tmp_path, "b-ai", "b", "vera-cto")
-    assert cloud_link.choose_data_root(cloud_link.find_data_roots(tmp_path), "vera-cto") == b
+    _instance(tmp_path / "work", "a-ai", "a", "sage-cto")
+    b = _instance(tmp_path / "work", "b-ai", "b", "vera-cto")
+    assert cloud_link.choose_data_root(cloud_link.find_data_roots(tmp_path / "work"), "vera-cto") == b
 
 
 def test_forge_does_not_pick_the_one_instance_that_defines_it(tmp_path):
     """Forge ships everywhere; one instance also keeping a definition of it proves nothing."""
-    _instance(tmp_path, "a-ai", "a", "forge-chro")
-    _instance(tmp_path, "b-ai", "b", "vera-cto")
+    _instance(tmp_path / "work", "a-ai", "a", "forge-chro")
+    _instance(tmp_path / "work", "b-ai", "b", "vera-cto")
     with pytest.raises(cloud_link.LinkError, match="more than one instance"):
-        cloud_link.choose_data_root(cloud_link.find_data_roots(tmp_path), "forge-chro")
+        cloud_link.choose_data_root(cloud_link.find_data_roots(tmp_path / "work"), "forge-chro")
 
 
 def test_the_attached_project_settles_a_tie(tmp_path):
-    _instance(tmp_path, "a-ai", "a", code=False)
-    b = _instance(tmp_path, "b-ai", "b")
-    assert cloud_link.choose_data_root(cloud_link.find_data_roots(tmp_path), "forge-chro") == b
+    _instance(tmp_path / "work", "a-ai", "a", code=False)
+    b = _instance(tmp_path / "work", "b-ai", "b")
+    assert cloud_link.choose_data_root(cloud_link.find_data_roots(tmp_path / "work"), "forge-chro") == b
 
 
 def test_a_real_directory_is_never_replaced(tmp_path):
