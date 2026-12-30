@@ -405,3 +405,192 @@ Forge evolve) or falsifies it (→ demote, keep in index with `lesson-failed` st
 Human approval is required before any skill or contract is mutated. This is the confidence-
 graduated authority principle: deterministic signal → auto-act; oracle-confirmed recurring
 pattern → propose; skill/contract edit → always human-gated.
+
+---
+
+## 10. Corkboard Room and Data Stickers
+
+**What it does:** Each advisor has a board of notes, and the project has a shared one. The
+Corkboard Room shows them in a local web page, where the operator reads, comments, reacts and
+hangs notes. A **data sticker** is a card with a `source`: its value is read by the engine and
+kept fresh, so nobody types a number that goes stale.
+
+**Turning scripts on.** The built-in stickers need nothing. An agent's own script runs only inside
+a sandbox, and until that is installed its sticker says why it did not run:
+
+```
+npm i -g @anthropic-ai/sandbox-runtime@0.0.84      # this version and no other; Node 22.12 or newer
+engine room sandbox-check                          # every line must say ok
+```
+
+It works on macOS and Linux. Linux also needs `bubblewrap`, `socat` and `ripgrep` (on Ubuntu
+`sudo apt-get install bubblewrap socat ripgrep`), and a system that lets an ordinary program create
+user namespaces: Ubuntu 24.04 and later block that through AppArmor until it is allowed. Ubuntu
+26.04 also loads a profile for bubblewrap, `bwrap-userns-restrict`, that stops the sandbox tool even
+then; `sandbox-check` shows it as `nested userns is capability-restricted`. Lifting either one
+applies to the whole computer, so the engine never does it for you.
+
+**What stays unprotected.** The sandbox and the permissions stop code that arrives through git and
+mistakes in scripts. They do not stop the following:
+
+- An agent already running on your computer with your rights can edit `grants.json` and give itself
+  access.
+- A script you allowed to reach a host can send that host anything it reads.
+- A project the room has never registered, outside your home folder and the temporary folders, can
+  be read by a script.
+- On macOS, ending what a run leaves behind relies on a private system call (`sandbox_check`),
+  which a macOS release may change. `sandbox-check` then turns red and scripts are refused.
+
+The built-in stickers are engine code and run outside the sandbox.
+
+**Skill:** `conclave:advisor-board`
+
+**Invocation:**
+
+```
+engine room serve                                  # the page, on the loopback address
+engine board data list                             # the built-in sources
+engine board data suggest --advisor <advisor>      # a starter set for the role
+engine board data add --advisor <advisor> --builtin <name> [--title T] [--every 15m]
+engine board data run <item-id> --advisor <advisor>   # run once and print the result
+engine room sandbox-check                          # does the script sandbox hold on this machine
+```
+
+The nine built-ins, with the interval each starts with:
+
+| Name | Shows | Shape | Every |
+|------|-------|-------|-------|
+| `hot` | Newest live entries of `hot.md` | list | 5m |
+| `queue` | Open issues by priority, from the GitHub snapshot | number | 15m |
+| `context` | Size of the context in the newest session that has a transcript here | number | 5m |
+| `rhythm` | Sessions per week, last 8 weeks | series | 6h |
+| `unfinished` | Handoffs and sessions never closed | list | 1h |
+| `feedback` | Feedback items resolved | progress | 1h |
+| `specs` | Specs by status | table | 6h |
+| `audits` | Failing engine checks | list | 6h |
+| `ci` | Latest runs on the default branch (needs `gh`); red when the newest finished run of any workflow failed | list | 15m |
+
+A result has one of six shapes: number, progress, series, list, table, or `absent` with a
+reason. What could not be measured is `absent`, never zero.
+
+**When a source runs:**
+
+- The room server refreshes what is due, two at a time, and only while a page is open. Only one
+  `audits` runs at a time, so it cannot hold the other stickers up. The interval is `1m` to `24h`; after three failures in a row it stretches to at least an hour.
+- `audits` runs at most every hour and `ci` every five minutes, whatever a board file asks; the
+  page shows the interval in force and `data add` refuses a shorter one.
+- The event stream that says a page is open refuses requests from another site.
+- The **Refresh** button of an opened sticker runs it at once.
+- A failed run keeps the last good value, dimmed, and says why. A value older than two intervals
+  is marked as out of date. A value is as old as what it was read from: the context size carries
+  the time of the transcript entry that gave it.
+- `unfinished` leaves out the sessions that are running now (those that have an id).
+- An audit that could not look (skipped, unrunnable, crashed or over its 10 seconds) is listed as
+  "not measured", a warning at most, and the sticker does not say that all checks pass. These
+  runs write no run-log rows.
+- The page says the built-ins' own words (units, headings, fixed reasons, ages) in its language;
+  stored results and what an agent reads stay in English.
+- A result that looks like it holds a secret is refused.
+
+**Which code folder is measured:** the one the registry recorded (session start records
+`CLAUDE_PROJECT_DIR`), else the parent of a DATA folder named `.conclave`. A recorded folder that
+is gone counts as not recorded. A script that asks for nothing is given this folder, so it is taken
+only when it is no wider than the project:
+
+- the DATA folder, or a link to it, is directly in it under the name `.conclave` or `.ai`, or under
+  any name if the folder is a git checkout (`.git` as a folder or a file); or it is a git checkout
+  beside the DATA folder, with no `.conclave` of its own;
+- it is a git checkout itself, or holds fewer than two git checkouts directly, the DATA folder not
+  counted: a workspace of clones is never taken;
+- it is not the home folder or above it, the root of the disk, or a folder of the system or of
+  temporary files;
+- it holds neither the DATA nor the code of another project the room knows.
+
+This is judged when the folder is recorded and again at every use, so a project registered inside
+it counts from the next run. A folder that is not taken counts as unknown: a script runs with the
+DATA folder alone and without `CONCLAVE_CODE`, `audits` is absent and says why, and `unfinished`
+reads the DATA folder alone. A git worktree elsewhere with no link to the DATA folder is not taken. `audits` runs `architecture-doc`, which reads the
+engine's own document, only when the code folder is the engine's checkout.
+
+**Where results live:** `agent-memory/advisors/boards/.runtime/live/`, one file per board, outside
+git. It holds the last result, up to 60 history points of a number, and the failures. The board
+file in git holds only the sticker and its source.
+
+**What an agent sees:** no run is started by reading.
+
+- `engine board read` prints the value, its age and what went wrong with the last run.
+- Session start prints one `own-data:` line when the advisor has data stickers: how many, and how
+  many are bad, failed, blocked or unreadable.
+- A comment made in the page keeps the value the sticker showed at that moment.
+- Session start says in one `own-data:` line when an advisor has no data sticker at all, unless
+  the room does not know the project and the advisor's board is empty.
+- `engine board pin` suggests a data sticker when a note carries two or more typed numbers
+  (dates, times of day, issue numbers like `#12` and releases like `1.9.3` do not count); never on
+  `pin --project`. It does not refuse the note.
+- `engine board pin --replace` with other words makes a data sticker a plain note; `engine board
+  edit` changes the words and keeps the source.
+- The board shows data and work. It carries no questions, requests or tasks: questions go to chat
+  and unfinished work to a handoff. The states `waiting`, `stuck`, `objecting` and `handoff` are
+  poses; the page points out only an `error`. The operator's notes and comments reach the advisor
+  as context and are not offered as tasks by themselves.
+- `engine advisor rename` takes the board along: the tracked file, `scripts/<id>/`, the local
+  session, event and value files, the `source.file` of its stickers and its name as author on
+  every board; text stays as written. A sticker that asks for access has to be allowed again. It
+  refuses when the new id has a board already.
+
+**Scripts of an agent's own** (`source.type: script`) run in a sandbox. One that asks for nothing
+beyond the default runs at once. One with `needs` (hosts, secret names, files to read) shows
+**needs access** with the button **Review access**. The dialog names who hung the sticker, lists
+the hosts it may reach, the secrets it is given and the files of yours it may read (as written and
+where each leads), warns that the script can send what it reads to those hosts, and shows the whole
+script with numbered lines, with every character that would not be seen (control, zero-width and direction marks, private-use
+and unassigned ones, unusual spaces) written out as its code, and what changed since you allowed it. **Allow this access** holds for that project, that file, its
+exact contents and that set of needs: change any of them and the sticker asks again. It also holds only
+for the project's DATA folder it was given at: a project moved or cloned elsewhere asks again, though it
+carries the same id, and two folders with one id keep a permission each. **Withdraw
+access**, also reached from the opened sticker by **Its access**, blocks it at once; it stays
+possible when the script is gone, is no longer text or asks for nothing. A withdrawal names the script
+the dialog showed: when the sticker runs another by then, nothing is withdrawn and the dialog shows the
+new one. Access is given
+only in the room, on the operator's press; there is no command for it, and an agent must not call
+the room to give it. Permissions are kept in `grants.json` in the room's folder of your home; secret
+values are never stored.
+
+**What a script cannot see:** home folders and temporary files, and the DATA and code folders of every
+project the room has registered, its own included, except what it may read. A project inside a folder
+the script may read is read with it. A folder that holds the system or the interpreter (the disk root,
+`/usr`) is not hidden, since no script would start: what lies there stays readable. A project the room
+has never registered, outside home and temporary folders, is not hidden either; one registered later
+counts from the next run. When the registry cannot be read, no script runs.
+
+**Network from Node:** the only way out of the sandbox is a proxy. Python and `curl` find it by
+themselves; Node's `fetch` and `http`/`https` do only when told, which the engine does
+(`NODE_USE_ENV_PROXY=1`, only for a run with network). Node understands that from 22.21 on the 22
+line and from 24.5 on (`fetch` alone from 24.0). An older Node passes the proxy by, and a `.js` script
+fails there with `getaddrinfo EAI_AGAIN`. On Linux Node is also given the system's certificates
+(`NODE_USE_SYSTEM_CA=1`), which `curl` and Python use already, so that a proxy which signs with one of
+them does not fail Node alone.
+
+**A blocked sticker** is tried again when the room starts and when its permission changes, and else at
+its interval. `board data run` shows why a run is blocked in the caller's shell and leaves the room's
+stored result as it was.
+
+A script is a UTF-8 text file without NUL bytes, or it is not run. What runs is that text: Python is
+given it by a fixed line rather than the file, so a coding line or an archive in the same file cannot
+make something else run. A script may also start Python again on its own file (`multiprocessing`
+does), and that start does obey a coding line: so a `.py` whose first three lines name a coding other
+than UTF-8 is not run, shown or added. A `.sh` with a CR anywhere is refused too, since bash reads
+such a line end otherwise than it looks: save it with LF ends. A `read` path may not pass through a link, neither when the sticker is added
+nor at any run: write the real path.
+
+**The sandbox check:** `engine room sandbox-check` makes a throwaway project, tries from inside the
+sandbox to get at what a script must not have, and prints one line per property: `ok`, `FAILED`
+with the reason, or `not checked` where the way to try the property does not work on this system.
+One line, `nothing outlives the time limit`, starts a child in a session of its own and looks for it
+after the run. Linux ends it with the sandbox. On macOS the engine ends it: after every run it asks
+the system (`sandbox_check`, private to macOS) which of your processes may read a folder made for that
+run and not the folder beside it, and kills those. Only that run's sandbox answers so. The line also
+starts an ordinary process first, which must survive. If the system cannot be asked, nothing is
+killed, the line is red with a `seen:` line of counts and answers, and scripts are refused.
+It exits 1 unless every line says `ok`, and scripts are refused on the same condition. It needs `srt`
+on `PATH` (see **Turning scripts on**).

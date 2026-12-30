@@ -82,7 +82,7 @@ default since spec 125: the contracts, the issue match, the branch audit and the
 | **1a. First launch** | `first-launch: yes` → `first-launch-protocol.md` is read and replaces the steps below | New advisor bootstrapped |
 | **1b. Resume check** | `checkpoint:` and `handoff:` lines name unfinished work | A handoff is the first task offered |
 | **1c. Reflexion context** | Last 3 non-empty `reflexion:` values from prior sessions applied as priors | Advisor starts session aware of recent failure patterns |
-| **1d. Boards** | New operator notes and comments are read | Named on the card |
+| **1d. Boards** | New operator notes and comments are read; data stickers that are broken or absent are noted | Notes named on the card as context, not offered as tasks |
 | **2. Card and question** | `▍`-framed card; up to three tasks through `AskUserQuestion`. Skipped when the operator's message already carries the request | The task is known |
 | **3. Hand over** | A quick question is answered; anything that changes files, decisions or plans goes to `team.processing` | — |
 

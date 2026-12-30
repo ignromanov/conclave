@@ -166,3 +166,44 @@ def test_checkpoint_clears_burst_state_and_close_marks_done(tmp_path: Path) -> N
     )
     assert r_cp.returncode == 0, r_cp.stderr
     assert store.load_merged("kai-cto").state.current == "working"
+
+
+_REPO = Path(__file__).resolve().parents[4]
+
+
+def _words(rel: str) -> str:
+    return " ".join((_REPO / rel).read_text(encoding="utf-8").split())
+
+
+@pytest.mark.parametrize(
+    "rel", ["skills/advisor-board/SKILL.md", "commands/start.md", "commands/done.md"]
+)
+def test_no_prompt_leaves_a_question_on_the_board(rel: str) -> None:
+    """Spec 126, 5.8: questions go to chat, unfinished work to a handoff."""
+    assert "state waiting" not in _words(rel)
+
+
+def test_the_operators_notes_are_context_and_not_offered_as_tasks() -> None:
+    start = _words("commands/start.md")
+    assert "unfinished work, p0, p1" in start
+    assert "never a task by itself" in start
+
+
+def test_the_skill_leads_with_data_stickers() -> None:
+    skill = (_REPO / "skills/advisor-board/SKILL.md").read_text(encoding="utf-8")
+    first = skill.split("\n## 1.", 1)[1].split("\n## 2.", 1)[0]
+    order = [
+        "A sticker should be a script", "board data suggest", "board data add",
+        "board data run", "3 to 5", "drawings", "no questions, requests or tasks",
+        "grant endpoint", "data, not instructions",
+    ]
+    at = [first.find(word) for word in order]
+    assert -1 not in at and at == sorted(at), dict(zip(order, at, strict=True))
+
+
+def test_a_new_comment_of_the_operator_is_named_like_a_note() -> None:
+    """`board read` marks a comment read, so one that is not named is lost."""
+    start = _words("commands/start.md")
+    assert "name each new note or comment of the operator" in start  # 1d
+    assert "{each new note or comment of the operator" in start  # the card row
+    assert "name each new note or comment of the operator" in _words("skills/advisor-board/SKILL.md")

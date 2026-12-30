@@ -35,8 +35,10 @@ from enginelib.board.layout import (
     natural_size,
     overlap_area,
 )
+from enginelib.board.live import plain_text, read_source
 from enginelib.board.models import (
     DEFAULT_SESSION_TTL_HOURS,
+    MAX_ABOUT_CHARS,
     REACTIONS,
     AvatarRef,
     BoardComment,
@@ -66,6 +68,8 @@ from enginelib.lock import lock_path_for, with_lock
 
 MAX_PERMANENT_AGENT_ITEMS = 5
 MAX_SESSION_AGENT_ITEMS = 7
+#: Data stickers (spec 126) have their own soft limit and do not count toward the notes'.
+MAX_DATA_STICKERS = 8
 MIN_FIGURE_W, MAX_FIGURE_W = 220.0, 440.0
 
 _EDITABLE = frozenset(
@@ -74,7 +78,7 @@ _EDITABLE = frozenset(
 _THEME_FIELDS = frozenset(
     {"surface", "tint", "frame", "fastener", "lettering", "accent", "motto", "backdrop_svg"}
 )
-_SCRUBBED: dict[str, Any] = {"title": "[purged]", "body": "[purged]", "checklist": None, "tags": [], "comments": []}
+_SCRUBBED: dict[str, Any] = {"title": "[purged]", "body": "[purged]", "checklist": None, "tags": [], "comments": [], "source": None}
 
 
 def _new_id(prefix: str) -> str:
@@ -86,6 +90,16 @@ def _precise_now(now: datetime | None) -> str:
     return (now or datetime.now(UTC)).astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _kept_about(raw: str) -> str:
+    """One plain, short line. One that holds a secret is left out, and the comment still goes."""
+    text = plain_text(raw.encode("utf-8", "replace").decode("utf-8"))
+    return "" if check_no_secrets(text) else cut(text, MAX_ABOUT_CHARS)
+
+
 def refuse_secrets(*texts: str) -> None:
     hits = check_no_secrets("\n".join(t for t in texts if t))
     if hits:
@@ -95,6 +109,15 @@ def refuse_secrets(*texts: str) -> None:
         )
 
 
+def _strings(value: Any) -> list[str]:
+    """Every string in a raw value, keys included."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = [*value.keys(), *value.values()]
+    return [s for part in value for s in _strings(part)] if isinstance(value, list) else []
+
+
 def _check_item(item: BoardItem) -> None:
     if item.hidden_from_peers and item.scope == "permanent":
         raise ValueError(
@@ -102,8 +125,13 @@ def _check_item(item: BoardItem) -> None:
             "(permanent items are git-tracked; keep it session-scoped or make it public)"
         )
     refuse_secrets(
-        item.title, item.body, *item.tags, *(entry.text for entry in item.checklist or [])
+        item.title,
+        item.body,
+        *item.tags,
+        *(entry.text for entry in item.checklist or []),
+        *_strings(item.source),
     )
+    read_source(item)
     if item.kind == "sketch_svg":
         svg_errors = validate_sketch_svg(item.body)
         if svg_errors:
@@ -306,7 +334,7 @@ class BoardStore:
         for line in text.splitlines():
             try:
                 events.append(BoardEvent.model_validate(json.loads(line)))
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
         return events
 
@@ -319,7 +347,9 @@ class BoardStore:
             if iid == skip or item is None:
                 continue
             if item.kind != "sketch_svg":
-                h = min(rect.h, natural_size(item, lettering=lettering)[1])
+                natural = natural_size(item, lettering=lettering)[1]
+                # A sticker's stored height says nothing about its value.
+                h = natural if item.source is not None else min(rect.h, natural)
                 rect = rect.model_copy(update={"h": h})
             out.append(rect)
         return out
@@ -530,9 +560,15 @@ class BoardStore:
             )
         kept: dict[str, Any] = {
             f: getattr(new, f)
-            for f in ("color", "tags", "kind", "frame", "hidden_from_peers")
+            for f in ("color", "tags", "kind", "frame", "hidden_from_peers", "source")
             if f in given
         }
+        # A sticker's title and text speak of its source: under other words it is a note.
+        # `edit` changes what it is told to and keeps the source.
+        text = ("title", "body", "checklist")
+        was, is_now = current.model_dump(include=set(text)), new.model_dump(include=set(text))
+        if "source" not in given and was != is_now:
+            kept["source"] = None
         if kept.get("kind", current.kind) != "sketch_svg":
             kept.setdefault("frame", "paper")
         term = new.model_copy(update={"scope": current.scope})
@@ -556,14 +592,25 @@ class BoardStore:
     ) -> list[str]:
         if item.author != "agent":
             return []
+        sticker = item.source is not None
         limit = max_permanent if item.scope == "permanent" else max_session
+        if sticker:
+            limit = MAX_DATA_STICKERS
         count = sum(
             1
             for it in pair.home(item.scope).items
-            if it.author == "agent" and it.by == item.by and not _is_expired(it, now)
+            if it.author == "agent"
+            and it.by == item.by
+            and (it.source is not None) == sticker
+            and not _is_expired(it, now)
         )
         if count <= limit:
             return []
+        if sticker:
+            return [
+                f"board has {count} data stickers by {item.by} (soft limit {limit}) — "
+                "consider `unpin` for one you no longer read"
+            ]
         return [
             f"board has {count} {item.scope} items by {item.by} (soft limit {limit}) — "
             "consider `edit` or `--replace` instead of pinning a new note"
@@ -903,8 +950,12 @@ class BoardStore:
         body: str,
         actor: str = "agent",
         now: datetime | None = None,
+        about: str = "",
     ) -> BoardComment:
-        """Anyone may answer under any item they can see. Leaves the item's own dates alone."""
+        """Anyone may answer under any item they can see. Leaves the item's own dates alone.
+
+        `about` is the value a data sticker showed, from `live_cache.about_value`.
+        """
         text = body.strip()
         refuse_secrets(text)
         key = self._key(advisor)
@@ -919,6 +970,7 @@ class BoardStore:
                 "by": name,
                 "body": text,
                 "created_at": _precise_now(now),
+                "about": _kept_about(about),
             },
         )
         with self._lock(key):
@@ -1076,9 +1128,9 @@ class BoardStore:
         active_sessions: Collection[str] = (),
         now: datetime | None = None,
     ) -> SessionState:
-        """Set the mood, or for a hold state the question.
+        """Set the mood, or for a hold state the standing pose.
 
-        `active_sessions` are this advisor's live session ids: a question asked by another one
+        `active_sessions` are this advisor's live session ids: a pose taken by another one
         of them is not this caller's to replace or withdraw.
         """
         refuse_secrets(speech)
@@ -1110,8 +1162,8 @@ class BoardStore:
                     current="working", session_id=session_id, updated_at=format_iso(ts)
                 )
             else:
-                # A burst passes and the question returns. A steady state without an end does
-                # not pass, so from its own session it means the question is settled.
+                # A burst passes and the pose returns. A steady state without an end does
+                # not pass, so from its own session it means the pose is over.
                 if expires_at is None and actor == "agent" and not foreign:
                     session.hold = None
                 session.state = new_state
@@ -1127,7 +1179,7 @@ class BoardStore:
         keep_hold: bool = False,
         now: datetime | None = None,
     ) -> SessionState:
-        """Back to `working`. Drops the question too, unless told to keep it or it is another's."""
+        """Back to `working`. Drops the pose too, unless told to keep it or it is another's."""
         key = self._key(advisor)
         ts = now or utc_now()
         with self._lock(key):

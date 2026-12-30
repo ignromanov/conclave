@@ -140,10 +140,10 @@ def resolve_station_state(
     done_grace_s: int = DEFAULT_DONE_GRACE_SECONDS,
     burst_ttl_s: int = DEFAULT_BURST_TTL_SECONDS,
 ) -> ResolvedState:
-    """Merge concurrent sessions, the passing mood and the standing question into one state.
+    """Merge concurrent sessions, the passing mood and the standing pose into one state.
 
-    error > mood of a live session > question of a live session > working > starting
-    > question of an ended session > done > offline.
+    error > mood of a live session > pose of a live session > working > starting
+    > pose of an ended session > done > offline.
     """
     live_active: list[Any] = []
     grace_closed: list[Any] = []

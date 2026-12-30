@@ -16,6 +16,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 import yaml
 
 from engine.avatar_render import SHIPPED_KIT, render_advisor_svg
+from engine.live import access
+from engine.room_server.refresher import LiveRefresher
 from engine.room_server.security import (
     LOOPBACK_HOSTS,
     is_valid_host,
@@ -35,6 +37,9 @@ from enginelib.board import (
 )
 from enginelib.board.avatar import load_manifest, resolve_pose
 from enginelib.board.files import explain, validated
+from enginelib.board.grants import GrantBook
+from enginelib.board.live import Needs, ScriptSource
+from enginelib.board.live_cache import about_value
 from enginelib.board.personality_avatar import (
     find_personality_path,
     resolve_advisor_avatar_readonly,
@@ -118,9 +123,14 @@ class RoomServer(ThreadingHTTPServer):
         self.project_only = project_only
         self.ui_dir = ui_dir
         self.svg1_kit_dir = svg1_kit_dir
+        self.shown = access.Shown()
+        # Before the bind: a failed one calls `server_close`.
+        self.refresher = LiveRefresher(lambda: _projects_for_server(self), watcher)
         super().__init__(server_address, handler_cls)
+        self.refresher.start()
 
     def server_close(self) -> None:
+        self.refresher.stop()
         self.watcher.stop()
         super().server_close()
 
@@ -128,12 +138,17 @@ class RoomServer(ThreadingHTTPServer):
 def _projects_for_server(server: RoomServer) -> list[ProjectEntry]:
     if server.project_only is not None:
         meta = ensure_project_meta(server.project_only)
+        data_root = str(server.project_only.resolve())
+        recorded = next(
+            (p.code_root for p in server.registry.list_projects() if p.data_root == data_root),
+            None,
+        )
         return [
             ProjectEntry(
                 project_id=meta.project_id,
                 name=server.project_only.parent.name,
                 data_root=str(server.project_only.resolve()),
-                code_root=str(server.project_only.resolve().parent),
+                code_root=recorded,
                 registered_at=format_iso(utc_now()),
                 last_seen_at=format_iso(utc_now()),
             )
@@ -241,10 +256,13 @@ def _load_pruned(store: BoardStore, key: str) -> Any:
     return store.load_merged(key)
 
 
-def _station_payload(proj: ProjectEntry, advisor: str, sessions: list[Any]) -> dict[str, Any]:
+def _station_payload(
+    proj: ProjectEntry, advisor: str, sessions: list[Any], refresher: LiveRefresher
+) -> dict[str, Any]:
     root = Path(proj.data_root)
     avatar, card = resolve_advisor_avatar_readonly(advisor, root)
-    view = _load_pruned(BoardStore(root), advisor)
+    store = BoardStore(root)
+    view = _load_pruned(store, advisor)
     resolved = resolve_station_state(
         [s for s in sessions if s.project_id == proj.project_id and s.advisor == advisor],
         view.state,
@@ -272,14 +290,17 @@ def _station_payload(proj: ProjectEntry, advisor: str, sessions: list[Any]) -> d
             "ended": resolved.ended,
         },
         **_items_payload(view),
+        "live": refresher.live_views(proj.project_id, store, advisor, view.items),
         **_serialize_avatar(advisor, root, avatar),
         "error": None,
     }
 
 
-def _project_board_payload(proj: ProjectEntry) -> dict[str, Any]:
+def _project_board_payload(proj: ProjectEntry, refresher: LiveRefresher) -> dict[str, Any]:
     store = ProjectBoardStore(Path(proj.data_root), proj.project_id)
-    payload = _items_payload(_load_pruned(store, store.project_id))
+    view = _load_pruned(store, store.project_id)
+    payload = _items_payload(view)
+    payload["live"] = refresher.live_views(proj.project_id, store, store.project_id, view.items)
     payload["summary"] = (
         {"body": "", "by": "", "updated_at": None}
         if payload["damaged"]
@@ -307,7 +328,7 @@ def _build_room_payload(server: RoomServer) -> dict[str, Any]:
             continue
         # One at a time: whatever is wrong with one board stays on that board.
         try:
-            team["project_board"] = _project_board_payload(proj)
+            team["project_board"] = _project_board_payload(proj, server.refresher)
         except (OSError, ValueError) as exc:
             team["project_board"] = {
                 "project_id": proj.project_id,
@@ -315,7 +336,7 @@ def _build_room_payload(server: RoomServer) -> dict[str, Any]:
             }
         for adv in _station_ids(root):
             try:
-                stations.append(_station_payload(proj, adv, sessions))
+                stations.append(_station_payload(proj, adv, sessions, server.refresher))
             except (OSError, ValueError) as exc:
                 stations.append(
                     {
@@ -376,6 +397,14 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _check_same_origin(self) -> None:
+        """A GET of our own page sends no Origin; a foreign page sends its own, or says so."""
+        origin = self.headers.get("Origin")
+        if origin is not None and not is_valid_origin(origin, self._bound_port()):
+            raise _HttpError(403, "mismatched Origin header")
+        if self.headers.get("Sec-Fetch-Site") == "cross-site":
+            raise _HttpError(403, "cross-site request")
+
     def _read_json(self) -> dict[str, Any]:
         try:
             length = int(self.headers.get("Content-Length") or "0")
@@ -422,6 +451,8 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             handle(unquote(urlparse(self.path).path))
         except _HttpError as exc:
             self._refuse(exc.code, str(exc))
+        except access.AccessRefused as exc:
+            self._refuse(exc.status, str(exc), exc.code)
         except TerritoryError as exc:
             self._refuse(403, str(exc), "territory")
         except BoardDamagedError as exc:
@@ -474,6 +505,8 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, _build_room_payload(self.server))
             return
         if route == "/api/events":
+            # An open stream is an open page, and an open page makes sources run.
+            self._check_same_origin()
             self._handle_sse()
             return
 
@@ -529,16 +562,82 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
                 grid=(qs.get("grid") or ["0"])[0] in ("1", "true", "yes"),
             )
             self._send_bytes(200, "image/svg+xml; charset=utf-8", svg.encode("utf-8"))
+        elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "source":
+            self._check_same_origin()  # a script is for our own page to read
+            since = parse_qs(urlparse(self.path).query).get("since", [""])[0]
+            self._send_json(200, self._source_view(r, since))
         elif r.rest:
             raise _HttpError(404, "not found")
         else:
             sessions = self.server.registry.load().sessions
             self._send_json(
                 200,
-                _station_payload(r.project, r.advisor, sessions)
+                _station_payload(r.project, r.advisor, sessions, self.server.refresher)
                 if r.advisor
-                else _project_board_payload(r.project),
+                else _project_board_payload(r.project, self.server.refresher),
             )
+
+    def _data_sticker(self, r: _Route) -> tuple[BoardItem, Any, Any]:
+        """The item of a grant route, and whom it runs for."""
+        found = self.server.refresher.lookup(r.project.project_id, r.key, r.rest[1])
+        if found is None:
+            raise _HttpError(404, "data sticker not found")
+        if isinstance(found, dict):
+            raise access.AccessRefused(400, found["code"], found["detail"])
+        item, source, subject = found
+        # The runner refuses it too: a grant here would allow nothing.
+        if isinstance(source, ScriptSource) and item.by not in ("", subject.advisor):
+            raise access.AccessRefused(
+                400, "bad_source", f"the sticker of {item.by} cannot run this script"
+            )
+        return item, source, subject
+
+    def _source_view(self, r: _Route, since: str) -> dict[str, Any]:
+        try:
+            _item, source, subject = self._data_sticker(r)
+            return access.describe(subject, source, self.server.shown, since)
+        except access.AccessRefused as exc:
+            project = r.project.project_id
+            file = self.server.refresher.script_file(project, r.key, r.rest[1])
+            if file is None or GrantBook().last(project, r.project.data_root, file) is None:
+                raise
+            return access.unshown(file, exc)
+
+    def _allow(self, r: _Route) -> None:
+        body = self._read_json()
+        sha256 = body.get("sha256")
+        if not isinstance(sha256, str):
+            raise _HttpError(400, "sha256 must be a string")
+        asked = body.get("needs")
+        if not isinstance(asked, dict):
+            raise _HttpError(400, "needs must be an object")
+        needs = validated(Needs, asked)
+        _item, source, subject = self._data_sticker(r)
+        try:
+            file = access.allow(subject, source, sha256, needs)
+        except BoardDamagedError as exc:
+            raise access.AccessRefused(500, "grants_damaged", str(exc)) from None
+        self.server.refresher.access_changed(subject.project_id, file, withdrawn=False)
+        self._send_json(200, {"granted": True})
+
+    def _withdraw(self, r: _Route) -> None:
+        # Taking back needs no runnable sticker and no readable script: only the file's name.
+        shown = self._read_json().get("file")
+        if not isinstance(shown, str):
+            raise _HttpError(400, "file must be a string")
+        project = r.project.project_id
+        file = self.server.refresher.script_file(project, r.key, r.rest[1])
+        if file is None:
+            self._data_sticker(r)  # says what is wrong: no such sticker, or one that cannot run
+            raise access.AccessRefused(400, "builtin", "a built-in needs no grant")
+        if file != shown:
+            raise access.AccessRefused(409, "source_changed", "the sticker now runs another script")
+        try:
+            GrantBook().revoke(project, r.project.data_root, file)
+        except BoardDamagedError as exc:
+            raise access.AccessRefused(500, "grants_damaged", str(exc)) from None
+        self.server.refresher.access_changed(project, file, withdrawn=True)
+        self._send_json(200, {"granted": False})
 
     def _serve_spa(self, route: str) -> None:
         ui_dir = self.server.ui_dir
@@ -626,12 +725,22 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
             text = self._read_json().get("body")
             if not isinstance(text, str):
                 raise _HttpError(400, "body must be a string")
-            comment = r.store.add_comment(r.key, r.rest[1], by="user", body=text, actor="user")
+            # From this server's cache, never from the request.
+            about = about_value(r.store, r.key, r.rest[1])
+            comment = r.store.add_comment(
+                r.key, r.rest[1], by="user", body=text, actor="user", about=about
+            )
             self._send_json(201, comment.model_dump(mode="json"))
         elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "reactions":
             emoji = str(self._read_json().get("emoji") or "")
             reacted = r.store.react(r.key, r.rest[1], emoji, by="user", actor="user")
             self._send_json(201, reacted.model_dump(mode="json"))
+        elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "refresh":
+            if not self.server.refresher.request(r.project.project_id, r.key, r.rest[1]):
+                raise _HttpError(404, "data sticker not found")
+            self._send_json(202, {"queued": True})
+        elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "grant":
+            self._allow(r)
         else:
             raise _HttpError(404, "not found")
 
@@ -672,6 +781,8 @@ class _RoomRequestHandler(BaseHTTPRequestHandler):
         if len(r.rest) == 2 and r.rest[0] == "items":
             removed = r.store.unpin_item(r.key, r.rest[1], actor="user")
             self._send_json(200, {"deleted": removed.id})
+        elif len(r.rest) == 3 and r.rest[0] == "items" and r.rest[2] == "grant":
+            self._withdraw(r)
         elif len(r.rest) == 4 and (r.rest[0], r.rest[2]) == ("items", "comments"):
             gone = r.store.remove_comment(r.key, r.rest[1], r.rest[3], by="user", actor="user")
             self._send_json(200, {"deleted": gone.id})

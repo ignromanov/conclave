@@ -59,7 +59,7 @@ def test_only_the_author_corrects_a_comment(tmp_path: Path) -> None:
 def test_a_corrected_comment_is_new_again_for_the_advisor(tmp_path: Path) -> None:
     root = _project(tmp_path, "kai-cto", "lumen-cro")
     store = BoardStore(root)
-    item = _pin(store)
+    item = _pin(store, scope="permanent")  # `new_comments` reads the real clock
     c = store.add_comment("kai-cto", item.id, by="user", body="No", actor="user", now=T0)
     store.mark_comments_seen("kai-cto", now=T0 + timedelta(minutes=1))
     assert new_comments(root, "kai-cto") == []

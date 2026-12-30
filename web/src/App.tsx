@@ -3,12 +3,12 @@ import type { CSSProperties } from 'react';
 import { asProblem, call } from './api';
 import { Personal, Shared } from './Board';
 import { Dialogs, ProblemText } from './Dialogs';
-import { findOwner, isWhole, stationKey, stationsOf, wholeBoard, WorldProvider } from './room';
+import { announce, findOwner, isWhole, patchLive, stationKey, stationsOf, wholeBoard, WorldProvider } from './room';
 import type { Dialog, Owner, World } from './room';
 import { measure, tidy } from './tidy';
-import type { Problem, Room } from './types';
+import type { LiveEvent, Problem, Room } from './types';
 import { Troubles, Wall } from './Wall';
-import { knownLang, LANGUAGES, needsYou, stateWord, translator } from './words';
+import { knownLang, LANGUAGES, inError, stateWord, translator } from './words';
 
 /** `focus` is the open board: a project id, or project/advisor. Empty is the wall. */
 interface Place { focus: string; only: boolean; present: boolean }
@@ -37,16 +37,24 @@ function movesAtFirst(): boolean {
   try { return localStorage.getItem('room-motion') !== 'off'; } catch { return true; }
 }
 
-/** The room, read again on every change the server reports and once a minute, since states age by themselves. */
+/** The room, read again on every change the server reports and once a minute, since states age by themselves.
+    The value of a data sticker is pushed by itself and patched in. */
 function useRoom() {
   const [room, setRoom] = useState<Room | null>(null), [readAt, setReadAt] = useState(0), [lost, setLost] = useState(false);
-  const text = useRef('');
+  const text = useRef(''), shown = useRef<Room | null>(null);
+  // Values pushed while a reload is on its way: its answer may have been read before them.
+  const flights = useRef(new Set<LiveEvent[]>());
+  const put = useCallback((next: Room) => {
+    const raw = JSON.stringify(next);
+    if (raw !== text.current) { text.current = raw; shown.current = next; setRoom(next); }
+  }, []);
   const reload = useCallback(async () => {
+    const pushed: LiveEvent[] = [];
+    flights.current.add(pushed);
     try {
-      const next = await call<Room>('GET', '/api/room'), raw = JSON.stringify(next);
-      if (raw !== text.current) { text.current = raw; setRoom(next); }
+      put(pushed.reduce(patchLive, await call<Room>('GET', '/api/room')));
       setReadAt(Date.now()); setLost(false);
-    } catch { setLost(true); }
+    } catch { setLost(true); } finally { flights.current.delete(pushed); }
   }, []);
   useEffect(() => {
     let soon = 0;
@@ -54,6 +62,12 @@ function useRoom() {
     events.onopen = hurry;
     events.onerror = () => setLost(true);
     for (const name of ['board_updated', 'registry_updated']) events.addEventListener(name, hurry);
+    events.addEventListener('data_updated', (e) => {
+      const event: LiveEvent = JSON.parse((e as MessageEvent<string>).data);
+      for (const pushed of flights.current) pushed.push(event);
+      if (shown.current) put(patchLive(shown.current, event));
+      announce(event);
+    });
     const minute = setInterval(reload, 60000);
     reload();
     return () => { events.close(); clearInterval(minute); clearTimeout(soon); };
@@ -136,20 +150,20 @@ export function App() {
   const pickLang = (id: string) => { setLang(id); try { localStorage.setItem('room-lang', id); } catch { /* storage is off: this visit only */ } };
   const pickMotion = (on: boolean) => { setMoves(on); try { localStorage.setItem('room-motion', on ? 'on' : 'off'); } catch { /* storage is off: this visit only */ } };
   const whole = room.stations.filter(isWhole), station = whole.find((s) => stationKey(s) === open), team = owner && room.teams.find((p) => p.project_id === owner.pid);
-  const asking = whole.filter((s) => needsYou(s)).length;
-  document.title = (asking ? '(' + asking + ') ' : '') + (station ? station.name + ', ' + team!.name : team ? team.name : t('title'));
+  const failed = whole.filter(inError).length;
+  document.title = (failed ? '(' + failed + ') ' : '') + (station ? station.name + ', ' + team!.name : team ? team.name : t('title'));
 
   return <WorldProvider value={world}>
     <header className="top"><div className="wrap">
       <nav className="boards" aria-label={t('label.boards')}>
         <button type="button" aria-current={!owner} onClick={() => go('')}>{t('project.all')}</button>
         {room.teams.map((p) => {
-          const mates = stationsOf(room, p.project_id), waiting = mates.filter((s) => needsYou(s)).length;
+          const mates = stationsOf(room, p.project_id), failed = mates.filter(inError).length;
           return <div key={p.project_id} className={p === team ? 'team here' : 'team'}>
             <button type="button" className="lead" aria-current={open === p.project_id} disabled={!wholeBoard(p)} onClick={() => go(p.project_id)}>{p.name}
-              {waiting > 0 && <span className="asks" role="img" aria-label={t('project.needs', { n: waiting })}>{waiting}</span>}</button>
+              {failed > 0 && <span className="errors" role="img" aria-label={t('project.errors', { n: failed })}>{failed}</span>}</button>
             {p === team && mates.map((s) => <button key={s.advisor} type="button" aria-current={s === station} title={stateWord(t, s)} onClick={() => go(stationKey(s))}
-              style={needsYou(s) ? { '--c': room.state_colors[s.state.effective_state] } as CSSProperties : undefined}>{s.name}</button>)}
+              style={inError(s) ? { '--c': room.state_colors[s.state.effective_state] } as CSSProperties : undefined}>{s.name}</button>)}
           </div>;
         })}
       </nav>

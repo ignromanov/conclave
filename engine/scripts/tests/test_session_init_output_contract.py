@@ -56,6 +56,7 @@ CONSUMED_BY_PROTOCOL = frozenset({
     "records",
     "own-board",
     "project-board",
+    "own-data",
 })
 
 

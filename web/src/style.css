@@ -30,7 +30,7 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 /* The open project unfolds into its people. */
 .boards .here{background:var(--wall2);border-radius:2px}
 .boards .here button:not(.lead){font-weight:400}
-.asks{display:inline-block;min-width:20px;margin-left:7px;padding:1px 5px;border-radius:10px;background:#a3341f;color:#fff;font-size:15px;text-align:center}
+.errors{display:inline-block;min-width:20px;margin-left:7px;padding:1px 5px;border-radius:10px;background:#a3341f;color:#fff;font-size:15px;text-align:center}
 .menu{position:fixed;inset:62px clamp(14px,2.2vw,34px) auto auto;margin:0;padding:16px 18px;border:2px solid var(--ink);border-radius:2px;background:var(--wall);color:var(--ink)}
 .menu:popover-open{display:grid;gap:13px}
 .menu .lang{margin-left:auto}
@@ -109,6 +109,120 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 .ondark .empty .btn{background:#f6f4e6;border-color:#f6f4e6;color:#231c15}
 .ondark .empty{color:#f6f4e6}
 
+/* A data sticker: the value is what is read from across the room, the rest is quiet. Every line is cut, none leaves the paper. */
+.lf{min-width:0;font-family:var(--body);line-height:1.25}
+.lf :is(p,th,td,.lf-text,.lf-side){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lf .lf-hero{display:flex;flex-wrap:wrap;column-gap:calc(8*var(--u));align-items:baseline;font-family:var(--sign);font-size:calc(24*var(--u))}
+.lf-hero :is(b,span){max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.lf-hero b{font-size:calc(66*var(--u));line-height:1.05}
+.lf-hero.long b{font-size:calc(44*var(--u))}
+.lf-hero span{color:#5a4d3e}
+.lf-bar{height:calc(10*var(--u));margin:calc(4*var(--u)) 0 calc(2*var(--u));border-radius:calc(5*var(--u));background:#cfe0f5;overflow:hidden}
+.lf-bar i{display:block;height:100%;background:#2a78d6}
+.sheet .lf-spark{margin-top:calc(2*var(--u));overflow:visible}
+.lf-spark path{fill:none;stroke:#2a78d6;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.lf-spark circle{fill:#2a78d6;stroke:var(--paper);stroke-width:2}
+.lf-list li{gap:calc(7*var(--u));font-size:calc(21*var(--u));line-height:1.35}
+.sheet .lf-list li>span{display:block}
+.sheet .lf-list li span span{display:inline}
+.lf-list .lf-level{flex:none}
+.lf-text{flex:1;min-width:0}
+.lf-side{flex:none;max-width:40%;font-size:.82em;color:#5a4d3e}
+.lf-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:calc(20*var(--u));text-align:left}
+.lf-table :is(th,td){padding:0 calc(6*var(--u)) 0 0;text-align:left}
+.lf-table th{font-weight:400;font-size:.82em;color:#5a4d3e;border-bottom:1px solid var(--rule)}
+.lf .lf-none{white-space:normal;font:700 calc(30*var(--u))/1.2 var(--sign)}
+.lf :is(.lf-why,.lf-more,.lf-note,.lf-age){font-size:calc(17*var(--u));color:#5a4d3e}
+.lf .lf-note{margin-top:calc(3*var(--u));color:#231c15}
+.lf-level{font-weight:700;font-size:.9em}
+.lf-level.warn{color:#7a4f00}.lf-level.bad{color:#a3341f}
+.lf .lf-state{margin-top:calc(3*var(--u));font-size:calc(18*var(--u));font-weight:700;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.lf-state.failed{color:#a3341f}
+.lf .lf-age{margin-top:calc(4*var(--u))}
+.lf .lf-age.stale{font-weight:700;color:#231c15}
+/* The value of an earlier run, after one that gave nothing: greyer, and still over 4.5:1 on every paper. */
+.lf .lf-old :is(p,b,span,td,th,li):not(.lf-level,.lf-level span){color:#5a4d3e}
+.lf-old :is(svg,.lf-bar,.lf-dot){opacity:.55}
+.live .lf :is(.lf-why,.lf-more,.lf-note,.lf-age,.lf-state){font-size:max(12px,calc(17*var(--u)))}
+
+/* Above the button that opens the whole note. */
+.sheet .lf-ask{position:relative;z-index:71;margin-top:calc(6*var(--u));padding:calc(4*var(--u)) calc(12*var(--u));font:700 calc(18*var(--u))/1.3 var(--body);border-color:#231c15;background:#231c15;color:#fffdf8}
+.live .sheet .lf-ask{font-size:max(13px,calc(18*var(--u)))}
+/* A lifted paper would take the button under the one that opens the note. */
+.live .item:hover .sheet:has(.lf-ask){transform:none}
+
+/* The opened sticker: the same pieces at reading size, and nothing is cut. */
+.lf.whole{margin-top:14px;font-size:16px;line-height:1.35}
+.lf.whole :is(p,th,td,.lf-text,.lf-side){white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.lf.whole .lf-hero{column-gap:8px;font-size:22px}
+.lf.whole .lf-hero b{font-size:52px}
+.lf.whole .lf-hero.long b{font-size:38px}
+.lf.whole .lf-bar{height:10px;margin:4px 0;border-radius:5px}
+.lf.whole .lf-list{list-style:none;padding:0}
+.lf.whole .lf-list li{display:flex;gap:8px;align-items:baseline;padding:3px 0;font-size:17px;border-bottom:1px solid var(--rule)}
+.lf.whole .lf-side{max-width:40%}
+.lf.whole .lf-table{font-size:16px}
+.lf.whole .lf-table :is(th,td){padding:3px 10px 3px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+.lf.whole .lf-none{font:700 24px/1.2 var(--sign)}
+.lf.whole :is(.lf-why,.lf-note,.lf-age){font-size:15px;margin-top:4px}
+.lf.whole .lf-state{display:block;margin:0;font-size:15px}
+.lf-state small{display:block;font-weight:400;color:#54483a;font-size:14px}
+.lf-tabs{display:flex;gap:6px;margin-bottom:16px}
+.lf-tabs button{min-height:34px;padding:4px 14px;border:1px solid rgba(35,28,21,.3);border-radius:2px;background:none;font-size:15px}
+.lf-tabs button[aria-pressed=true]{background:#231c15;color:#fffdf8;border-color:#231c15}
+dialog .lf-filter input{margin:4px 0 10px;padding:8px 12px;background:#efe8da;font:16px/1.4 var(--body)}
+.lf .lf-count{min-height:1.35em;font-size:14px;color:#54483a}
+.lf-chart{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;margin-top:8px;font-size:14px;color:#54483a}
+.lf-scale{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;height:132px;margin-top:6px;line-height:1}
+.lf-scale span:first-child{transform:translateY(-50%)}
+.lf-scale span:last-child{transform:translateY(50%)}
+.lf-scale .mid{margin-block:auto;transform:none}
+.lf-plot{position:relative;height:132px;margin:6px 6px 0 0;border-block:1px solid var(--rule);touch-action:pan-y;cursor:crosshair}
+.lf-plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.lf-plot path{fill:none;stroke:#2a78d6;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.lf-dot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#2a78d6;box-shadow:0 0 0 2px var(--paper)}
+.lf-hair{position:absolute;top:0;bottom:0;border-left:1px solid #54483a}
+.lf-ends{grid-column:2;display:flex;justify-content:space-between;gap:12px;margin-top:8px}
+.lf-ends span:only-child{margin-inline:auto}
+.lf-chart :is(.lf-read,details){grid-column:1/-1;margin-top:8px}
+.lf-read b{color:#231c15}
+.lf-say{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.lf-chart summary{cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.lf-chart td{font-variant-numeric:tabular-nums}
+.lf-made{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:14px 0 12px;padding-top:12px;border-top:2px solid var(--rule);font-size:15px;overflow-wrap:anywhere}
+.lf-made dt{color:#54483a}
+.lf-made dd{margin:0}
+dialog .lf-refresh{font-size:15px}
+dialog .lf-ask{display:block;margin-bottom:10px;font-size:15px}
+dialog .lf-access{display:block;margin:0 0 10px -4px}
+.lf-made code{overflow-wrap:anywhere;font:13px/1.4 var(--mono)}
+
+/* reading a script before it is allowed */
+@media (min-width:761px){dialog.access{width:min(720px,calc(100vw - 24px))}}
+.access .paper{display:grid;gap:8px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.access h2{margin-right:34px}
+.access h3{margin:10px 0 0;font:700 20px/1.2 var(--sign)}
+.access ul{list-style:none;display:grid;gap:4px}
+.access :is(code,.code){font:14px/1.5 var(--mono)}
+.access .state{font-weight:700}
+.access .leads{display:block;padding-left:16px;color:#54483a;font-size:15px}
+.access .new{margin-left:6px;padding:0 6px;border:1px solid currentColor;border-radius:2px;font-size:13px}
+.access .warn{border-left:5px solid #a3341f;background:#fbeae6;color:#231c15;padding:8px 12px}
+/* In the order the characters are stored: letters written right to left must not rearrange a line of code. */
+.access .code{margin:0;max-height:42dvh;overflow:auto;padding:10px 12px;border:1px solid var(--rule);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;direction:ltr;unicode-bidi:bidi-override}
+.access .code .line{display:block;padding-left:2ch;text-indent:-2ch;tab-size:4}
+/* The numbers are drawn beside the text, so they are neither selected nor copied with it. */
+.access .code.source .line{position:relative;padding-left:7ch}
+.access .code.source .line::before{content:attr(data-n);position:absolute;left:0;width:4ch;text-indent:0;text-align:right;color:#7a6a55}
+.access dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0}
+.access dt{color:#54483a}.access dd{margin:0;min-width:0}
+/* A shadow at the lower edge while there is more below; at the end the cover scrolls over it. */
+.access .code{background:linear-gradient(#f4efe400,#f4efe4 70%) bottom/100% 36px no-repeat local,linear-gradient(#231c1500,#231c1566) bottom/100% 14px no-repeat scroll,#f4efe4}
+.access .code .add{background:#2e9b3a26}.access .code .del{background:#c8402a26}
+.access mark{padding:0 3px;border-radius:2px;background:#7a1f10;color:#fff;font-size:12px}
+.access .row{margin-top:10px}
+.about{color:#54483a;font-size:14px;overflow-wrap:break-word}
+
 /* project board */
 .brief{background:var(--paper);padding:calc(24*var(--u));box-shadow:0 calc(3*var(--u)) calc(7*var(--u)) rgba(35,20,5,.3)}
 .brief .name{margin:0;font:700 calc(46*var(--u))/1 var(--sign)}
@@ -131,8 +245,8 @@ main{padding:20px 0 48px}
 .project>header{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline;margin-bottom:12px}
 .project>header h2{font:700 31px/1.05 var(--sign)}
 .project>header p{color:var(--soft)}
-.ask{border:0;border-left:6px solid var(--c);background:var(--paper);color:#231c15;padding:4px 12px;text-align:left;max-width:60ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ask:hover{text-decoration:underline;text-underline-offset:3px}
+.error{border:0;border-left:6px solid var(--c);background:var(--paper);color:#231c15;padding:4px 12px;text-align:left;max-width:60ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.error:hover{text-decoration:underline;text-underline-offset:3px}
 .crew{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,9fr);gap:22px 26px}
 .crew.alone{grid-template-columns:minmax(0,1fr)}
 .people{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:22px 18px;align-content:start}

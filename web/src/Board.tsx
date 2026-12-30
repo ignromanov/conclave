@@ -2,12 +2,14 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { renderModularSvg } from '@kit';
 import { call } from './api';
+import { builtinName } from './builtins';
+import { LiveFace } from './Live';
 import { actorClass, useMotion } from './motion';
 import { hasNews, inkOf, nameOf, quietClass, sharedOwner, shownItems, stationKey, stationOwner, stationsOf, useWorld, wholeBoard } from './room';
 import type { Owner } from './room';
 import { safeLayer, safeSvg } from './sanitize';
-import type { Item, Station, Team, Theme } from './types';
-import { answered, fold, past, shortRole, since, stamp, stateWord } from './words';
+import type { Item, LiveView, Station, Team, Theme } from './types';
+import { fold, past, shortRole, since, stamp, stateWord } from './words';
 
 const SCENE = { w: 1600, h: 900, floor: 600 };
 const BASE: Record<string, string> = { plain: '#f1eee7', cork: '#cba06b', kraft: '#c9ae88', chalkboard: '#2c3f3a', whiteboard: '#f6f8f7' };
@@ -69,12 +71,12 @@ export function Role({ station: s, as: As = 'div' }: { station: Station; as?: 'd
   return <As className="role" title={s.role}>{shortRole(s.role)}</As>;
 }
 export function Tag({ station }: { station: Station }) {
-  const { t, room } = useWorld(), state = answered(station) ? 'idle' : station.state.effective_state;
+  const { t, room } = useWorld(), state = station.state.effective_state;
   return <span className="tag" style={{ '--c': room.state_colors[state] } as CSSProperties}>{stateWord(t, station)}</span>;
 }
 export function Since({ station }: { station: Station }) {
   const { t, now } = useWorld();
-  return <span className="since">{since(t, station.state, now, answered(station))}</span>;
+  return <span className="since">{since(t, station.state, now)}</span>;
 }
 
 /** All a note says. */
@@ -85,9 +87,11 @@ export function Content({ item }: { item: Item }) {
 function Rows({ rows }: { rows: { text: string; done: boolean }[] }) {
   return rows.length ? <ul>{rows.map((row, i) => <li key={i} className={row.done ? 'ok' : ''}><i aria-hidden="true" /><span>{row.text}</span></li>)}</ul> : null;
 }
-/** A note as it hangs: the heading, the start of the text, what is still to do. `natural_size` in layout.py counts on these limits. */
-function Folded({ item }: { item: Item }) {
+/** A note as it hangs: the heading, the start of the text, what is still to do. `natural_size` in layout.py counts on these limits.
+    A data sticker shows its value in place of the text. */
+function Folded({ item, live, onAsk }: { item: Item; live?: LiveView; onAsk?(): void }) {
   const { title, text } = fold(item), rows = item.checklist ?? [];
+  if (live) return <>{title && <h2>{title}</h2>}<LiveFace view={live} from={builtinName(item)} onAsk={onAsk} /></>;
   return <>
     {title && <h2>{title}</h2>}
     {item.kind === 'sketch_svg' ? <Drawing svg={item.body} /> : text && <p className={rows.length ? 'words two' : 'words'}>{text}</p>}
@@ -119,8 +123,11 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
   const [held, setHeld] = useState(false);
   const drag = useRef<{ x: number; y: number; left: number; top: number; unit: number; far: boolean } | null>(null);
   const skipClick = useRef(false), timer = useRef(0), place = { ...saved, ...moved };
-  useEffect(() => setMoved(null), [saved.x, saved.y, saved.z]);
-  const pending = useRef<(() => void) | null>(null);
+  const pending = useRef<(() => void) | null>(null), sending = useRef(0), passed = useRef(false);
+  // The board's place wins, but not over a step of the keys that is still to be saved or read back: a reload
+  // on its way, for an earlier save or another change, would put the note back under the next step. A place
+  // passed over while a save is unanswered may be another writer's, newer than ours: it counts once answered.
+  useEffect(() => { if (!pending.current && !sending.current) setMoved(null); else passed.current = true; }, [saved.x, saved.y, saved.z]);
   useEffect(() => () => pending.current?.(), []);
 
   const put = (el: HTMLElement, unit: number, x: number, y: number) => {
@@ -133,7 +140,11 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
     return next;
   };
   const save = (next: Move) => {
-    call('PATCH', owner.path + '/layout', { patches: [{ id: item.id, ...next }] }).then(world.reload, (e) => { setMoved(null); world.complain(e); });
+    sending.current++;
+    passed.current = false;   // this save replaces whatever place was there before it
+    call('PATCH', owner.path + '/layout', { patches: [{ id: item.id, ...next }] })
+      .then(world.reload, (e) => { setMoved(null); world.complain(e); })
+      .finally(() => { if (!--sending.current && !pending.current && passed.current) setMoved(null); });
   };
   const unitOf = (el: HTMLElement) => el.closest('.scene')!.getBoundingClientRect().width / SCENE.w;
 
@@ -175,13 +186,14 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
   };
 
   const who = item.author === 'user' || owner.shared ? nameOf(world, owner.pid, item.by) : '';
-  const sticker = item.frame === 'sticker', open = t('note.open', { name: fold(item).title || t('note') });
+  const value = owner.data.live?.[item.id], sticker = item.frame === 'sticker' && !value, open = t('note.open', { name: fold(item).title || t('note') });
   return <div className={'at item' + (sticker ? ' sticker' : '') + (held ? ' drag' : '')} style={spot(place)} data-item={item.id} data-move={own ? '' : undefined}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={lost} onKeyDown={keys} onClick={click}>
     {sticker ? <><Drawing svg={item.body} /><Marks item={item} /></>
       : <div className={'sheet' + (item.kind === 'sticky' ? ' ' + item.color : '')}>
-        <Folded item={item} />
-        <div className="foot"><span>{item.hidden_from_peers && <span role="img" aria-label={t('hidden')}>🔒 </span>}{who && <><b>{who}</b>, </>}{stamp(t, item, now)}</span><Marks item={item} /></div>
+        <Folded item={item} live={value} onAsk={live ? () => world.open({ kind: 'access', key: owner.key, id: item.id }) : undefined} />
+        {/* A data sticker has its own age; the day the card was written would only be mistaken for it. */}
+        <div className="foot"><span>{item.hidden_from_peers && <span role="img" aria-label={t('hidden')}>🔒 </span>}{who && <><b>{who}</b>{!value && ', '}</>}{!value && stamp(t, item, now)}</span><Marks item={item} /></div>
       </div>}
     <Slip owner={owner} item={item} />
     <button className="open" type="button" aria-label={open} />

@@ -277,3 +277,17 @@ def test_promote_demote_and_one_based_check_item(tmp_path: Path) -> None:
     dem = store.demote_item("kai-cto", cl_item.id, ttl_hours=72, now=_now())
     assert dem.scope == "session"
     assert dem.expires_at is not None
+
+
+def test_a_log_line_nested_past_the_parser_is_skipped(tmp_path: Path) -> None:
+    store = BoardStore(tmp_path)
+    item, _ = store.pin_item(
+        "kai-cto",
+        BoardItem(id="", title="t", created_at=format_iso(_now()), updated_at=format_iso(_now())),
+    )
+    store.unpin_item("kai-cto", item.id)
+    before = store.read_archive("kai-cto")
+    with store.events_path("kai-cto").open("a", encoding="utf-8") as log:
+        log.write("[" * 100_000 + "\n")
+
+    assert store.read_archive("kai-cto") == before

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from enginelib.board.layout import auto_place, natural_size
-from enginelib.board.models import BoardItem
+from enginelib.board.layout import auto_place, natural_size, overlap_area
+from enginelib.board.models import BoardItem, LayoutRect
 
 
 def _item(**part) -> BoardItem:
@@ -43,3 +43,16 @@ def test_cards_do_not_cover_each_other(floor):
     a, b = placed["itm_1"], placed["itm_2"]
     assert b.x >= a.x + a.w or b.y >= a.y + a.h
     assert a.y + a.h <= floor
+
+
+def test_two_data_stickers_leave_room_for_their_values() -> None:
+    """The layout cannot see a value, so it keeps the height an ordinary one hangs at."""
+    source = {"type": "builtin", "name": "queue"}
+    items = [_item(id=f"i{n}", title="Queue", source=source) for n in range(2)]
+    # Narrow enough that the second one has to go below the first.
+    placed = auto_place(items, [LayoutRect(x=420, y=0, w=1180, h=900)])
+
+    a, b = placed["i0"], placed["i1"]
+    assert natural_size(items[0])[1] >= 250
+    assert not overlap_area(a, b)
+    assert abs(a.y - b.y) >= 250

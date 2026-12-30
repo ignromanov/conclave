@@ -1,6 +1,7 @@
 """runlog.py — append-on-exit JSONL observability primitive. Port of lib/run-log.sh."""
 import datetime
 import json
+import os
 
 from enginelib.paths import ensure_dir, run_log_dir
 
@@ -14,10 +15,14 @@ def run_log_append(
 ) -> None:
     """Append one JSONL row to run_log_dir()/<UTC-today>.jsonl.
 
+    `CONCLAVE_NO_RUN_LOG` writes nothing: for a run nobody asked for, like a sticker's audit.
+
     Mirrors bash: coerce exit_code/duration_ms to int (non-numeric → 0).
     Field order: ts, script, args_hash, exit_code, duration_ms, advisor.
     Format: compact JSON (no spaces after : or ,) + newline, append mode.
     """
+    if os.environ.get("CONCLAVE_NO_RUN_LOG"):
+        return
     try:
         ec = int(exit_code)
     except (TypeError, ValueError):

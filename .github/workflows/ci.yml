@@ -135,3 +135,110 @@ jobs:
       # exits 5. `enginelib/live_lane.py::verdict` separates them; the reason is printed.
       - name: Live lane
         run: python -m engine test live
+
+  # The room's page is committed built (engine/assets/room_ui), so people who install Conclave need
+  # no Node. Nothing else checks that it is the page `web/` builds.
+  web:
+    name: web · tests, types, committed page
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The pnpm version is the one `packageManager` of web/package.json names.
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Type check
+        run: pnpm exec tsc --noEmit
+
+      - name: Build the page
+        run: pnpm exec vite build
+
+      # `status`, not `diff`: a new file with a new hash in its name is untracked.
+      - name: The committed page is this build
+        run: |
+          changed=$(git status --porcelain -- ../engine/assets/room_ui)
+          if [ -n "$changed" ]; then
+            echo "engine/assets/room_ui differs from a fresh build; run 'pnpm build' in web/ and commit it:"
+            echo "$changed"
+            exit 1
+          fi
+
+  # The sandbox agent scripts run in (Spec 126). Its tests start the real tool and skip
+  # themselves where it is not installed, as in the `suite` job; here it is installed, and a
+  # skip fails the job.
+  sandbox:
+    name: sandbox · srt · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS has its own start (engine/live/srt_macos.mjs) and its own sandbox.
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install engine + dev extras
+        run: pip install -e './engine/scripts[dev]'
+
+      # Ubuntu 24.04 runners let AppArmor deny user namespaces to ordinary programs, and
+      # bubblewrap cannot build a sandbox without one. This lifts the restriction on the
+      # throwaway runner only; the engine itself changes no such setting and refuses to run
+      # scripts where the sandbox cannot start.
+      - name: Allow unprivileged user namespaces
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install the helpers of the sandbox
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq bubblewrap socat ripgrep
+
+      # Ubuntu 26.04 also ships an AppArmor profile for bubblewrap itself: it may make a
+      # namespace, but what it starts gets no capabilities in one, and srt makes a second one
+      # inside the first. The sysctl above does not lift a profile. Runner only, as above.
+      - name: Unload the AppArmor profile of bubblewrap
+        if: runner.os == 'Linux'
+        run: |
+          sudo grep -E 'bwrap' /sys/kernel/security/apparmor/profiles || echo "no profile loaded"
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          fi
+
+      - name: Install the sandbox
+        run: npm i -g @anthropic-ai/sandbox-runtime@0.0.84
+
+      - name: Sandbox check
+        run: python -m engine room sandbox-check
+
+      - name: Sandbox tests, none skipped
+        shell: bash  # for pipefail
+        run: |
+          python -m pytest -rs engine/scripts/tests/board/test_live_sandbox.py \
+            engine/scripts/tests/board/test_live_sandbox_macos.py | tee sandbox-tests.log
+          if grep -E 'SKIPPED|[0-9]+ skipped' sandbox-tests.log; then exit 1; fi

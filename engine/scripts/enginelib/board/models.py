@@ -1,6 +1,7 @@
 """enginelib.board.models — Pydantic v2 data models for Spec 123 (v1 lean slice)."""
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -16,6 +17,8 @@ ITEM_COLORS: tuple[str, ...] = ("butter", "mint", "rose", "sky", "paper", "cream
 DEFAULT_SESSION_TTL_HOURS = 168  # 7 days
 MAX_SPEECH_CHARS = 140
 MAX_COMMENT_CHARS = 280
+#: A comment under a data sticker keeps the value it was written about, cut to this.
+MAX_ABOUT_CHARS = 200
 MAX_SUMMARY_CHARS = 1200
 #: A card hangs folded, so its heading has to carry the point. Longer ones get a warning.
 MAX_HEADING = 60
@@ -26,6 +29,11 @@ HEX_COLOR = r"^#[0-9a-fA-F]{6}$"
 #: Persisted records keep fields they do not know, so an older engine rewriting a newer
 #: board cannot strip it.
 _KEEP_UNKNOWN = ConfigDict(extra="allow")
+
+#: Stands in for a `source` that could not be written out again; `live.read_source` refuses it.
+UNREADABLE_SOURCE: dict[str, str] = {"type": "unreadable"}
+#: A real source is three levels deep; pydantic stops serializing at a few hundred.
+_MAX_SOURCE_DEPTH = 32
 
 SurfaceKind = Literal["plain", "cork", "kraft", "chalkboard", "whiteboard"]
 ItemKind = Literal["sticky", "card", "checklist", "sketch_svg"]
@@ -126,6 +134,8 @@ class BoardComment(BaseModel):
     body: str = Field(min_length=1, max_length=MAX_COMMENT_CHARS)
     created_at: str
     edited_at: str | None = None
+    #: The value a data sticker showed then. No limit here: a longer one must still load.
+    about: str = ""
 
 
 class BoardReaction(BaseModel):
@@ -135,6 +145,14 @@ class BoardReaction(BaseModel):
     author: ItemAuthor
     by: str
     created_at: str
+
+
+def _shallow(value: Any, depth: int = 0) -> bool:
+    if depth > _MAX_SOURCE_DEPTH:
+        return False
+    if isinstance(value, dict):
+        value = [*value.keys(), *value.values()]
+    return not isinstance(value, (list, tuple)) or all(_shallow(v, depth + 1) for v in value)
 
 
 class BoardItem(BaseModel):
@@ -157,9 +175,24 @@ class BoardItem(BaseModel):
     hidden_from_peers: bool = False
     comments: list[BoardComment] = Field(default_factory=list)
     reactions: list[BoardReaction] = Field(default_factory=list)
+    #: What fills a data sticker (spec 126). Kept raw, whatever it is, and checked by
+    #: `live.read_source`: a typed field would let one bad source damage the whole board file.
+    source: Any = None
     created_at: str
     updated_at: str
     expires_at: str | None = None
+
+    @field_validator("source")
+    @classmethod
+    def _source_can_be_written(cls, value: Any) -> Any:
+        """Every write and view serializes the whole board, so one item's source must not fail."""
+        if _shallow(value):
+            try:
+                json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                return value
+            except (TypeError, ValueError):
+                pass
+        return dict(UNREADABLE_SOURCE)
 
     @model_validator(mode="after")
     def _sticker_is_a_drawing(self) -> BoardItem:
@@ -228,8 +261,8 @@ class SessionState(BaseModel):
 class SessionBoard(BaseModel):
     """Gitignored volatile runtime board (`.runtime/<advisor>.session.json`).
 
-    `state` is the passing mood; `hold` is a question to the operator (`waiting`, `stuck`,
-    `objecting`, `handoff`). Two slots, because one slot let a joke erase the question.
+    `state` is the passing mood; `hold` is the standing pose (`waiting`, `stuck`, `objecting`,
+    `handoff`). Two slots, because one slot let a joke erase the standing one.
     """
 
     model_config = _KEEP_UNKNOWN

@@ -1,6 +1,7 @@
 """Tests for Task 6: loopback HTTP server, CSRF guard, layout isolation, jailed static & SSE."""
 from __future__ import annotations
 
+import hashlib
 import json
 import socket
 import struct
@@ -14,10 +15,14 @@ from urllib.parse import quote
 
 import pytest
 
+from engine.live import runner, sandbox
+from engine.live.builtins import BUILTINS, Builtin
 from engine.room_server import create_server
 from engine.room_server.security import resolve_jailed_asset
 from engine.room_server.watcher import FileChangeWatcher
 from enginelib.board import BoardItem, BoardStore, format_iso, utc_now
+from enginelib.board.live import NumberResult, read_source
+from enginelib.board.live_cache import LiveCache
 from enginelib.board.personality_avatar import find_avatar_yaml_path
 from enginelib.board.project_store import ProjectBoardStore
 from enginelib.board.registry import RoomRegistry
@@ -419,3 +424,508 @@ def test_browser_resetting_an_unused_connection_is_not_an_error(room, monkeypatc
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
     assert released.wait(5)
     assert errors == []
+
+
+def _data_sticker(data_root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    fake = Builtin(
+        "fake", "Fake", "fake", "15m", lambda subject, args: NumberResult(show="number", value=7)
+    )
+    monkeypatch.setitem(BUILTINS, "fake", fake)
+    ts = format_iso(utc_now())
+    item = BoardItem(
+        id="", scope="permanent", kind="card", title="t",
+        source={"type": "builtin", "name": "fake"}, created_at=ts, updated_at=ts,
+    )
+    stored, _ = BoardStore(data_root).pin_item("kai-cto", item)
+    return stored.id
+
+
+def test_room_carries_live_and_refresh_sends_an_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv, t, port, pid, root, _home = _start(tmp_path)
+    try:
+        item_id = _data_sticker(root, monkeypatch)
+        base = f"http://127.0.0.1:{port}"
+        board = f"{base}/api/projects/{pid}/boards/kai-cto"
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+
+        code, body = _req(f"{base}/api/room")
+        assert code == 200
+        room = json.loads(body)
+        assert room["stations"][0]["live"][item_id]["status"] == "pending"
+        assert room["teams"][0]["project_board"]["live"] == {}
+
+        refresh = f"{board}/items/{item_id}/refresh"
+        assert _req(refresh, method="POST", headers={"Origin": base})[0] == 403
+        assert _req(f"{board}/items/itm_none/refresh", method="POST", headers=auth)[0] == 404
+
+        with urllib.request.urlopen(f"{base}/api/events", timeout=5) as events:
+            assert events.readline() == b": connected\n"
+            code, body = _req(refresh, method="POST", headers=auth)
+            assert (code, json.loads(body)) == (202, {"queued": True})
+            while (line := events.readline()) != b"event: data_updated\n":
+                assert line, "the event stream closed"
+            event = json.loads(events.readline().removeprefix(b"data: "))
+
+        assert (event["project_id"], event["board"], event["item_id"]) == (pid, "kai-cto", item_id)
+        assert event["live"]["result"]["value"] == 7
+        code, body = _req(board)
+        assert json.loads(body)["live"][item_id] == event["live"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
+def test_refresh_of_the_shared_board_and_of_another_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv, t, port, pid, root, _home = _start(tmp_path)
+    try:
+        mine = _data_sticker(root, monkeypatch)
+        shared = ProjectBoardStore(root, pid)
+        ts = format_iso(utc_now())
+        item = BoardItem(
+            id="", scope="permanent", kind="card", title="t",
+            source={"type": "builtin", "name": "fake"}, created_at=ts, updated_at=ts,
+        )
+        ours, _ = shared.pin_item(pid, item, by="kai-cto")
+        other_root, _other_home = _make_project(tmp_path / "other")
+        other = srv.registry.register_project(other_root)
+        base = f"http://127.0.0.1:{port}"
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+
+        def refresh(project: str, board: str, item_id: str) -> int:
+            url = f"{base}/api/projects/{project}/{board}/items/{item_id}/refresh"
+            return _req(url, method="POST", headers=auth)[0]
+
+        assert refresh(pid, "board", ours.id) == 202
+        assert refresh(pid, "board", mine) == 404
+        assert refresh(other.project_id, "board", ours.id) == 404
+        assert refresh(other.project_id, "boards/kai-cto", mine) == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
+def test_a_comment_on_the_shared_board_keeps_the_value_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv, t, port, pid, root, _home = _start(tmp_path)
+    try:
+        _data_sticker(root, monkeypatch)
+        shared = ProjectBoardStore(root, pid)
+        ts = format_iso(utc_now())
+        item = BoardItem(
+            id="", scope="permanent", kind="card", title="t",
+            source={"type": "builtin", "name": "fake"}, created_at=ts, updated_at=ts,
+        )
+        stored, _ = shared.pin_item(pid, item, by="kai-cto")
+        result = NumberResult(show="number", value=5, as_of="2026-12-26T04:41:12+00:00")
+        LiveCache(shared, pid).good(stored.id, read_source(stored), result, utc_now())
+        base = f"http://127.0.0.1:{port}"
+        url = f"{base}/api/projects/{pid}/board/items/{stored.id}/comments"
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+
+        code, body = _req(url, method="POST", headers=auth, data={"body": "five?"})
+
+        assert (code, json.loads(body)["about"]) == (201, "5, 2026-12-26T04:41Z")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
+def test_the_browser_cannot_set_a_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    srv, t, port, pid, root, _home = _start(tmp_path)
+    try:
+        item_id = _data_sticker(root, monkeypatch)
+        base = f"http://127.0.0.1:{port}"
+        items = f"{base}/api/projects/{pid}/boards/kai-cto/items"
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+        source = {"type": "builtin", "name": "ci"}
+
+        code, body = _req(items, method="POST", headers=auth, data={"body": "x", "source": source})
+        assert (code, json.loads(body)["source"]) == (201, None)
+
+        code, _ = _req(
+            f"{items}/{item_id}", method="PATCH", headers=auth, data={"source": source}
+        )
+        assert code == 400
+        kept = next(it for it in BoardStore(root).list_items("kai-cto") if it.id == item_id)
+        assert kept.source == {"type": "builtin", "name": "fake"}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
+def test_a_comment_keeps_what_the_sticker_showed_and_the_browser_cannot_say(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv, t, port, pid, root, _home = _start(tmp_path)
+    try:
+        item_id = _data_sticker(root, monkeypatch)
+        store = BoardStore(root)
+        _measure(store, item_id)
+        note = _pin(store)
+        base = f"http://127.0.0.1:{port}"
+        items = f"{base}/api/projects/{pid}/boards/kai-cto/items"
+        auth = {"Origin": base, "X-Conclave-CSRF": srv.csrf_token}
+        said = {"body": "why so many?", "about": "made up by the page"}
+
+        code, body = _req(f"{items}/{item_id}/comments", method="POST", headers=auth, data=said)
+        assert (code, json.loads(body)["about"]) == (201, "74 tasks (6 p1), 2026-12-26T04:41Z")
+        code, body = _req(f"{items}/{note}/comments", method="POST", headers=auth, data=said)
+        assert (code, json.loads(body)["about"]) == (201, "")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
+def _measure(store: BoardStore, item_id: str) -> None:
+    item = next(it for it in store.list_items("kai-cto") if it.id == item_id)
+    result = NumberResult(
+        show="number", value=74, unit="tasks", was=70, note="6 p1",
+        as_of="20261226T044112+00:00",
+    )
+    LiveCache(store, "kai-cto").good(item_id, read_source(item), result, utc_now())
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({}, 200),
+        ({"Origin": "own", "Sec-Fetch-Site": "same-origin"}, 200),
+        ({"Origin": "http://evil.invalid"}, 403),
+        ({"Origin": "null"}, 403),
+        ({"Sec-Fetch-Site": "cross-site"}, 403),
+    ],
+)
+def test_a_foreign_page_cannot_open_the_event_stream(tmp_path: Path, headers, status) -> None:
+    srv, t, port, _pid, _root, _home = _start(tmp_path)
+    try:
+        base = f"http://127.0.0.1:{port}"
+        sent = {k: base if v == "own" else v for k, v in headers.items()}
+        request = urllib.request.Request(f"{base}/api/events", headers=sent)
+        try:
+            with urllib.request.urlopen(request, timeout=5) as resp:
+                got = resp.status
+                assert resp.readline() == b": connected\n"
+        except urllib.error.HTTPError as exc:
+            got = exc.code
+        assert got == status
+        assert srv.watcher.subscriber_count() == (1 if status == 200 else 0)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
+# ── Spec 126, 5.4: the operator reads a script and gives or withdraws its access ──────────
+
+_NEEDS = {"network": ["api.example.com"], "secrets": [], "read": ["notes"]}
+_BODY = "print('{\"show\": \"number\", \"value\": 1}')\n"
+
+
+@pytest.fixture
+def asking(room, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A room with one script sticker. The sandbox is a stand-in: these tests are about the grant."""
+    monkeypatch.setenv("CONCLAVE_ROOM_HOME", str(tmp_path / "room"))
+    monkeypatch.setattr(runner, "run_sandboxed", lambda *a, **k: '{"show": "number", "value": 1}')
+    (room.root / "notes").mkdir()
+    script = room.store.boards_dir / "scripts" / "kai-cto" / "ci.py"
+    script.parent.mkdir(parents=True)
+    script.write_text(_BODY, encoding="utf-8")
+    book = tmp_path / "room" / "grants.json"
+
+    def hang(needs=None, *, store=room.store, key="kai-cto", **fields) -> str:
+        ts = format_iso(utc_now())
+        source = {"type": "script", "file": "kai-cto/ci.py", "needs": _NEEDS if needs is None else needs}
+        item = BoardItem(id="", scope="permanent", kind="card", title="CI", source=source,
+                         created_at=ts, updated_at=ts, **fields)
+        return store.pin_item(key, item, by=fields.get("by"), max_permanent=99)[0].id
+
+    item = hang()
+    url = f"{room.board}/items/{item}"
+
+    def sha() -> str:
+        return hashlib.sha256(script.read_bytes()).hexdigest()
+
+    def allow(needs=_NEEDS, digest: str | None = None, path: str = url):
+        return room.call("POST", f"{path}/grant", {"sha256": digest or sha(), "needs": needs})
+
+    def view(board: str = room.board, item_id: str = item) -> dict:
+        assert room.srv.refresher.wait_idle(5)
+        return room.call("GET", board)[1]["live"][item_id]
+
+    def withdraw(file: str = "kai-cto/ci.py"):
+        return room.call("DELETE", f"{url}/grant", {"file": file})
+
+    return SimpleNamespace(**vars(room), script=script, book=book, item=item, url=url, hang=hang,
+                           sha=sha, allow=allow, view=view, withdraw=withdraw)
+
+
+def test_source_shows_what_the_script_asks_and_where_its_paths_lead(asking) -> None:
+    code, got = asking.call("GET", f"{asking.url}/source")
+    assert code == 200
+    assert (got["text"], got["sha256"], got["needs"]) == (_BODY, asking.sha(), _NEEDS)
+    assert (got["granted"], got["had_grant"], got["changed"], got["before"]) == (False, False, None, None)
+    assert (got["file"], got["advisor"]) == ("kai-cto/ci.py", "kai-cto")
+    assert got["reads"] == [{"said": "notes", "leads": str((asking.root / "notes").resolve())}]
+    assert not asking.book.exists()
+
+
+def test_a_grant_needs_the_token_the_origin_and_our_own_page(asking) -> None:
+    body = {"sha256": asking.sha(), "needs": _NEEDS}
+    grant = f"{asking.base}{asking.url}/grant"
+    assert _req(grant, method="POST", headers={"Origin": asking.base}, data=body)[0] == 403
+    assert _req(grant, method="POST", headers={"X-Conclave-CSRF": asking.srv.csrf_token}, data=body)[0] == 403
+    foreign = {**asking.auth, "Origin": "http://evil.example.com"}
+    assert _req(grant, method="POST", headers=foreign, data=body)[0] == 403
+    assert _req(grant, method="DELETE", headers={"Origin": asking.base})[0] == 403
+    source = f"{asking.base}{asking.url}/source"
+    assert _req(source, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
+    assert _req(source, headers={"Origin": "http://evil.example.com"})[0] == 403
+    assert not asking.book.exists()
+
+
+def test_a_stale_hash_or_other_needs_are_refused_and_nothing_is_stored(asking) -> None:
+    for needs, digest in (
+        (_NEEDS, "0" * 64),
+        ({**_NEEDS, "network": []}, None),
+        ({**_NEEDS, "secrets": ["API_TOKEN"]}, None),
+    ):
+        code, got = asking.allow(needs, digest)
+        assert (code, got["error"]["code"]) == (409, "source_changed")
+    seen = asking.sha()
+    asking.script.write_text(_BODY + "# more\n", encoding="utf-8")
+    assert asking.allow(digest=seen)[0] == 409
+    assert not asking.book.exists()
+
+
+def test_a_grant_keeps_the_bytes_just_read_and_runs_the_sticker(asking) -> None:
+    code, got = asking.allow()
+    assert (code, got) == (200, {"granted": True})
+    [kept] = json.loads(asking.book.read_text(encoding="utf-8"))["grants"]
+    assert (kept["text"], kept["sha256"], kept["needs"], kept["file"], kept["project_id"]) == (
+        _BODY, asking.sha(), _NEEDS, "kai-cto/ci.py", asking.pid)
+    assert asking.view()["status"] == "ok"
+    assert asking.call("GET", f"{asking.url}/source")[1]["granted"] is True
+
+
+def test_withdrawal_blocks_every_sticker_of_the_script_at_once(asking) -> None:
+    shared = ProjectBoardStore(asking.root, asking.pid)
+    twin = asking.hang(store=shared, key=asking.pid, by="kai-cto")
+    assert asking.allow()[0] == 200
+    assert asking.view()["status"] == "ok"
+    assert asking.view(asking.shared, twin)["status"] == "ok"
+    asking.srv.refresher.stop()  # no worker: what follows is what the request itself did
+    assert asking.withdraw() == (200, {"granted": False})
+    for board, item in ((asking.board, asking.item), (asking.shared, twin)):
+        live = asking.call("GET", board)[1]["live"][item]
+        assert (live["status"], live["reason"]["code"]) == ("blocked", "needs_grant")
+    assert json.loads(asking.book.read_text(encoding="utf-8"))["grants"] == []
+
+
+def test_a_sticker_of_the_shared_board_can_be_granted(asking) -> None:
+    shared = ProjectBoardStore(asking.root, asking.pid)
+    twin = asking.hang(store=shared, key=asking.pid, by="kai-cto")
+    assert asking.allow(path=f"{asking.shared}/items/{twin}")[0] == 200
+    assert asking.view(asking.shared, twin)["status"] == "ok"
+
+
+def test_changes_are_told_against_the_last_grant_and_against_what_was_shown(asking) -> None:
+    asking.allow()
+    asking.script.write_text(_BODY + "# added\n", encoding="utf-8")
+    got = asking.call("GET", f"{asking.url}/source")[1]
+    assert (got["granted"], got["had_grant"], got["compared"]) == (False, True, "grant")
+    assert "+# added" in got["changed"] and got["before"] == _NEEDS
+    seen = got["sha256"]
+    asking.script.write_text(_BODY + "# other\n", encoding="utf-8")
+    got = asking.call("GET", f"{asking.url}/source?since={seen}")[1]
+    assert got["compared"] == "shown"
+    assert "-# added" in got["changed"] and "+# other" in got["changed"]
+    # A change of line ends alone is a change too.
+    asking.script.write_bytes(_BODY.replace("\n", "\r\n").encode())
+    assert "\r" in asking.call("GET", f"{asking.url}/source")[1]["changed"]
+
+
+@pytest.mark.parametrize("linked", ["file", "folder"])
+def test_a_linked_script_is_not_found(asking, tmp_path: Path, linked: str) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "ci.py").write_text(_BODY, encoding="utf-8")
+    asking.script.unlink()
+    if linked == "file":
+        asking.script.symlink_to(elsewhere / "ci.py")
+    else:
+        asking.script.parent.rmdir()
+        asking.script.parent.symlink_to(elsewhere)
+    assert asking.call("GET", f"{asking.url}/source")[0] == 404
+    assert asking.call("POST", f"{asking.url}/grant", {"sha256": "0" * 64, "needs": _NEEDS})[0] == 404
+    assert not asking.book.exists()
+
+
+def test_what_may_not_be_granted_is_refused_with_its_own_code(asking, monkeypatch) -> None:
+    def refused(item_id: str, needs=_NEEDS) -> str:
+        code, got = asking.allow(needs, path=f"{asking.board}/items/{item_id}")
+        assert code == 400, got
+        return got["error"]["code"]
+
+    assert refused(asking.hang({}), {}) == "no_needs"
+    assert refused(asking.hang({"network": ["localhost"]}), {"network": ["localhost"]}) == "bad_needs"
+    assert refused(asking.hang({"read": ["../out"]}), {"read": ["../out"]}) == "bad_needs"
+    builtin = _data_sticker(asking.root, monkeypatch)
+    assert refused(builtin) == "builtin"
+    assert asking.call("GET", f"{asking.board}/items/{builtin}/source") == (
+        200, {"builtin": "fake", "about": "fake"})
+    theirs = asking.hang()
+    board = asking.store.durable_path("kai-cto")
+    saved = json.loads(board.read_text(encoding="utf-8"))
+    next(it for it in saved["items"] if it["id"] == theirs)["by"] = "sage-cto"
+    board.write_text(json.dumps(saved), encoding="utf-8")
+    assert refused(theirs) == "bad_source"
+    asking.script.write_bytes(b"print(1) # \xff\n")
+    assert refused(asking.item) == "not_text"
+    assert asking.call("GET", f"{asking.url}/source")[1]["error"]["code"] == "not_text"
+    assert asking.call("GET", f"{asking.board}/items/itm_none/source")[0] == 404
+    assert asking.call("GET", f"/api/projects/nope/boards/kai-cto/items/{asking.item}/source")[0] == 404
+    code, got = asking.call("POST", f"{asking.url}/grant", {"sha256": 1, "needs": _NEEDS})
+    assert (code, got["error"]["code"]) == (400, "invalid")
+    assert not asking.book.exists()
+
+
+@pytest.mark.parametrize(("name", "body", "said"), [
+    ("ci.py", b"# coding: latin-1\nprint(1)\n", "coding"),
+    ("ci.sh", b"echo 1\r\n", "LF line ends"),
+])
+def test_what_would_not_run_as_shown_is_neither_shown_nor_granted(asking, name, body, said) -> None:
+    (asking.script.parent / name).write_bytes(body)
+    board = asking.store.durable_path("kai-cto")
+    saved = json.loads(board.read_text(encoding="utf-8"))
+    next(it for it in saved["items"] if it["id"] == asking.item)["source"]["file"] = f"kai-cto/{name}"
+    board.write_text(json.dumps(saved), encoding="utf-8")
+    digest = hashlib.sha256(body).hexdigest()
+    for code, got in (asking.call("GET", f"{asking.url}/source"), asking.allow(digest=digest)):
+        assert (code, got["error"]["code"]) == (400, "not_as_shown"), got
+        assert said in got["error"]["detail"]
+    assert not asking.book.exists()
+
+
+def _runs_another_file(asking, name: str = "other.py") -> None:
+    (asking.script.parent / name).write_text(_BODY, encoding="utf-8")
+    board = asking.store.durable_path("kai-cto")
+    saved = json.loads(board.read_text(encoding="utf-8"))
+    next(it for it in saved["items"] if it["id"] == asking.item)["source"]["file"] = f"kai-cto/{name}"
+    board.write_text(json.dumps(saved), encoding="utf-8")
+
+
+def test_a_withdrawal_names_the_file_that_was_shown(asking) -> None:
+    assert asking.allow()[0] == 200
+    _runs_another_file(asking)
+    assert asking.allow()[0] == 200  # the other file has a grant too
+    code, got = asking.withdraw("kai-cto/ci.py")
+    assert (code, got["error"]["code"]) == (409, "source_changed")
+    kept = json.loads(asking.book.read_text(encoding="utf-8"))["grants"]
+    assert sorted(g["file"] for g in kept) == ["kai-cto/ci.py", "kai-cto/other.py"]
+    assert asking.withdraw("kai-cto/other.py") == (200, {"granted": False})
+    [left] = json.loads(asking.book.read_text(encoding="utf-8"))["grants"]
+    assert left["file"] == "kai-cto/ci.py"
+
+
+def test_a_withdrawal_that_names_no_file_withdraws_nothing(asking) -> None:
+    assert asking.allow()[0] == 200
+    for body in (None, {}, {"file": 1}):
+        code, got = asking.call("DELETE", f"{asking.url}/grant", body)
+        assert code == 400, got
+    assert len(json.loads(asking.book.read_text(encoding="utf-8"))["grants"]) == 1
+
+
+def test_a_damaged_book_is_said_and_left_alone(asking) -> None:
+    asking.book.parent.mkdir(parents=True, exist_ok=True)
+    asking.book.write_text("{broken", encoding="utf-8")
+    for code, got in (asking.allow(), asking.withdraw()):
+        assert (code, got["error"]["code"]) == (500, "grants_damaged")
+    assert asking.book.read_text(encoding="utf-8") == "{broken"
+
+
+def test_a_missing_sandbox_comes_with_the_command_that_installs_it(asking, monkeypatch) -> None:
+    def missing(*a, **k):
+        raise sandbox.RunRefused("sandbox_missing", "srt is not on PATH")
+
+    monkeypatch.setattr(runner, "run_sandboxed", missing)
+    asking.allow()
+    reason = asking.view()["reason"]
+    assert reason["code"] == "sandbox_missing"
+    assert reason["install"] == f"npm i -g @anthropic-ai/sandbox-runtime@{sandbox.SRT_VERSION}"
+
+
+def test_the_result_of_a_run_that_outlives_its_grant_is_dropped(asking, monkeypatch) -> None:
+    started, release = threading.Event(), threading.Event()
+
+    def slow(*a, **k):
+        started.set()
+        assert release.wait(5)
+        return '{"show": "number", "value": 1}'
+
+    monkeypatch.setattr(runner, "run_sandboxed", slow)
+    asking.allow()
+    assert started.wait(5)
+    assert asking.withdraw()[0] == 200
+    release.set()
+    live = asking.view()
+    assert (live["status"], live["result"], live["reason"]["code"]) == ("blocked", None, "needs_grant")
+
+
+def test_a_read_path_through_a_link_cannot_be_granted(asking) -> None:
+    seen = {**_NEEDS, "read": ["seen"]}
+    (asking.root / "seen").symlink_to(asking.root / "notes")
+    url = f"{asking.board}/items/{asking.hang(seen)}"
+    for code, got in (asking.call("GET", f"{url}/source"), asking.allow(seen, path=url)):
+        assert (code, got["error"]["code"]) == (400, "bad_needs")
+        assert str((asking.root / "notes").resolve()) in got["error"]["detail"]
+    assert not asking.book.exists()
+
+
+@pytest.mark.parametrize(("broken", "code"), [
+    ("gone", "not_found"), ("linked", "not_found"), ("bytes", "not_text"),
+    ("no_needs", "no_needs"), ("bad_needs", "bad_needs"), ("bad_source", "bad_source"),
+])
+def test_a_grant_can_be_withdrawn_when_the_script_cannot_be_shown(
+    asking, tmp_path: Path, broken: str, code: str
+) -> None:
+    assert asking.allow()[0] == 200
+    asking.view()
+    board = asking.store.durable_path("kai-cto")
+    saved = json.loads(board.read_text(encoding="utf-8"))
+    source = next(it for it in saved["items"] if it["id"] == asking.item)["source"]
+    if broken == "gone":
+        asking.script.unlink()
+    elif broken == "linked":
+        asking.script.rename(tmp_path / "moved.py")
+        asking.script.symlink_to(tmp_path / "moved.py")
+    elif broken == "bytes":
+        asking.script.write_bytes(b"print(1) # \xff\n")
+    elif broken == "no_needs":
+        source["needs"] = {}
+    elif broken == "bad_needs":
+        source["needs"] = {"network": ["localhost"]}
+    else:
+        source["every"] = "never"
+    board.write_text(json.dumps(saved), encoding="utf-8")
+    status, got = asking.call("GET", f"{asking.url}/source")
+    assert status == 200, got
+    assert (got["file"], got["had_grant"], got["unshown"]["code"]) == ("kai-cto/ci.py", True, code)
+    assert "text" not in got and "sha256" not in got
+    assert asking.withdraw() == (200, {"granted": False})
+    assert json.loads(asking.book.read_text(encoding="utf-8"))["grants"] == []
+    assert asking.call("GET", f"{asking.url}/source")[0] != 200  # and with no grant, as before
+
+
+def test_a_script_that_asks_for_nothing_has_nothing_to_show_for_a_grant(asking) -> None:
+    status, got = asking.call("GET", f"{asking.board}/items/{asking.hang({})}/source")
+    assert (status, got["error"]["code"]) == (400, "no_needs")

@@ -254,6 +254,55 @@ Explicitly an internal operator/debugging instrument, **not** a product-facing S
 
 ---
 
+### Corkboard Room (outside the numbered modules)
+
+The boards and the local page that shows them. What the operator can do with it →
+[`functionality.md`](functionality.md) §10.
+
+| Part | Where (under `engine/scripts/` unless noted) | What it owns |
+|------|------|------|
+| Storage | `enginelib/board/` | Boards, items, comments, layout; no printing, argument parsing or HTTP |
+| Data sticker shapes | `enginelib/board/live.py` | Sources, results, intervals, staleness, the text an agent reads |
+| Result cache | `enginelib/board/live_cache.py` | Last result, history and failures per item, in `.runtime/live/` |
+| Built-ins | `engine/live/builtins.py`, `suggest.py` | The nine built-in sources and a starter set per role |
+| One run | `engine/live/runner.py` | Choose, execute, check for secrets, store |
+| Sandbox | `engine/live/sandbox.py` | Finding and starting `srt`; the only way an agent's script is run |
+| Sandbox check | `engine/live/sandbox_probe.py` | The throwaway project, the script that tries the sandbox, and the judging |
+| Refresher | `engine/room_server/refresher.py` | What is due, two workers, push to the open page |
+| Commands | `engine/cmd/board.py`, `board_data.py` | `engine board …` and `engine board data …` |
+| Page | `web/`, built into `engine/assets/room_ui/` | The React page; results are drawn as plain text |
+
+One server serves several projects, so a source takes its roots from the board it hangs on and
+never from the process's own project; a code folder nobody recorded is unknown, not guessed. The refresher holds no lock across a run, a broadcast or a
+cache call.
+
+The sandbox is `@anthropic-ai/sandbox-runtime` (`srt`), an optional install pinned to one version.
+`run_sandboxed` refuses unless a probe has shown, once in this process, that a script cannot read,
+write or reach what it must not; a property that could not be tried refuses as one that failed
+does, and there is no unprotected run. A script sees nothing of home and temporary folders except
+what it is given, and never `.env*`, `*.pem`, `*.key`, `.git/config` or Claude settings inside
+that, in any spelling. What lies outside those folders (`/etc`, `/opt`, `/srv`) stays readable.
+
+- **What runs outside the sandbox** (`srt`, the interpreter asked for its own path) is looked up
+  in the absolute entries of `PATH` that lie outside what the script reads and outside the
+  project's folders (`avoid`), from a neutral folder. A link leading into them is refused.
+- **The script** is refused if it or its folder is a link, so that it is the file its path names.
+- **The interpreter** is asked once for its real file and libraries, so a version manager's shim
+  works and nothing wider than those and the `lib` folder of its installation is opened.
+- **The check** counts only a refusal as protection; a try that broke is `not checked`.
+- **A start that failed** before the script began is repeated, inside the one time limit.
+- **The end of a run:** the whole process group is killed; the engine kills live runs when it
+  exits, and a time limit inside the run holds if the engine is killed outright.
+
+macOS has its own start. There `srt`'s profile lets a script read the environment of other
+processes and ask the keychain services, and has no setting against either, so
+`engine/live/srt_macos.mjs` does what the `srt` command does with the installed package and adds
+three deny rules to the profile: reading process arguments by `sysctl`, process information of
+others, and the look-up of the keychain services. Anything unexpected in what `srt` built refuses
+the run. The first two hold only between process groups, and every run has its own.
+
+---
+
 ## Build-order graph
 
 The build order from R2 — four parallel chains that converge at C-009:

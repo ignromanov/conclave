@@ -1,9 +1,9 @@
 // A real "engine room serve", two throwaway projects, the installed Chrome.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
@@ -13,6 +13,9 @@ const home = mkdtempSync(join(tmpdir(), 'room-e2e-'));
 const env = { ...process.env, PYTHONPATH: scripts, CONCLAVE_ROOM_HOME: join(home, 'room'), CONCLAVE_AI_ROOT: join(home, 'alpha', '.conclave'), CLAUDE_PROJECT_DIR: join(home, 'alpha') };
 delete env.ADVISOR_NAME;
 env.CLAUDE_CODE_SESSION_ID = 'e2e';
+// Invented: the script sticker is given it once allowed, and never prints it.
+env.EXAMPLE_TOKEN = 'invented-value-for-e2e';
+const sandbox = (env.PATH ?? '').split(delimiter).some((folder) => existsSync(join(folder, 'srt')));
 const python = (...args) => execFileSync('python3', args, { env, cwd: home, encoding: 'utf8' });
 const step = (name) => console.log('ok  ' + name);
 
@@ -180,27 +183,9 @@ try {
 
   await page.goBack();
   await kai(alpha).waitFor();
-  const ask = page.locator('.ask', { hasText: 'Ship on Friday?' });
-  assert.equal(await ask.count(), 1);
-  assert.match(await page.title(), /^\(1\) /);
-  await ask.click();
-  await page.locator('.live .say', { hasText: 'Ship on Friday?' }).waitFor();
-  await page.keyboard.press('Escape');
-  await kai(alpha).waitFor();
-  step('whoever waits for the operator is named on the wall, one click away');
-
-  await kai(alpha).click();
-  await plan.getByRole('button').click();
-  await page.locator('dialog .thread textarea, dialog textarea').last().fill('Yes, Friday');
-  await page.keyboard.press('Enter');
-  await page.locator('.live .sign .tag', { hasText: 'ANSWERED' }).waitFor({ timeout: 5000 });
-  await page.keyboard.press('Escape');
-  await page.locator('dialog').waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
-  await kai(alpha).waitFor();
-  assert.equal(await page.locator('.ask').count(), 0);
+  assert.equal(await page.locator('.error').count(), 0);
   assert.doesNotMatch(await page.title(), /^\(/);
-  step('an answer on the board takes the advisor off the waiting list');
+  step('a waiting advisor is a pose: nothing on the wall asks the operator for anything');
   await kai(beta).click();
   await page.locator('.live', { hasText: 'Beta is on schedule' }).waitFor();
   const tab = (name) => page.locator('.boards').getByRole('button', { name, exact: true });
@@ -225,11 +210,14 @@ try {
   await kai(alpha).waitFor();
   step('one bar leads from a board of one project to another; old stand-up links still open');
 
-  // Only somebody with a live session is shown at work.
-  python('-c', 'import sys; from enginelib.board.registry import RoomRegistry; RoomRegistry().record_session(sys.argv[1], "sage-cto", "e2e", auto_state="idle")', alpha.pid);
+  // Only somebody with a live session is shown at work. Its session has begun and does nothing yet: a state the
+  // engine does not know, "idle" among them, counts as working.
+  python('-c', 'import sys; from enginelib.board.registry import RoomRegistry; RoomRegistry().record_session(sys.argv[1], "sage-cto", "e2e", auto_state="starting")', alpha.pid);
   await page.locator('main [data-project="' + alpha.pid + '"]').click();
   const sage = page.locator('.live [data-actor="sage-cto"]'), stage = page.locator('.live.stage');
   await sage.locator('svg [data-do=wave]').waitFor();
+  // The drawing is there before the room has heard of the session.
+  await page.locator('.live .mate:not(.quiet)[data-actor="sage-cto"]').waitFor({ timeout: 5000 });
   const plays = (part) => sage.locator('[data-do=' + part + ']').evaluate((el) => getComputedStyle(el).animationName);
   assert.equal(await plays('blink'), 'none');
   python('-m', 'engine', 'board', 'state', 'working', '--advisor', 'sage-cto');
@@ -248,7 +236,87 @@ try {
   python('-m', 'engine', 'board', 'state', 'waiting', '--advisor', 'sage-cto', '--speech', 'Which one?');
   await called;
   await page.waitForFunction(() => !document.querySelector('.calls, .changed'), null, { timeout: 5000 });
-  step('a figure at work moves the parts it names; a question plays once; Motion turns it all off');
+  step('a figure at work moves the parts it names; a new wait plays once; Motion turns it all off');
+  await page.keyboard.press('Escape');
+  await kai(alpha).waitFor();
+  await page.locator('main [data-open="' + beta.pid + '/sage-cto"]').click();
+  const sticker = (title) => page.locator('.live .item', { has: page.getByText(title, { exact: true }) });
+  const queued = sticker('Queue').locator('.lf-hero b');
+  await queued.filter({ hasText: /^3$/ }).waitFor({ timeout: 10000 });
+  await sticker('Specs').locator('.lf-table', { hasText: 'approved' }).waitFor({ timeout: 10000 });
+  step('data stickers show what the server read');
+  // The interval is 15 minutes, so only the button can bring the new value this soon.
+  const snapshot = join(beta.root, 'agent-memory', 'gh-cache', 'sage-cto.md');
+  writeFileSync(snapshot, readFileSync(snapshot, 'utf8').replace(/\[\{.*\}\]/, JSON.stringify([1, 2, 3, 4, 5].map((number) => ({ number, title: 'Issue ' + number, labels: [] })))));
+  await page.evaluate(() => { window.notReloaded = true; });
+  await sticker('Queue').getByRole('button').click();
+  await page.locator('dialog .lf-refresh').click();
+  await page.locator('dialog .lf-hero b', { hasText: /^5$/ }).waitFor({ timeout: 10000 });
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.equal(await queued.textContent(), '5');
+  assert.equal(await page.evaluate(() => window.notReloaded), true);
+  assert.equal(dirty(beta), '');
+  step('Refresh brings the new value without a reload, and the boards stay clean in git');
+
+  const drafts = sticker('Drafts'), access = page.locator('dialog.access'), book = join(home, 'room', 'grants.json');
+  const review = drafts.getByRole('button', { name: 'Review access' });
+  await drafts.locator('.lf-state', { hasText: 'needs access' }).waitFor({ timeout: 10000 });
+  await review.click();
+  await access.locator('.code', { hasText: 'CONCLAVE_DATA' }).waitFor();
+  for (const said of ['api.example.com', 'EXAMPLE_TOKEN', 'ops/specs', 'can send what it reads']) assert.match(await access.textContent(), new RegExp(said));
+  assert.equal(await page.evaluate(() => document.activeElement.matches('dialog.access')), true);
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => !!document.activeElement.closest('dialog.access') || document.activeElement === document.body), true, 'the focus left the dialog');
+  }
+  await page.keyboard.press('Escape');
+  await access.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Review access');
+  assert.equal(existsSync(book), false);
+  step('a script asks on its sticker; reading it gives nothing, and the focus comes back');
+
+  // Without the sandbox tool the grant is kept and the sticker says why it still does not run.
+  const ran = sandbox ? drafts.locator('.lf-hero b', { hasText: /^2$/ }) : drafts.locator('.lf-state', { hasText: 'no sandbox here' });
+  await review.click();
+  await access.getByRole('button', { name: 'Allow this access' }).click();
+  await access.waitFor({ state: 'detached' });
+  await ran.waitFor({ timeout: 30000 });
+  assert.equal(await page.locator('dialog').count(), 0);
+  step(sandbox ? 'allowed, the script runs in the sandbox' : 'allowed, but there is no sandbox tool on PATH');
+
+  await drafts.getByRole('button', { name: /^Open/ }).click();
+  await page.locator('dialog .lf-access').click();
+  await access.getByRole('button', { name: 'Withdraw access' }).click();
+  await access.waitFor({ state: 'detached' });
+  await drafts.locator('.lf-state', { hasText: 'needs access' }).waitFor({ timeout: 2000 });
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  step('withdrawn from the opened sticker, it is blocked at once');
+
+  await review.click();
+  await access.getByRole('button', { name: 'Allow this access' }).click();
+  // The value of the earlier run is still on the sticker, so it says nothing: wait for the grant itself.
+  await access.waitFor({ state: 'detached' });
+  await drafts.locator('.lf-state', { hasText: 'needs access' }).waitFor({ state: 'detached', timeout: 30000 });
+  await ran.waitFor({ timeout: 30000 });
+  appendFileSync(join(beta.root, 'agent-memory', 'advisors', 'boards', 'scripts', 'sage-cto', 'drafts.py'), '# one more line \u200b\n');
+  await drafts.getByRole('button', { name: /^Open/ }).click();
+  await page.locator('dialog .lf-refresh').click();
+  await page.locator('dialog .lf-ask').click();
+  await access.locator('.code .add', { hasText: 'one more line' }).waitFor();
+  assert.match(await access.textContent(), /hidden characters/);
+  assert.equal(await access.locator('.code mark').first().textContent(), 'U+200B');
+  await page.setViewportSize({ width: 390, height: 800 });
+  assert.ok(await access.evaluate((el) => el.scrollWidth <= el.clientWidth), 'the dialog scrolls sideways on a phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.keyboard.press('Escape');
+  await access.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('dialog').count(), 1);
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  step('one changed line takes the access back, and the dialog shows the line');
   await page.keyboard.press('Escape');
   await kai(alpha).waitFor();
 
@@ -278,7 +346,12 @@ try {
   step('a restarted server is explained, and the typed text is kept');
 } finally {
   await browser?.close();
-  server?.removeAllListeners('exit');
-  server?.kill('SIGINT');
+  // A server still running may write into the folder that is being removed.
+  if (server && server.exitCode === null && server.signalCode === null) {
+    server.removeAllListeners('exit');
+    const gone = new Promise((done) => server.on('exit', done));
+    server.kill('SIGINT');
+    await gone;
+  }
   rmSync(home, { recursive: true, force: true });
 }
