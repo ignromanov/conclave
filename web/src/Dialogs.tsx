@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CSSProperties, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
+import type { ComponentProps, CSSProperties, FormEvent, KeyboardEvent, PointerEvent, ReactNode, Ref } from 'react';
 import { AccessSheet } from './Access';
 import { asProblem, call } from './api';
 import { Content } from './Board';
+import { titleOf } from './builtins';
 import { LiveOpen, moment, ProblemText } from './Live';
 import { findOwner, inkOf, markRead, nameOf, useWorld } from './room';
 import type { Dialog, Owner, World } from './room';
@@ -42,25 +43,40 @@ export function Sheet({ label, tone = '', from, typing, leave, onClose, children
   };
   return <dialog ref={ref} tabIndex={-1} className={tone} aria-label={label} onClose={onClose} onCancel={(e) => { e.preventDefault(); close(); }} onPointerDown={beside}>
     {children(close)}
-    <button className="shut" type="button" aria-label={t('close')} onClick={close}>×</button>
+    {/* Last to reach by Tab, drawn first: it stays in the corner while a long sheet scrolls under it. */}
+    <div className="corner"><button className="shut" type="button" aria-label={t('close')} onClick={close}>×</button></div>
   </dialog>;
 }
 
 const inWords = (e: KeyboardEvent) => e.key === 'Enter' && !e.nativeEvent.isComposing;
 
+/** A field as tall as its text. Where CSS cannot do that, the height follows every change. */
+function Area({ box, ...rest }: ComponentProps<'textarea'> & { box?: Ref<HTMLTextAreaElement> }) {
+  const own = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const el = own.current;
+    if (!el || globalThis.CSS?.supports?.('field-sizing', 'content')) return;
+    el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px';
+  }, [rest.value]);
+  return <textarea {...rest} ref={(el) => { own.current = el; if (typeof box === 'function') box(el); else if (box) (box as { current: typeof el }).current = el; }} />;
+}
+
+/** Comments typed and not sent yet, by note: closing the sheet must not cost them. */
+const unsent = new Map<string, string>();
 /** One comment being written. Enter sends it, Shift and Enter starts a new line. */
-function Reply({ start = '', label, submit, focus, send, children }: { start?: string; label: string; submit: string; focus?: boolean; send(text: string): Promise<unknown>; children?: ReactNode }) {
-  const { t } = useWorld(), [text, setText] = useState(start), [busy, setBusy] = useState(false), [problem, setProblem] = useState<Problem | null>(null);
+function Reply({ start = '', keep, label, submit, focus, send, children }: { start?: string; keep?: string; label: string; submit: string; focus?: boolean; send(text: string): Promise<unknown>; children?: ReactNode }) {
+  const { t } = useWorld(), [text, setText] = useState((keep && unsent.get(keep)) || start), [busy, setBusy] = useState(false), [problem, setProblem] = useState<Problem | null>(null);
+  const type = (next: string) => { setText(next); if (keep) { if (next) unsent.set(keep, next); else unsent.delete(keep); } };
   const go = async (e?: FormEvent) => {
     e?.preventDefault();
     if (!text.trim() || busy) return;
     setBusy(true); setProblem(null);
-    try { await send(text.trim()); setText(''); } catch (error) { setProblem(asProblem(error)); }
+    try { await send(text.trim()); type(''); } catch (error) { setProblem(asProblem(error)); }
     setBusy(false);
   };
   const left = COMMENT_MAX - text.length;
   return <form className="reply" onSubmit={go}>
-    <textarea rows={1} autoFocus={focus} maxLength={COMMENT_MAX} aria-label={label} placeholder={label} value={text} onChange={(e) => setText(e.target.value)}
+    <Area rows={1} autoFocus={focus} maxLength={COMMENT_MAX} aria-label={label} placeholder={label} value={text} onChange={(e) => type(e.target.value)}
       onKeyDown={(e) => { if (inWords(e) && !e.shiftKey) { e.preventDefault(); go(); } }} />
     <div className="row">{text.trim() && <button className="btn" disabled={busy}>{submit}</button>}{children}{left < 60 && <span className="dim">{t('letters.left', { n: left })}</span>}</div>
     {problem && <ProblemText problem={problem} />}
@@ -72,9 +88,10 @@ function Fields({ title, body, focus, onTitle, onBody, onLeave, onDone }: { titl
   const { t } = useWorld(), text = useRef<HTMLTextAreaElement>(null);
   const done = (e: KeyboardEvent) => { if (inWords(e) && (e.metaKey || e.ctrlKey)) { e.preventDefault(); onDone(); } };
   return <div className="fields" onBlur={onLeave}>
-    <input autoFocus={focus} maxLength={TITLE_MAX} aria-label={t('note.title')} placeholder={t('note.title')} value={title} onChange={(e) => onTitle(e.target.value)}
+    {/* A field of several lines, so that a long title is seen whole; it is still one line of text. */}
+    <Area className="head" rows={1} autoFocus={focus} maxLength={TITLE_MAX} aria-label={t('note.title')} placeholder={t('note.title')} value={title} onChange={(e) => onTitle(e.target.value.replace(/\s*\n\s*/g, ' '))}
       onKeyDown={(e) => { done(e); if (inWords(e) && !e.defaultPrevented) { e.preventDefault(); text.current!.focus(); } }} />
-    <textarea ref={text} rows={3} maxLength={TEXT_MAX} aria-label={t('note.text')} placeholder={t('note.ask')} value={body} onChange={(e) => onBody(e.target.value)} onKeyDown={done} />
+    <Area box={text} rows={3} maxLength={TEXT_MAX} aria-label={t('note.text')} placeholder={t('note.ask')} value={body} onChange={(e) => onBody(e.target.value)} onKeyDown={done} />
   </div>;
 }
 
@@ -124,14 +141,17 @@ function About({ comment }: { comment: Comment }) {
 }
 
 function Said({ owner, comment: c, path, attempt }: { owner: Owner; comment: Comment; path: string; attempt(work: Promise<unknown>): Promise<unknown> }) {
-  const world = useWorld(), { t, now, reload } = world, [editing, setEditing] = useState(false);
+  const world = useWorld(), { t, now, reload } = world, [editing, setEditing] = useState(false), [sure, setSure] = useState(false);
   return <li style={{ '--by': inkOf(world, owner.pid, c.by) } as CSSProperties}>
     <b>{nameOf(world, owner.pid, c.by)}</b><span className="dim">{past(t, c.created_at, now)}{c.edited_at && ', ' + t('comment.edited')}</span>
     {editing
       ? <Reply focus start={c.body} label={t('comment')} submit={t('save')} send={async (body) => { await call('PATCH', path, { body }); await reload(); setEditing(false); }}>
         <button className="plain" type="button" onClick={() => setEditing(false)}>{t('cancel')}</button></Reply>
-      : <>{c.author === 'user' && <><button type="button" className="plain" onClick={() => setEditing(true)}>{t('comment.edit')}</button>
-        <button type="button" className="plain" onClick={() => attempt(call('DELETE', path))}>{t('comment.remove')}</button></>}<About comment={c} /><p>{c.body}</p></>}
+      : <>{c.author === 'user' && !sure && <><button type="button" className="plain" onClick={() => setEditing(true)}>{t('comment.edit')}</button>
+        <button type="button" className="plain" onClick={() => setSure(true)}>{t('comment.remove')}</button></>}<About comment={c} /><p>{c.body}</p>
+        {sure && <div className="row" role="group" aria-label={t('comment.sure')}><span>{t('comment.sure')}</span>
+          <button type="button" className="btn" onClick={() => attempt(call('DELETE', path)).then(() => setSure(false))}>{t('comment.remove')}</button>
+          <button type="button" className="btn ghost" autoFocus onClick={() => setSure(false)}>{t('cancel')}</button></div>}</>}
   </li>;
 }
 
@@ -146,18 +166,18 @@ function ItemSheet({ owner, item, from, onClose }: { owner: Owner; item: Item; f
   const react = (emoji: string, on: boolean) => attempt(on ? call('POST', path + '/reactions', { emoji }) : call('DELETE', path + '/reactions/' + encodeURIComponent(emoji)));
   const about = [nameOf(world, owner.pid, item.by), item.hidden_from_peers && t('hidden'), dates(t, item, now)].filter(Boolean).join(', ');
   // The access dialog lies over this one as its sibling: a child would pass its close and cancel on to it.
-  return <><Sheet label={item.title || t('note')} tone={item.kind === 'sticky' ? item.color : ''} from={from} leave={own && !sure ? draft.leave : undefined} onClose={onClose}>{(close) => <>
+  return <><Sheet label={titleOf(t, item) || t('note')} tone={item.kind === 'sticky' ? item.color : ''} from={from} leave={own && !sure ? draft.leave : undefined} onClose={onClose}>{(close) => <>
     <div className="paper">
       <p className="dim" aria-live="polite">{about}{draft.status && ', ' + t('note.' + draft.status)}</p>
       {own ? <><Fields {...draft.text} onTitle={(title) => draft.change({ title })} onBody={(body) => draft.change({ body })} onLeave={draft.save} onDone={close} />
           {item.checklist && <div className="text"><Content item={{ ...item, body: '' }} /></div>}</>
-        : <>{item.title && <h2>{item.title}</h2>}{value ? <LiveOpen owner={owner} item={item} view={value} onAsk={() => setAsking(true)} /> : <div className="text"><Content item={item} /></div>}</>}
+        : <>{item.title && <h2>{titleOf(t, item)}</h2>}{value ? <LiveOpen owner={owner} item={item} view={value} onAsk={() => setAsking(true)} /> : <div className="text"><Content item={item} /></div>}</>}
       {draft.problem && <ProblemText problem={draft.problem} />}
       <Reactions owner={owner} item={item} react={react} />
     </div>
     <div className="talk">
       {item.comments.length > 0 && <ul className="thread">{item.comments.map((c) => <Said key={c.id} owner={owner} comment={c} path={path + '/comments/' + c.id} attempt={attempt} />)}</ul>}
-      <Reply label={t('comment.ask')} submit={t('reply')} send={async (body) => { await call('POST', path + '/comments', { body }); await reload(); }}>
+      <Reply keep={path} label={t('comment.ask')} submit={t('reply')} send={async (body) => { await call('POST', path + '/comments', { body }); await reload(); }}>
         {item.author === 'user' && !sure && <button className="plain end" type="button" onClick={() => setSure(true)}>{t('note.remove')}</button>}
       </Reply>
       {problem && <ProblemText problem={problem} />}
@@ -174,8 +194,9 @@ function ItemSheet({ owner, item, from, onClose }: { owner: Owner; item: Item; f
 /** What was typed into a new note and not pinned yet, by board: a stray press outside must not cost it. */
 const drafts = new Map<string, { title: string; body: string }>();
 function NewSheet({ owner, at, from, onClose }: { owner: Owner; at?: Point; from?: Point; onClose(): void }) {
-  const { t, reload } = useWorld(), [text, setText] = useState(drafts.get(owner.key) ?? { title: '', body: '' }), [busy, setBusy] = useState(false), [problem, setProblem] = useState<Problem | null>(null);
+  const world = useWorld(), { t, reload } = world, [text, setText] = useState(drafts.get(owner.key) ?? { title: '', body: '' }), [busy, setBusy] = useState(false), [problem, setProblem] = useState<Problem | null>(null);
   const change = (part: Partial<typeof text>) => { const next = { ...text, ...part }; drafts.set(owner.key, next); setText(next); };
+  const reader = owner.shared ? t('note.for.team') : t('note.for', { name: nameOf(world, owner.pid, owner.key.slice(owner.pid.length + 1)) });
   const empty = !text.title.trim() && !text.body.trim();
   return <Sheet typing label={t('note.new')} tone="sky" from={from} onClose={onClose}>{(close) => {
     const pin = async () => {
@@ -185,6 +206,7 @@ function NewSheet({ owner, at, from, onClose }: { owner: Owner; at?: Point; from
       setBusy(false);
     };
     return <form className="paper" onSubmit={(e) => { e.preventDefault(); pin(); }}>
+      <p className="dim">{reader}</p>
       <Fields focus {...text} onTitle={(title) => change({ title })} onBody={(body) => change({ body })} onDone={pin} />
       {problem && <ProblemText problem={problem} />}
       <div className="row"><button className="btn" disabled={busy || empty}>{t('note.pin')}</button><span className="dim">{t('note.keys')}</span></div>

@@ -29,7 +29,7 @@ def drawing_height(item: BoardItem, w: float) -> float:
 
 
 #: A card hangs folded: its heading and the start of the text. The room opens the rest on a click.
-#: These follow `Folded` in web/src/Board.tsx.
+#: These follow `Folded` in web/src/Board.tsx. A long text with no title hangs as five lines, no higher than this.
 _TITLE_LINES, _TEXT_LINES, _LIST_TEXT_LINES, _LIST_ROWS, _HEADING = 2, 3, 2, 2, 70
 
 #: Average width of a letter on a card, by the lettering of the board, measured in the browser.

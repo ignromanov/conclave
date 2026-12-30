@@ -7,6 +7,10 @@ const GAP = 28, STEP = 20;
 const cover = (a: Box, b: Box, gap = 0) =>
   Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) + gap) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) + gap);
 
+/** Whether a note of the operator hides, or is hidden by, a real part of something else; a touching corner is no pile. */
+export const piled = (own: Box[], fixed: Box[]) => own.some((a, i) =>
+  [...fixed, ...own.slice(i + 1)].some((b) => cover(a, b) > 0.15 * Math.min(a.w * a.h, b.w * b.h)));
+
 export function tidy(own: Patch[], fixed: Box[], floor: number, width = 1600): Patch[] {
   const busy = [...fixed], moved: Patch[] = [];
   for (const note of own) {

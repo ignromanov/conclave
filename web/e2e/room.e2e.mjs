@@ -115,12 +115,12 @@ try {
 
   const scene = await page.locator('.live .scene').boundingBox(), at = (x, y) => [scene.x + x * scene.width / 1600, scene.y + y * scene.width / 1600];
   await page.mouse.dblclick(...at(1000, 640));
-  await page.locator('dialog .fields input').fill('Look <b>here</b>');
+  await page.locator('dialog .fields .head').fill('Look <b>here</b>');
   await page.mouse.click(5, 5);
   await page.locator('dialog').waitFor({ state: 'detached' });
   await page.mouse.dblclick(...at(1000, 640));
-  assert.equal(await page.locator('dialog .fields input').inputValue(), 'Look <b>here</b>');
-  await page.locator('dialog textarea').fill('A longer story');
+  assert.equal(await page.locator('dialog .fields .head').inputValue(), 'Look <b>here</b>');
+  await page.locator('dialog .head+textarea').fill('A longer story');
   await page.keyboard.press('Control+Enter');
   const mine = page.locator('.live [data-move]');
   await mine.waitFor();
@@ -156,7 +156,7 @@ try {
   step('a note of the advisor stays where it hangs');
 
   await mine.getByRole('button').click();
-  await page.locator('dialog .fields textarea').fill('Changed');
+  await page.locator('dialog .head+textarea').fill('Changed');
   await page.keyboard.press('Escape');
   await page.locator('dialog').waitFor({ state: 'detached' });
   await settles('the edit was not saved', (b) => b.items.find((it) => it.id === id).body === 'Changed');
@@ -339,10 +339,10 @@ try {
   await start(port);
   await page.locator('.lost').waitFor({ state: 'detached', timeout: 20000 });
   await page.getByRole('button', { name: 'New note' }).click();
-  await page.locator('dialog .fields textarea').fill('After the restart');
+  await page.locator('dialog .head+textarea').fill('After the restart');
   await page.getByRole('button', { name: 'Pin to board' }).click();
   await page.locator('dialog .problem', { hasText: 'Reload the page' }).waitFor();
-  assert.equal(await page.locator('dialog .fields textarea').inputValue(), 'After the restart');
+  assert.equal(await page.locator('dialog .head+textarea').inputValue(), 'After the restart');
   step('a restarted server is explained, and the typed text is kept');
 } finally {
   await browser?.close();

@@ -258,8 +258,10 @@ export function LiveOpen({ owner, item, view, onAsk }: { owner: Owner; item: Ite
         {view.reason?.install && <small>{t('live.install')} <code>{view.reason.install}</code></small>}</dd></>}
     </dl>
     {/* One button in both looks, so that the focus stays on it when the sticker starts to run. */}
-    {onAsk && asks && <button className={waits ? 'btn lf-ask' : 'plain lf-access'} type="button" onClick={onAsk}>{t(waits ? 'access.review' : 'access.its')}</button>}
-    <button className="btn ghost lf-refresh" type="button" disabled={waiting} onClick={refresh}>{t(waiting ? 'live.refreshing' : 'live.refresh')}</button>
+    <div className="row">
+      {onAsk && asks && <button className={waits ? 'btn lf-ask' : 'plain lf-access'} type="button" onClick={onAsk}>{t(waits ? 'access.review' : 'access.its')}</button>}
+      <button className="btn ghost lf-refresh" type="button" disabled={waiting} onClick={refresh}>{t(waiting ? 'live.refreshing' : 'live.refresh')}</button>
+    </div>
     {problem && <ProblemText problem={problem} />}
   </div>;
 }

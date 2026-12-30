@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { flushSync } from 'react-dom';
 import { asProblem, call } from './api';
 import { Personal, Shared } from './Board';
 import { Dialogs, ProblemText } from './Dialogs';
 import { announce, findOwner, isWhole, patchLive, stationKey, stationsOf, wholeBoard, WorldProvider } from './room';
 import type { Dialog, Owner, World } from './room';
-import { measure, tidy } from './tidy';
+import { measure, piled, tidy } from './tidy';
 import type { LiveEvent, Problem, Room } from './types';
 import { Troubles, Wall } from './Wall';
 import { knownLang, LANGUAGES, inError, stateWord, translator } from './words';
@@ -88,6 +89,27 @@ function useBurned(owner: Owner | null): number {
   return burned.key === key ? burned.n : count;
 }
 
+const stageOf = (scope: string, key: string) => document.querySelector<HTMLElement>(scope + '.stage[data-owner="' + CSS.escape(key) + '"]');
+/** From the wall into a board and back: the miniature grows into the board it is a picture of, and shrinks to it again.
+    Between two boards, for a reader who wants no motion and where the browser cannot, the page just changes. */
+function turn(from: string, to: string, calm: boolean, change: () => void) {
+  const key = from || to, scope = (open: string) => (open ? '.live' : '.mini ');
+  if (calm || !!from === !!to || !document.startViewTransition || matchMedia('(prefers-reduced-motion:reduce)').matches) return change();
+  const old = stageOf(scope(from), key);
+  if (!old) return change();
+  let next: HTMLElement | null = null;
+  old.style.viewTransitionName = 'board';
+  const shown = document.startViewTransition(() => {
+    flushSync(change);
+    old.style.viewTransitionName = '';
+    next = stageOf(scope(to), key);
+    if (next) next.style.viewTransitionName = 'board';
+  });
+  // A page out of sight skips the picture and only changes.
+  shown.ready.catch(() => {});
+  shown.finished.finally(() => { if (next) next.style.viewTransitionName = ''; });
+}
+
 export function App() {
   const { room, readAt, lost, reload } = useRoom();
   const [place, setPlace] = useState(readPlace), [lang, setLang] = useState(firstLang), [now, setNow] = useState(Date.now), [moves, setMoves] = useState(movesAtFirst);
@@ -97,9 +119,14 @@ export function App() {
   useEffect(() => { const tick = setInterval(() => setNow(Date.now()), 20000); return () => clearInterval(tick); }, []);
   useEffect(() => setNow(Date.now()), [room]);
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+  const here = useRef({ place, moves });
+  here.current = { place, moves };
   useEffect(() => {
     history.replaceState(history.state, '', writePlace(place));
-    const moved = () => { setDialog(null); setProblem(null); setPlace(readPlace()); };
+    const moved = () => {
+      const next = readPlace();
+      turn(here.current.place.focus, next.focus, !here.current.moves, () => { setDialog(null); setProblem(null); setPlace(next); });
+    };
     addEventListener('popstate', moved);
     return () => removeEventListener('popstate', moved);
   }, []);
@@ -107,7 +134,7 @@ export function App() {
   const change = (part: Partial<Place>, step = false) => {
     const next = { ...place, ...part };
     if (step) history.pushState({ inside: true }, '', writePlace(next)); else history.replaceState(history.state, '', writePlace(next));
-    setProblem(null); setPlace(next);
+    turn(place.focus, next.focus, !moves, () => { setProblem(null); setPlace(next); });
   };
   const go: World['go'] = (focus) => { if (focus !== place.focus) change({ focus }, true); };
 
@@ -139,13 +166,24 @@ export function App() {
     }
   }, [open]);
 
+  // Read off the screen, where the real heights are. In a column nothing covers anything.
+  const [heap, setHeap] = useState(false);
+  useLayoutEffect(() => {
+    const scene = document.querySelector<HTMLElement>('.live .scene'), found = scene && matchMedia('(min-width:1201px)').matches ? measure(scene) : null;
+    setHeap(!!found && piled(found.own, found.fixed));
+  }, [room, open]);
+
   if (!room) return <main className="wrap"><p className="calm">{lost ? t('problem.offline') : t('room.loading')}</p></main>;
 
   const world: World = { t, now, room, only: place.only, present: place.present, still: lost || !moves, open: setDialog, go, reload, complain: (e) => setProblem(asProblem(e)) };
   const arrange = () => {
     const { own, fixed } = measure(document.querySelector<HTMLElement>('.live .scene')!), patches = tidy(own, fixed, owner!.shared ? 600 : 900);
-    document.getElementById('view-menu')?.hidePopover();
     if (patches.length) call('PATCH', owner!.path + '/layout', { patches }).then(reload, world.complain);
+  };
+  // The menu lies in the top layer, where the place of its button is not known.
+  const hang = (button: HTMLElement) => {
+    const box = button.getBoundingClientRect(), menu = document.getElementById('view-menu')!;
+    menu.style.top = box.bottom + 8 + 'px'; menu.style.right = Math.max(14, document.documentElement.clientWidth - box.right) + 'px';
   };
   const pickLang = (id: string) => { setLang(id); try { localStorage.setItem('room-lang', id); } catch { /* storage is off: this visit only */ } };
   const pickMotion = (on: boolean) => { setMoves(on); try { localStorage.setItem('room-motion', on ? 'on' : 'off'); } catch { /* storage is off: this visit only */ } };
@@ -169,12 +207,12 @@ export function App() {
       </nav>
       <div className="row push">
         {owner && <>
+          {heap && <button className="btn ghost" type="button" onClick={arrange}>{t('notes.tidy')}</button>}
           <button className="btn ghost" type="button" onClick={() => setDialog({ kind: 'archive', key: open })}>{t('archive')}{burned > 0 && <span className="burned">{t('archive.burned', { n: burned })}</span>}</button>
           <button className="btn" type="button" disabled={!!owner.data.damaged} onClick={() => setDialog({ kind: 'new', key: open })}>{t('note.new')}</button>
         </>}
-        <button className="btn ghost" type="button" {...{ popovertarget: 'view-menu' }}>{t('label.view')}</button>
+        <button className="btn ghost" type="button" onClick={(e) => hang(e.currentTarget)} {...{ popovertarget: 'view-menu' }}>{t('label.view')}</button>
         <div id="view-menu" className="menu" {...{ popover: 'auto' }}>
-          {owner && matchMedia('(min-width:1201px)').matches && owner.data.items.some((it) => it.author === 'user') && <button className="btn ghost" type="button" onClick={arrange}>{t('notes.tidy')}</button>}
           <label className="only"><input type="checkbox" checked={place.only} onChange={(e) => change({ only: e.target.checked })} />{t('only')}</label>
           <label className="only"><input type="checkbox" checked={place.present} onChange={(e) => change({ present: e.target.checked })} />{t('present')}</label>
           <label className="only"><input type="checkbox" checked={moves} onChange={(e) => pickMotion(e.target.checked)} />{t('motion')}</label>
