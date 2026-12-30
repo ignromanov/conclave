@@ -9,6 +9,7 @@ import { boardDate, inError, nextStep } from './words';
 export function Wall({ team }: { team: Team }) {
   const { t, room, only, present, go } = useWorld();
   const all = stationsOf(room, team.project_id), board = wholeBoard(team);
+  const mates = stationsOf(room, team.project_id, only);
   const here = t('project.here', { n: all.filter((s) => s.state.effective_state !== 'offline').length, total: all.length });
   return <section className="project">
     <header><h2>{team.name}</h2><p>{here}</p>
@@ -20,7 +21,8 @@ export function Wall({ team }: { team: Team }) {
         <div className="row"><h3 className="who">{t('project.board')}</h3><Fresh board={board} /></div>
         <p className="say">{board.summary.body || t('project.nosummary')}</p>
       </div><button className="open" type="button" data-project={team.project_id} aria-label={t('project.open', { name: team.name })} onClick={() => go(team.project_id)} /></article>}
-      <div className="people">{stationsOf(room, team.project_id, only).map((s) => <Person key={s.advisor} station={s} />)}</div>
+      <div className="people">{mates.map((s) => <Person key={s.advisor} station={s} />)}
+        {!mates.length && all.length > 0 && <p className="fresh">{t('only.none', { n: all.length })}</p>}</div>
     </div>
   </section>;
 }

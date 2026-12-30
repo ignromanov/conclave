@@ -1,4 +1,5 @@
 import { moment } from './Live';
+import { LOCALES } from './locales.js';
 import type { Item, LiveResult } from './types';
 import type { T } from './words';
 
@@ -10,6 +11,13 @@ import type { T } from './words';
 export function builtinName(item: Item): string | undefined {
   const source = item.source as { type?: unknown; name?: unknown } | null | undefined;
   return source?.type === 'builtin' && typeof source.name === 'string' ? source.name : undefined;
+}
+
+const TITLES = LOCALES.en as Record<string, unknown>;
+/** The title of an item; the one a built-in came with is said in the reader's language, one an agent wrote stays. */
+export function titleOf(t: T, item: Item): string {
+  const key = 'b.title.' + builtinName(item);
+  return Object.hasOwn(TITLES, key) && TITLES[key] === item.title ? t(key) : item.title;
 }
 
 const UNITS = ['open', 'tokens', 'sessions', 'resolved'];

@@ -89,7 +89,7 @@ promoted into edits to the agents' own skills and contracts.
 > /plugin marketplace add ignromanov/conclave
 ✓ marketplace 'conclave-marketplace' added
 > /plugin install conclave
-✓ conclave@0.3.0 installed
+✓ conclave@0.3.1 installed
 
 > /conclave:init
   project name? voidpay
@@ -206,5 +206,5 @@ businesses as a product.
 
 ## Status & License
 
-**Status**: packaged and installable (v0.3.0); design doc-set captured 2026-06-11.
+**Status**: packaged and installable (v0.3.1); design doc-set captured 2026-06-11.
 **License**: [MIT](LICENSE).

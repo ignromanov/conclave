@@ -58,14 +58,13 @@ export function since(t: T, s: StationState, now: number): string {
   return [time, s.session_count > 1 && t('sessions', { n: s.session_count })].filter(Boolean).join(', ');
 }
 
-/** What hangs on the board of a note: a heading and the text under it. One without a title is headed by its own first words. */
+/** What hangs on the board of a note: a heading and the text under it. One without a title is headed by its first line
+    or sentence; when that is too long for a heading, all of it hangs as text, so that no word is lost in between. */
 export function fold(it: Item): { title: string; text: string } {
   const body = it.body.trim();
   if (it.title || it.kind === 'sketch_svg') return { title: it.title, text: body };
   const line = body.split('\n')[0], first = line.length <= HEADING ? line : line.match(/^.{8,69}?[.!?](?=\s)/)?.[0];
-  if (first !== undefined) return { title: first, text: body.slice(first.length).trim() };
-  const cut = line.slice(0, HEADING).replace(/\s+\S*$/, '');
-  return { title: cut + '…', text: '…' + body.slice(cut.length).trim() };
+  return first === undefined ? { title: '', text: body } : { title: first, text: body.slice(first.length).trim() };
 }
 const HEADING = 70;
 /** A role is often a whole job description; a caption needs only what comes before the explanation. */

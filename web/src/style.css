@@ -13,7 +13,7 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 
 /* controls */
 .unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.top{position:sticky;top:0;z-index:100;background:var(--wall);border-bottom:2px solid var(--ink)}
+.top{view-transition-name:top;position:sticky;top:0;z-index:100;background:var(--wall);border-bottom:2px solid var(--ink)}
 .top .wrap{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:center;min-height:58px;padding-top:7px;padding-bottom:7px}
 .push{margin-left:auto}
 .lang{border:1px solid var(--soft);background:var(--wall);color:var(--ink);padding:4px 6px;border-radius:2px}
@@ -31,7 +31,7 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 .boards .here{background:var(--wall2);border-radius:2px}
 .boards .here button:not(.lead){font-weight:400}
 .errors{display:inline-block;min-width:20px;margin-left:7px;padding:1px 5px;border-radius:10px;background:#a3341f;color:#fff;font-size:15px;text-align:center}
-.menu{position:fixed;inset:62px clamp(14px,2.2vw,34px) auto auto;margin:0;padding:16px 18px;border:2px solid var(--ink);border-radius:2px;background:var(--wall);color:var(--ink)}
+.menu{position:fixed;inset:62px 14px auto auto;margin:0;padding:16px 18px;border:2px solid var(--ink);border-radius:2px;background:var(--wall);color:var(--ink)}
 .menu:popover-open{display:grid;gap:13px}
 .menu .lang{margin-left:auto}
 
@@ -56,7 +56,7 @@ h1,h2,h3,p,ul{margin:0;padding:0}
 .sheet{position:relative;background:var(--paper);padding:calc(19*var(--u)) calc(18*var(--u)) calc(13*var(--u));font-family:var(--hand);box-shadow:0 calc(3*var(--u)) calc(6*var(--u)) rgba(35,20,5,.32);overflow-wrap:break-word}
 .sheet h2{font:700 calc(26*var(--u))/1.12 var(--sign);margin-bottom:calc(5*var(--u))}
 .sheet :is(h2,.words,li span){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.sheet .words{-webkit-line-clamp:3}.sheet .words.two{-webkit-line-clamp:2}
+.sheet .words{-webkit-line-clamp:3}.sheet .words.two{-webkit-line-clamp:2}.sheet .words.four{-webkit-line-clamp:4}.sheet .words.five{-webkit-line-clamp:5}
 .butter{background:#f8e08e}.mint{background:#c4e0c6}.rose{background:#f3beb4}.sky{background:#c3dcea}.cream{background:#f6ecd2}
 .sheet::before{content:"";position:absolute;left:50%;z-index:1}
 .pin .sheet::before{top:calc(-8*var(--u));width:calc(17*var(--u));height:calc(17*var(--u));margin-left:calc(-8*var(--u));border-radius:50%;background:var(--accent);box-shadow:inset calc(-3*var(--u)) calc(-3*var(--u)) 0 rgba(0,0,0,.25),1px calc(4*var(--u)) calc(3*var(--u)) rgba(0,0,0,.3)}
@@ -192,9 +192,8 @@ dialog .lf-filter input{margin:4px 0 10px;padding:8px 12px;background:#efe8da;fo
 .lf-made{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:14px 0 12px;padding-top:12px;border-top:2px solid var(--rule);font-size:15px;overflow-wrap:anywhere}
 .lf-made dt{color:#54483a}
 .lf-made dd{margin:0}
-dialog .lf-refresh{font-size:15px}
-dialog .lf-ask{display:block;margin-bottom:10px;font-size:15px}
-dialog .lf-access{display:block;margin:0 0 10px -4px}
+dialog :is(.lf-refresh,.lf-ask){font-size:15px}
+dialog .lf-access{order:1}
 .lf-made code{overflow-wrap:anywhere;font:13px/1.4 var(--mono)}
 
 /* reading a script before it is allowed */
@@ -284,7 +283,7 @@ dialog .talk{padding:14px 22px 18px;background:var(--paper)}
 dialog.butter{background:#f8e08e}dialog.mint{background:#c4e0c6}dialog.rose{background:#f3beb4}dialog.sky{background:#c3dcea}dialog.cream{background:#f6ecd2}
 dialog h2{font:700 29px/1.12 var(--sign);margin:4px 0 6px;overflow-wrap:break-word}
 dialog .dim{color:#54483a;font-size:15px}
-dialog .paper>.dim:first-child{padding-right:34px}
+dialog .paper>:is(.dim,h2):first-child{padding-right:34px}
 dialog .text{font:18px/1.45 var(--note);overflow-wrap:break-word}
 dialog .text svg{width:100%;height:auto;display:block;max-height:46dvh}
 dialog .text ul{list-style:none;padding:0;margin-top:8px}dialog .text li::before{content:"□ "}dialog .text li.ok::before{content:"✓ "}dialog .text li i{display:none}
@@ -294,15 +293,21 @@ dialog .text ul{list-style:none;padding:0;margin-top:8px}dialog .text li::before
   @keyframes lift{from{opacity:.4;transform:scale(.8)}}
   .live .item:hover .sheet{transform:translateY(calc(-3*var(--u)))}
 }
-.shut{position:absolute;top:8px;right:10px;width:36px;height:36px;border:0;border-radius:50%;background:none;font:26px/1 var(--body)}
-.shut:hover{background:rgba(35,28,21,.12)}
+dialog[open]{display:flex;flex-direction:column}
+dialog>*{flex:none}
+.corner{order:-1;position:sticky;top:0;z-index:2;height:0}
+.shut{position:absolute;top:6px;right:8px;width:40px;height:40px;border:0;border-radius:50%;background:rgba(255,253,248,.82);font:26px/1 var(--body)}
+.shut:hover{background:#231c15;color:#fffdf8}
 dialog .plain{border:0;background:none;padding:4px;text-decoration:underline;text-underline-offset:2px;font-size:15px}
 dialog .plain.end{margin-left:auto}
 dialog .btn:disabled{opacity:.4}
 dialog :is(textarea,input){display:block;width:100%;border:0;padding:0;background:none;field-sizing:content;resize:none}
 .fields{display:grid;gap:4px}
-.fields input{padding:6px 34px 4px 0;font:700 29px/1.12 var(--sign)}
-.fields textarea{min-height:84px;max-height:44dvh;font:18px/1.45 var(--note)}
+.fields .head{padding:4px 0;font:700 29px/1.12 var(--sign)}
+/* An empty heading only offers itself: the words of the note come first. */
+.fields .head:placeholder-shown:not(:focus){font-size:19px;font-weight:400}
+.fields textarea:hover:not(:focus){box-shadow:0 1px 0 rgba(35,28,21,.45)}
+.fields .head+textarea{min-height:84px;max-height:44dvh;font:18px/1.45 var(--note)}
 .fields ::placeholder{color:#4b5f6b;opacity:1;font-weight:400}
 .fields :focus-visible{outline:0;box-shadow:0 2px 0 #231c15}
 form.paper{display:grid;gap:12px}
@@ -315,6 +320,7 @@ form.paper{display:grid;gap:12px}
 .thread li{border-left:5px solid var(--by);padding:1px 0 1px 12px;overflow-wrap:break-word}
 .thread b{margin-right:8px}
 .thread .plain{margin-left:8px;padding:0 2px}
+.thread .row{margin-top:8px}.thread .row .btn{padding:3px 12px;font-size:15px}
 .reply{display:grid;gap:9px}
 dialog .reply textarea{min-height:44px;max-height:30dvh;padding:10px 12px;background:#efe8da;font:17px/1.4 var(--body)}
 dialog:focus-visible{outline:0}
@@ -338,7 +344,6 @@ dialog:focus-visible{outline:0}
   .people .mini{display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:start}
   .people .cap{padding-top:0}.people .cap .say{display:none}
   .top .wrap{gap:4px 14px}.full .boards{flex-basis:100%}.full .push{margin-left:0}
-  .menu{inset:auto 14px 14px auto}
 }
 @media(max-width:1200px){
   .full #root{height:auto;min-height:100dvh}
@@ -360,3 +365,13 @@ dialog:focus-visible{outline:0}
   .flow .empty{font-size:20px;margin:10px 0}
   .live [data-move]{cursor:auto;touch-action:auto}
 }
+@media(pointer:coarse){
+  dialog .plain,.thread .plain{padding:8px 6px}
+  .reactions button{min-width:46px;height:42px;border-radius:21px}
+  .menu .only{min-height:40px}
+}
+
+/* A miniature grows into its board and back; the page behind it only fades. */
+::view-transition-group(board){animation-duration:.28s;animation-timing-function:cubic-bezier(.2,.8,.3,1)}
+::view-transition-old(board),::view-transition-new(board){height:100%;object-fit:cover;object-position:top}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.18s}

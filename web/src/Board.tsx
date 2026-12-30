@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { renderModularSvg } from '@kit';
 import { call } from './api';
-import { builtinName } from './builtins';
+import { builtinName, titleOf } from './builtins';
 import { LiveFace } from './Live';
 import { actorClass, useMotion } from './motion';
 import { hasNews, inkOf, nameOf, quietClass, sharedOwner, shownItems, stationKey, stationOwner, stationsOf, useWorld, wholeBoard } from './room';
@@ -90,11 +90,11 @@ function Rows({ rows }: { rows: { text: string; done: boolean }[] }) {
 /** A note as it hangs: the heading, the start of the text, what is still to do. `natural_size` in layout.py counts on these limits.
     A data sticker shows its value in place of the text. */
 function Folded({ item, live, onAsk }: { item: Item; live?: LiveView; onAsk?(): void }) {
-  const { title, text } = fold(item), rows = item.checklist ?? [];
+  const { t } = useWorld(), { title, text } = fold({ ...item, title: titleOf(t, item) }), rows = item.checklist ?? [];
   if (live) return <>{title && <h2>{title}</h2>}<LiveFace view={live} from={builtinName(item)} onAsk={onAsk} /></>;
   return <>
     {title && <h2>{title}</h2>}
-    {item.kind === 'sketch_svg' ? <Drawing svg={item.body} /> : text && <p className={rows.length ? 'words two' : 'words'}>{text}</p>}
+    {item.kind === 'sketch_svg' ? <Drawing svg={item.body} /> : text && <p className={'words ' + (title ? rows.length ? 'two' : 'three' : rows.length ? 'four' : 'five')}>{text}</p>}
     <Rows rows={rows.filter((row) => !row.done).slice(0, 2)} />
   </>;
 }
@@ -186,7 +186,7 @@ export function Note({ owner, item, live }: { owner: Owner; item: Item; live: bo
   };
 
   const who = item.author === 'user' || owner.shared ? nameOf(world, owner.pid, item.by) : '';
-  const value = owner.data.live?.[item.id], sticker = item.frame === 'sticker' && !value, open = t('note.open', { name: fold(item).title || t('note') });
+  const value = owner.data.live?.[item.id], sticker = item.frame === 'sticker' && !value, open = t('note.open', { name: titleOf(t, item) || fold(item).title || item.body.trim().slice(0, 60) || t('note') });
   return <div className={'at item' + (sticker ? ' sticker' : '') + (held ? ' drag' : '')} style={spot(place)} data-item={item.id} data-move={own ? '' : undefined}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={lost} onKeyDown={keys} onClick={click}>
     {sticker ? <><Drawing svg={item.body} /><Marks item={item} /></>
