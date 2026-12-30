@@ -114,6 +114,11 @@ def fake_srt(
 AS_A_COMMAND = "sandbox._launch = lambda srt, avoid: [str(srt)]\n"
 
 
+# The thread of a run that the exit ends fails, as it should. Its traceback, printed while the
+# interpreter shuts down, can abort the process (seen on macOS); earlier errors are still shown.
+QUIET_AT_EXIT = "threading.excepthook = lambda a: sandbox._ending or threading.__excepthook__(a)\n"
+
+
 def passed_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     """For a test of what happens after the probe, with a stand-in that could not pass it."""
     monkeypatch.setattr(sandbox, "_trial", lambda *a: [sandbox.Check("all", True, "")])
@@ -754,7 +759,7 @@ def engine_process(body: str, scratch: Path) -> subprocess.Popen[str]:
     """Another engine process, with a stand-in probe."""
     code = (
         "import sys, threading, time\nfrom pathlib import Path\n"
-        "from engine.live import sandbox\n"
+        "from engine.live import sandbox\n" + QUIET_AT_EXIT +
         f"sandbox.SCRATCH = {str(scratch)!r}\n"
         "sandbox._trial = lambda *a: [sandbox.Check('all', True, '')]\n" + body
     )
@@ -835,7 +840,7 @@ def test_a_probe_cut_short_leaves_nothing(
     monkeypatch.setenv("HOME", str(home))
     engine = subprocess.Popen(
         [sys.executable, "-c",
-         "import threading, time\nfrom engine.live import sandbox, sandbox_probe\n"
+         "import threading, time\nfrom engine.live import sandbox, sandbox_probe\n" + QUIET_AT_EXIT +
          f"sandbox.SCRATCH = sandbox_probe.SCRATCH = {str(scratch)!r}\n" + AS_A_COMMAND +
          "threading.Thread(daemon=True, target=sandbox.sandbox_check).start()\n"
          "time.sleep(3)\n"],
