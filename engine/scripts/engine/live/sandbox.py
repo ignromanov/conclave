@@ -628,8 +628,11 @@ def _start(
     max_bytes: int,
     on_left: Callable[[leftovers.Report], None] | None,
 ) -> str:
-    folder = tempfile.mkdtemp(dir=SCRATCH, prefix="conclave-srt-")
-    _scratch.add(folder)
+    with _starting:  # a folder made after the exit removed them would stay
+        if _ending:
+            raise ValueError("the engine is stopping")
+        folder = tempfile.mkdtemp(dir=SCRATCH, prefix="conclave-srt-")
+        _scratch.add(folder)
     mark = None
     try:
         env = _clean_env(access.env, avoid)

@@ -811,6 +811,21 @@ def test_the_script_of_a_killed_engine_ends_by_itself(project: Path, scratch: Pa
     assert wait_for(lambda: not running("sleep 6132"), 12)
 
 
+def test_an_ending_engine_makes_no_new_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scratch: Path
+) -> None:
+    # A run ended at exit may be tried again by its thread, after the folders were removed.
+    fake_srt(tmp_path, monkeypatch)
+    passed_probe(monkeypatch)
+    monkeypatch.setattr(sandbox, "SCRATCH", str(scratch))
+    monkeypatch.setattr(sandbox, "_ending", True)
+    monkeypatch.setattr(sandbox.shutil, "rmtree", lambda *a, **k: None)  # the thread is cut off
+    script = write(tmp_path / "s.sh", "echo 1\n")
+    with pytest.raises(ValueError, match="stopping"):
+        run_sandboxed(script, Access(read=()), cwd=tmp_path, avoid=())
+    assert list(scratch.iterdir()) == []
+
+
 def test_a_probe_cut_short_leaves_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scratch: Path
 ) -> None:
